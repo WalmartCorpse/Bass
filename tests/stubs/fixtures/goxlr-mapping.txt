@@ -1,0 +1,9 @@
+# Confirmed on owner's PC (Nobara, 2026-12-12) from pactl descriptions
+alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Speaker__sink	System
+alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Headphones__sink	Chat
+alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Line1__sink	Game
+alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Line2__sink	Music
+alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Line3__sink	Sample
+alsa_input.usb-TC-Helicon_GoXLRMini-00.HiFi__Headset__source	Chat Mic
+alsa_input.usb-TC-Helicon_GoXLRMini-00.HiFi__Line4__source	Stream Mix 1
+alsa_input.usb-TC-Helicon_GoXLRMini-00.HiFi__Line5__source	Sampler

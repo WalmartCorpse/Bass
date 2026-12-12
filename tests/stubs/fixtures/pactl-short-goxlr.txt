@@ -1,0 +1,8 @@
+78	alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Speaker__sink	PipeWire	float32le 2ch 48000Hz	SUSPENDED
+82	alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Headphones__sink	PipeWire	float32le 2ch 48000Hz	SUSPENDED
+84	alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Line1__sink	PipeWire	float32le 2ch 48000Hz	SUSPENDED
+86	alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Line2__sink	PipeWire	float32le 2ch 48000Hz	SUSPENDED
+88	alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Line3__sink	PipeWire	float32le 2ch 48000Hz	SUSPENDED
+89	alsa_input.usb-TC-Helicon_GoXLRMini-00.HiFi__Headset__source	PipeWire	float32le 2ch 48000Hz	SUSPENDED
+91	alsa_input.usb-TC-Helicon_GoXLRMini-00.HiFi__Line4__source	PipeWire	float32le 2ch 48000Hz	SUSPENDED
+93	alsa_input.usb-TC-Helicon_GoXLRMini-00.HiFi__Line5__source	PipeWire	float32le 2ch 48000Hz	SUSPENDED
