@@ -1,8 +1,8 @@
 [Desktop Entry]
 DefaultProfile=Bass.profile
 
-[Shortcuts]
-toggle-window-state=F12
+# F12 toggles Yakuake by default; the shortcut itself is stored in
+# kglobalshortcutsrc, not here.
 
 [Window]
 Width=100

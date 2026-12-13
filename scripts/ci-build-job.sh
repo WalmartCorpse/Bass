@@ -43,3 +43,6 @@ make test
 su builder -c "cd '$GITHUB_WORKSPACE' && scripts/ci-check-repos.sh"
 
 scripts/ci-build.sh "$GITHUB_WORKSPACE/out"
+
+# no bass-* file may collide with a file owned by another package
+scripts/ci-check-conflicts.sh "$GITHUB_WORKSPACE/out"

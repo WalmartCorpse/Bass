@@ -62,11 +62,11 @@ manifest_src() { awk -v d="$1" '$2==d {print $1}' "$MAN"; }
 @test "os-release installs to /usr/share/bass and the hook script is wired" {
   [ "$(manifest_dest os-release)" = /usr/share/bass/os-release ]
   [ "$(manifest_dest libalpm/scripts/bass-branding)" = /usr/share/libalpm/scripts/bass-branding ]
-  [ "$(manifest_dest libalpm/hooks/90-bass-os-release.hook)" = /usr/share/libalpm/hooks/90-bass-os-release.hook ]
+  [ "$(manifest_dest libalpm/hooks/zz-bass-os-release.hook)" = /usr/share/libalpm/hooks/zz-bass-os-release.hook ]
 }
 
 @test "pacman hook re-runs the script after filesystem installs and upgrades" {
-  h="$BR/libalpm/hooks/90-bass-os-release.hook"
+  h="$BR/libalpm/hooks/zz-bass-os-release.hook"
   grep -qx '\[Trigger\]' "$h"
   grep -qx 'Operation = Install' "$h"
   grep -qx 'Operation = Upgrade' "$h"
@@ -74,6 +74,14 @@ manifest_src() { awk -v d="$1" '$2==d {print $1}' "$MAN"; }
   grep -qx 'Target = filesystem' "$h"
   grep -qx 'When = PostTransaction' "$h"
   grep -qx 'Exec = /usr/share/libalpm/scripts/bass-branding os-release' "$h"
+}
+
+@test "os-release hook sorts after any plausible CachyOS hook, so Bass wins" {
+  mine="$(basename "$(manifest_dest libalpm/hooks/zz-bass-os-release.hook)")"
+  [ "$mine" = zz-bass-os-release.hook ]
+  for other in cachyos-branding.hook cachyos-os-release.hook os-release.hook 99-cachyos.hook 90-os-release.hook z-other.hook; do
+    [ "$(printf '%s\n%s\n' "$mine" "$other" | LC_ALL=C sort | tail -1)" = "$mine" ]
+  done
 }
 
 make_arch_root() { # a fake root as Arch's filesystem package leaves it
@@ -283,7 +291,9 @@ EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.deskt
 
 @test "yakuake toggles on F12 and uses the Bass profile" {
   [ "$(manifest_dest yakuake/yakuakerc)" = /etc/xdg/yakuakerc ]
-  awk '/^\[Shortcuts\]/{g=1;next} /^\[/{g=0} g && /^toggle-window-state=F12$/{f=1} END{exit !f}' "$BR/yakuake/yakuakerc"
+  # F12 is Yakuake's built-in default (stored in kglobalshortcutsrc); we must not bind anything else
+  grep -q 'F12' "$BR/yakuake/yakuakerc"
+  ! grep -q '^toggle-window-state=' "$BR/yakuake/yakuakerc"
   awk '/^\[Desktop Entry\]/{g=1;next} /^\[/{g=0} g && /^DefaultProfile=Bass.profile$/{f=1} END{exit !f}' "$BR/yakuake/yakuakerc"
 }
 
@@ -363,6 +373,20 @@ STUB
   [ ! -s "$BASS_TEST_LOG" ]
 }
 
+@test "VRR script does not mark done when every set call fails" {
+  s="$BR/libexec/bass-vrr-default"
+  mkdir -p "$BASS_ROOT/bin" "$BASS_ROOT/state"
+  cat >"$BASS_ROOT/bin/kscreen-doctor" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "-j" ]; then echo '{"outputs":[{"name":"DP-1","enabled":true}]}'; exit 0; fi
+exit 1
+STUB
+  chmod +x "$BASS_ROOT/bin/kscreen-doctor"
+  run env PATH="$BASS_ROOT/bin:$PATH" XDG_STATE_HOME="$BASS_ROOT/state" BASS_VRR_RETRIES=1 BASS_VRR_DELAY=0 "$s"
+  [ "$status" -eq 0 ]
+  [ ! -e "$BASS_ROOT/state/bass/vrr-default-done" ]
+}
+
 @test "VRR script exits 0 and does not mark done when kscreen-doctor is unavailable" {
   s="$BR/libexec/bass-vrr-default"
   mkdir -p "$BASS_ROOT/bin" "$BASS_ROOT/state"
@@ -378,4 +402,63 @@ STUB
 @test "branding shell scripts pass shellcheck" {
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BR/libalpm/scripts/bass-branding" "$BR/libexec/bass-vrr-default" "$BR/bass-branding.install"
+}
+
+# ---- CI file-conflict check ---------------------------------------------------------------
+
+make_pkg() { # make_pkg <name> <file...>: a fake package tarball in $BASS_ROOT/pkgs
+  local name="$1"; shift
+  local d; d="$(mktemp -d)"
+  printf 'pkgname = %s\n' "$name" >"$d/.PKGINFO"
+  local f
+  for f in "$@"; do mkdir -p "$d/$(dirname "$f")"; echo x >"$d/$f"; done
+  mkdir -p "$BASS_ROOT/pkgs"
+  (cd "$d" && tar -cf "$BASS_ROOT/pkgs/$name-1.0-1-any.pkg.tar.zst" .PKGINFO "$@")
+  rm -rf "$d"
+}
+
+conflict_env() { # pacman stub: -Fy ok; -F -q <path> answers from $BASS_ROOT/owners (path owner)
+  mkdir -p "$BASS_ROOT/bin"
+  cat >"$BASS_ROOT/bin/pacman" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = "-Fy" ] && exit 0
+path="${@: -1}"
+awk -v p="$path" '$1==p {print $2}' "$BASS_ROOT/owners"
+STUB
+  chmod +x "$BASS_ROOT/bin/pacman"
+  : >"$BASS_ROOT/owners"
+}
+
+@test "conflict check passes when no other package owns a Bass file" {
+  conflict_env
+  make_pkg bass-branding etc/xdg/kdeglobals etc/skel/.zshrc
+  echo 'etc/xdg/kdeglobals extra/bass-branding' >"$BASS_ROOT/owners"
+  run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci-check-conflicts.sh" "$BASS_ROOT/pkgs"
+  [ "$status" -eq 0 ]
+}
+
+@test "conflict check names the offending file and owner and exits 1" {
+  conflict_env
+  make_pkg bass-branding etc/xdg/kdeglobals etc/skel/.zshrc
+  echo 'etc/skel/.zshrc extra/some-other-pkg' >"$BASS_ROOT/owners"
+  run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci-check-conflicts.sh" "$BASS_ROOT/pkgs"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"/etc/skel/.zshrc"* && "$output" == *some-other-pkg* ]]
+}
+
+@test "conflict check allows files owned by another package built here" {
+  conflict_env
+  make_pkg bass-branding etc/xdg/foo
+  make_pkg bass-extra usr/bin/x
+  echo 'etc/xdg/foo bass-extra' >"$BASS_ROOT/owners"
+  run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci-check-conflicts.sh" "$BASS_ROOT/pkgs"
+  [ "$status" -eq 0 ]
+}
+
+@test "CI build job runs the conflict check after the build" {
+  j="$BASS_REPO_DIR/scripts/ci-build-job.sh"
+  b="$(grep -n 'ci-build.sh ' "$j" | head -1 | cut -d: -f1)"
+  c="$(grep -n 'ci-check-conflicts.sh' "$j" | head -1 | cut -d: -f1)"
+  [ -n "$c" ] && [ "$c" -gt "$b" ]
+  shellcheck -x "$BASS_REPO_DIR/scripts/ci-check-conflicts.sh"
 }

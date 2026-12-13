@@ -32,10 +32,16 @@ done
 # Screens were not ready: try again at the next login.
 [[ -n "$outputs" ]] || exit 0
 
+applied=0
 while IFS= read -r name; do
-  kscreen-doctor "output.${name}.vrrpolicy.automatic" >/dev/null 2>&1 || true
+  if kscreen-doctor "output.${name}.vrrpolicy.automatic" >/dev/null 2>&1; then
+    applied=1
+  fi
 done <<<"$outputs"
 
-mkdir -p "$state"
-: >"$marker"
+# Only remember success if at least one call worked, else retry next login.
+if [[ "$applied" -eq 1 ]]; then
+  mkdir -p "$state"
+  : >"$marker"
+fi
 exit 0

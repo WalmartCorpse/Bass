@@ -29,7 +29,8 @@ function addTasks(panel, launchers, onlyThisScreen) {
     return tasks;
 }
 
-// Main panel
+// Main panel. NOTE: screen 0 is assumed to be the primary screen (the 21:9 DP
+// monitor). Verify this in the release checks.
 var main = new Panel();
 main.location = "bottom";
 main.screen = 0;
