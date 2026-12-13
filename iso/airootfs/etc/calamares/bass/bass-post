@@ -10,7 +10,8 @@
 #   2. swap limine-entry-tool for limine-mkinitcpio-hook (kept as package files
 #      in /opt/bass-offline at ISO build time), so kernel updates refresh the
 #      Limine entries; add the sd-btrfs-overlayfs initramfs hook that booting
-#      read-only snapshots needs;
+#      read-only snapshots needs (sd-btrfs-overlayfs or btrfs-overlayfs,
+#      matching the initramfs type);
 #   3. snapper: nested @/.snapshots subvolume (CachyOS layout; what
 #      limine-snapper-sync and limine-snapper-restore expect) and register the
 #      "root" config that bass-settings ships;
@@ -33,6 +34,10 @@ warn() { echo "bass-post: WARNING: $*" >&2; }
 
 live_packages=(cachyos-calamares mkinitcpio-archiso)
 
+# Package changes happen before snapper is configured; SNAP_PAC_SKIP=y also
+# keeps snap-pac from trying to snapshot them.
+export SNAP_PAC_SKIP=y
+
 # 1. live-only packages
 for p in "${live_packages[@]}"; do
   if pacman -Q "$p" >/dev/null 2>&1; then
@@ -48,13 +53,31 @@ if [[ -e "${offline[0]}" ]]; then
   pacman -U --noconfirm --ask=4 "${offline[@]}" || warn "could not install ${offline[*]##*/}"
 fi
 rm -rf "$R/opt/bass-offline"
-if [[ -e "$R/usr/lib/initcpio/install/sd-btrfs-overlayfs" && -f "$R/etc/limine-snapper-sync.conf" ]]; then
-  mkdir -p "$R/etc/mkinitcpio.conf.d"
-  cat >"$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf" <<'EOF'
-# Bass (as CachyOS): needed to boot Limine snapshot entries (read-only
-# snapshots get an overlay). Do not remove.
-HOOKS+=(sd-btrfs-overlayfs)
-EOF
+unset SNAP_PAC_SKIP
+
+# Booting a read-only snapshot needs an overlay hook that matches the
+# initramfs type initcpiocfg chose: sd-btrfs-overlayfs for a systemd-based
+# initramfs, btrfs-overlayfs for a busybox (udev) one. The last HOOKS=
+# assignment (mkinitcpio.conf, then its drop-ins in order) decides.
+hooks_line="$(cat "$R/etc/mkinitcpio.conf" "$R"/etc/mkinitcpio.conf.d/*.conf 2>/dev/null | grep -E '^[[:space:]]*HOOKS=\(' | tail -n 1)"
+hooks_words=" $(tr '()' '  ' <<<"${hooks_line#*=}") "
+overlay=""
+if [[ "$hooks_words" == *" systemd "* ]]; then
+  overlay=sd-btrfs-overlayfs
+elif [[ "$hooks_words" == *" udev "* ]]; then
+  overlay=btrfs-overlayfs
+else
+  warn "could not tell the initramfs type from HOOKS (${hooks_line:-none}); snapshot entries may not boot"
+fi
+if [[ -n "$overlay" && -f "$R/etc/limine-snapper-sync.conf" ]]; then
+  if [[ -e "$R/usr/lib/initcpio/install/$overlay" ]]; then
+    mkdir -p "$R/etc/mkinitcpio.conf.d"
+    printf '%s\n' "# Bass (as CachyOS): needed to boot Limine snapshot entries (read-only" \
+      "# snapshots get an overlay). Matches this system's initramfs type. Do not remove." \
+      "HOOKS+=($overlay)" >"$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf"
+  else
+    warn "mkinitcpio hook $overlay is not installed; snapshot entries may not boot"
+  fi
 fi
 
 # 3. snapper

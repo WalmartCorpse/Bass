@@ -24,7 +24,7 @@ manifest_src() { awk -v d="$1" '$2==d {print $1}' "$MAN"; }
     [ -f "$BR/$src" ] || { echo "missing source: $src" >&2; exit 1; }
     echo "$src"
   done | LC_ALL=C sort)"
-  actual="$(cd "$BR" && find . -type f ! -name PKGBUILD ! -name files.manifest ! -name bass-branding.install ! -path './tools/*' | sed 's|^\./||' | LC_ALL=C sort)"
+  actual="$(cd "$BR" && find . -type f ! -name PKGBUILD ! -name files.manifest ! -name bass-branding.install | sed 's|^\./||' | LC_ALL=C sort)"
   [ "$listed" = "$actual" ]
 }
 
@@ -153,31 +153,20 @@ make_arch_root() { # a fake root as Arch's filesystem package leaves it
 
 # ---- wallpapers ----------------------------------------------------------------
 
-@test "wallpapers exist at exact sizes" {
+@test "one wallpaper: a valid 2560x1080 PNG (Plasma scales it for other screens)" {
   [ "$(identify -format '%wx%h' "$BR/wallpapers/bass-2560x1080.png")" = 2560x1080 ]
-  [ "$(identify -format '%wx%h' "$BR/wallpapers/bass-3440x1440.png")" = 3440x1440 ]
-  [ "$(identify -format '%wx%h' "$BR/wallpapers/bass-1920x1080.png")" = 1920x1080 ]
-  [ "$(identify -format '%m' "$BR/wallpapers/bass-1920x1080.png")" = PNG ]
+  [ "$(identify -format '%m' "$BR/wallpapers/bass-2560x1080.png")" = PNG ]
+  [ "$(ls "$BR"/wallpapers/bass-[0-9]*.png | wc -l)" -eq 1 ]
+  [ ! -e "$BR/tools" ]
 }
 
-@test "wallpapers install as a KDE wallpaper package named by size" {
-  for s in 2560x1080 3440x1440 1920x1080; do
-    [ "$(manifest_dest wallpapers/bass-$s.png)" = "/usr/share/wallpapers/Bass/contents/images/$s.png" ]
-  done
+@test "wallpaper installs as a KDE wallpaper package with a single image" {
+  [ "$(manifest_dest wallpapers/bass-2560x1080.png)" = /usr/share/wallpapers/Bass/contents/images/2560x1080.png ]
+  [ "$(awk '$2 ~ /wallpapers\/Bass\/contents\/images\//' "$MAN" | wc -l)" -eq 1 ]
   [ "$(manifest_dest wallpapers/metadata.json)" = /usr/share/wallpapers/Bass/metadata.json ]
   [ "$(manifest_dest wallpapers/bass-preview.png)" = /usr/share/wallpapers/Bass/contents/screenshot.png ]
   run jq -e '.KPlugin.Id == "Bass" and .KPackageStructure == "Wallpaper/Images" and (.KPlugin.Name | length > 0)' "$BR/wallpapers/metadata.json"
   [ "$status" -eq 0 ]
-}
-
-@test "wallpapers are dark (generator keeps a dark background)" {
-  mean="$(identify -format '%[fx:mean*100]' "$BR/wallpapers/bass-1920x1080.png")"
-  awk -v m="$mean" 'BEGIN { exit !(m < 25) }'
-}
-
-@test "wallpaper generator exists and is deterministic" {
-  [ -f "$BR/tools/gen-art.py" ]
-  python3 -I "$BR/tools/gen-art.py" --check "$BR" >/dev/null
 }
 
 # ---- panel layout ----------------------------------------------------------------
@@ -254,7 +243,7 @@ EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.deskt
   [ "$(manifest_dest sddm/10-bass.conf)" = /usr/lib/sddm/sddm.conf.d/10-bass.conf ]
   [ "$(manifest_dest sddm/theme.conf.user)" = /usr/share/sddm/themes/breeze/theme.conf.user ]
   awk '/^\[Theme\]/{g=1;next} /^\[/{g=0} g && /^Current=breeze$/{f=1} END{exit !f}' "$BR/sddm/10-bass.conf"
-  grep -qx 'background=/usr/share/wallpapers/Bass/contents/images/3440x1440.png' "$BR/sddm/theme.conf.user"
+  grep -qx 'background=/usr/share/wallpapers/Bass/contents/images/2560x1080.png' "$BR/sddm/theme.conf.user"
   grep -qx 'type=image' "$BR/sddm/theme.conf.user"
   ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -q 'sddm/themes/bass' || false
 }
@@ -326,16 +315,13 @@ EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.deskt
 
 # ---- controllers + Bluetooth (presets live in bass-settings) ------------------------------
 
-@test "bluetooth and joycond are enabled by the bass-settings system preset" {
+@test "bluetooth and joycond are NOT enabled at boot (on demand); packages stay installed" {
   p="$SETTINGS/systemd/81-bass-settings.preset"
-  grep -qx 'enable bluetooth.service' "$p"
-  grep -qx 'enable joycond.service' "$p"
-  # presets are applied by bass-settings' install script, and its deps order the units first
-  grep -q 'preset .*bluetooth.service' "$SETTINGS/bass-settings.install"
-  grep -q 'joycond.service' "$SETTINGS/bass-settings.install"
+  ! grep -qE 'bluetooth|joycond' "$p" || false
+  ! grep -qE 'bluetooth|joycond' "$SETTINGS/bass-settings.install" || false
+  # BlueZ is D-Bus activated (org.bluez -> bluetooth.service) when the KDE applet is used
   grep -E '^depends=' "$SETTINGS/PKGBUILD" | grep -q "'bluez'"
   grep -E '^depends=' "$SETTINGS/PKGBUILD" | grep -q "'joycond-git'"
-  # no second preset file for the same units
   [ ! -e "$BR/systemd" ]
   ! grep -rq 'joycond' "$BR/files.manifest" || false
 }

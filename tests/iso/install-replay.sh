@@ -54,8 +54,11 @@ echo 'KEYMAP=us' >"$T/etc/vconsole.conf"
 step "shellprocess@bass-prepare"
 arch-chroot "$T" /etc/calamares/bass/bass-prepare
 
-step "initcpiocfg + initcpio (systemd hooks, plymouth)"
-sed -i 's/^HOOKS=.*/HOOKS=(base systemd plymouth autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck)/' "$T/etc/mkinitcpio.conf"
+step "initcpiocfg + initcpio"
+# Exactly what CachyOS's initcpiocfg (src/modules/initcpiocfg/main.py) writes
+# for an unencrypted Btrfs root with its config (useSystemdHook: true, remove
+# kms, plymouth present, no fsck on Btrfs).
+sed -i 's/^HOOKS=.*/HOOKS=(base systemd autodetect microcode modconf block keyboard sd-vconsole plymouth filesystems)/' "$T/etc/mkinitcpio.conf"
 arch-chroot "$T" mkinitcpio -P
 
 step "removeuser, users@bass"
@@ -82,6 +85,11 @@ fi
 
 step "shellprocess@bass-post"
 arch-chroot "$T" /etc/calamares/bass/bass-post
+
+step "check: snapshot overlay hook matches the initramfs type"
+dropin="$T/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf"
+if grep -qE '^HOOKS=\(.*\bsystemd\b' "$T/etc/mkinitcpio.conf"; then want=sd-btrfs-overlayfs; else want=btrfs-overlayfs; fi
+grep -qx "HOOKS+=($want)" "$dropin" || { echo "expected HOOKS+=($want) in $dropin" >&2; cat "$dropin" >&2 || true; exit 1; }
 
 step "services-systemd@bass"
 arch-chroot "$T" systemctl enable NetworkManager bluetooth fstrim.timer systemd-timesyncd || true

@@ -48,7 +48,7 @@ live_tree() {
   printf '[Autologin]\nUser=liveuser\n' >"$R/etc/sddm.conf.d/00-bass-live.conf"
   touch "$R/etc/systemd/system/pacman-init.service" "$R/etc/systemd/system/etc-pacman.d-gnupg.mount"
   ln -s ../pacman-init.service "$R/etc/systemd/system/multi-user.target.wants/pacman-init.service"
-  touch "$R/etc/systemd/journald.conf.d/00-bass-live-volatile.conf" \
+  touch "$R/etc/systemd/journald.conf.d/zz-bass-live-volatile.conf" \
     "$R/etc/systemd/logind.conf.d/00-bass-live-nosuspend.conf" \
     "$R/usr/local/bin/bass-install" "$R/usr/local/share/applications/bass-install.desktop"
   echo 'HOOKS=(base udev archiso)' >"$R/etc/mkinitcpio.conf.d/archiso.conf"
@@ -73,7 +73,9 @@ installed_tree() {
   printf '#!/usr/bin/env bash\nprintf "bass-root %%s\\n" "$*" >>"$BASS_TEST_LOG"\n' >"$R/usr/lib/bass/bass-root"
   chmod +x "$R/usr/lib/bass/bass-root"
   touch "$R/opt/bass-offline/limine-mkinitcpio-hook-1.0-1-any.pkg.tar.zst"
-  touch "$R/usr/lib/initcpio/install/sd-btrfs-overlayfs"
+  touch "$R/usr/lib/initcpio/install/sd-btrfs-overlayfs" "$R/usr/lib/initcpio/install/btrfs-overlayfs"
+  # what CachyOS's initcpiocfg writes for Btrfs with useSystemdHook: true
+  echo 'HOOKS=(base systemd autodetect microcode modconf block keyboard sd-vconsole plymouth filesystems)' >"$R/etc/mkinitcpio.conf"
   echo 'x' >"$R/etc/calamares/bass/bass-post"
 }
 
@@ -95,7 +97,7 @@ installed_tree() {
   [ "$status" -eq 0 ]
   for f in etc/systemd/system/pacman-init.service etc/systemd/system/etc-pacman.d-gnupg.mount \
     etc/systemd/system/multi-user.target.wants/pacman-init.service \
-    etc/systemd/journald.conf.d/00-bass-live-volatile.conf etc/systemd/logind.conf.d/00-bass-live-nosuspend.conf \
+    etc/systemd/journald.conf.d/zz-bass-live-volatile.conf etc/systemd/logind.conf.d/00-bass-live-nosuspend.conf \
     usr/local/bin/bass-install usr/local/share/applications/bass-install.desktop usr/local/share/bass-live; do
     [ ! -e "$R/$f" ] && [ ! -L "$R/$f" ] || { echo "still there: $f"; return 1; }
   done
@@ -137,7 +139,52 @@ installed_tree() {
   [ "$status" -eq 0 ]
   assert_called "pacman -U --noconfirm --ask=4 $R/opt/bass-offline/limine-mkinitcpio-hook-1.0-1-any.pkg.tar.zst"
   [ ! -e "$R/opt/bass-offline" ]
+}
+
+@test "post adds sd-btrfs-overlayfs to a systemd-based initramfs" {
+  installed_tree
+  run "$SCRIPTS/bass-post"
+  [ "$status" -eq 0 ]
   grep -qx 'HOOKS+=(sd-btrfs-overlayfs)' "$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf"
+}
+
+@test "post adds btrfs-overlayfs to a busybox (udev) initramfs" {
+  installed_tree
+  echo 'HOOKS=(base udev autodetect microcode modconf block keyboard keymap consolefont plymouth filesystems)' >"$R/etc/mkinitcpio.conf"
+  run "$SCRIPTS/bass-post"
+  [ "$status" -eq 0 ]
+  grep -qx 'HOOKS+=(btrfs-overlayfs)' "$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf"
+  ! grep -q 'sd-btrfs-overlayfs' "$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf" || false
+}
+
+@test "post reads the last HOOKS assignment, drop-ins included" {
+  installed_tree
+  echo 'HOOKS=(base udev block filesystems)' >"$R/etc/mkinitcpio.conf"
+  echo 'HOOKS=(base systemd block filesystems)' >"$R/etc/mkinitcpio.conf.d/50-local.conf"
+  run "$SCRIPTS/bass-post"
+  grep -qx 'HOOKS+=(sd-btrfs-overlayfs)' "$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf"
+}
+
+@test "post warns and adds no overlay hook when the matching hook is not installed" {
+  installed_tree
+  rm "$R/usr/lib/initcpio/install/sd-btrfs-overlayfs"
+  run "$SCRIPTS/bass-post"
+  [ "$status" -eq 0 ]
+  [ ! -e "$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf" ]
+  [[ "$output" == *"sd-btrfs-overlayfs"*"not installed"* ]]
+}
+
+@test "post runs its package changes with snap-pac skipped" {
+  installed_tree
+  cat >"$FAKEBIN/pacman" <<'EOF2'
+#!/usr/bin/env bash
+printf 'pacman %s SNAP_PAC_SKIP=%s\n' "$*" "${SNAP_PAC_SKIP:-}" >>"$BASS_TEST_LOG"
+EOF2
+  chmod +x "$FAKEBIN/pacman"
+  run "$SCRIPTS/bass-post"
+  [ "$status" -eq 0 ]
+  grep -q '^pacman -Rns --noconfirm cachyos-calamares SNAP_PAC_SKIP=y$' "$BASS_TEST_LOG"
+  grep -q '^pacman -U .* SNAP_PAC_SKIP=y$' "$BASS_TEST_LOG"
 }
 
 @test "post sets up snapper: nested .snapshots subvolume and root config registered" {

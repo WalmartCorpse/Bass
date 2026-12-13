@@ -93,7 +93,8 @@ live() { mkdir -p "$BASS_ROOT/run/archiso"; }
   live
   run "$BASS" rescue list
   [ "$status" -eq 0 ]
-  assert_called "mount -o subvolid=5 /dev/nvme0n1p2 $TOP"
+  assert_called "mount -o ro,subvolid=5 /dev/nvme0n1p2 $TOP"
+  ! grep -q 'remount,rw' "$BASS_TEST_LOG" || false
   ! grep -q "^mount .*/dev/nvme0n1p1" "$BASS_TEST_LOG" || false
   [[ "$output" == *"/dev/nvme0n1p2"* ]]
   [[ "$output" == *"11"*"2026-12-12 18:00:00"*"pacman -Syu"* ]]
@@ -126,6 +127,10 @@ live() { mkdir -p "$BASS_ROOT/run/archiso"; }
   # a writable copy of snapshot 11 becomes @; the broken @ is kept aside
   grep -qE "^btrfs subvolume snapshot $TOP/@/\.snapshots/11/snapshot $TOP/@bass-restore-[0-9-]+$" "$BASS_TEST_LOG"
   assert_called "btrfs subvolume set-default 777 $TOP"
+  assert_called "mount -o remount,rw $TOP"
+  rw="$(grep -n 'remount,rw' "$BASS_TEST_LOG" | cut -d: -f1)"
+  snap="$(grep -n '^btrfs subvolume snapshot' "$BASS_TEST_LOG" | cut -d: -f1)"
+  [ "$rw" -lt "$snap" ]
   [ "$(cat "$TOP/@/etc/which")" = "marker-11" ]
   ls -d "$TOP"/@bass-broken-* >/dev/null
   # the snapshot history moves into the new @ (it is what Limine lists)
@@ -135,6 +140,25 @@ live() { mkdir -p "$BASS_ROOT/run/archiso"; }
   assert_called "mount UUID=AAAA-BBBB $BASS_ROOT/run/bass/rescue/root/boot"
   assert_called "arch-chroot $BASS_ROOT/run/bass/rescue/root limine-update"
   [[ "$output" == *"Snapshot 11 is now the system"* ]]
+}
+
+@test "rescue set-default puts @ and its snapshot history back when the swap fails" {
+  live
+  echo "current" >"$TOP/@/etc/which"
+  cat >"$FAKEBIN/mv" <<EOF
+#!/usr/bin/env bash
+# fail only the step that moves the restored copy into place
+if [[ "\$1" == *@bass-restore-* && "\$2" == "$TOP/@" ]]; then exit 1; fi
+exec /bin/mv "\$@"
+EOF
+  chmod +x "$FAKEBIN/mv"
+  run "$BASS" rescue set-default 11
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"old system was put back"* ]]
+  [ "$(cat "$TOP/@/etc/which")" = "current" ]
+  [ -d "$TOP/@/.snapshots/12" ]
+  ! ls -d "$TOP"/@bass-broken-* 2>/dev/null || false
+  ! grep -q '^btrfs subvolume set-default' "$BASS_TEST_LOG" || false
 }
 
 @test "rescue set-default rejects unknown or bad ids before touching the disk" {

@@ -8,7 +8,7 @@
 #  - The user-side half only validates arguments; everything that mounts or
 #    changes the disk runs in `bass-root rescue ...` (pkexec, polkit).
 #  - Finding the volume: every Btrfs partition from lsblk is mounted at its
-#    top level (subvolid=5) on /run/bass/rescue/top; the first one whose
+#    top level (subvolid=5), read-only, on /run/bass/rescue/top; the first one whose
 #    @/usr/lib/os-release says ID=bass is used (or the one given by --device).
 #  - Layout (CachyOS/Calamares, see iso/README.md): root subvolume @ with
 #    snapper's snapshots nested at @/.snapshots/<n>/snapshot, ESP on /boot.
@@ -112,7 +112,8 @@ _rescue_open() {
   fi
   mkdir -p "$top" || bass_die 1 "cannot create $top"
   for dev in "${devs[@]}"; do
-    mount -o subvolid=5 "$dev" "$top" || continue
+    # read-only until an action needs to write (set-default remounts rw)
+    mount -o ro,subvolid=5 "$dev" "$top" || continue
     R_TOP_MOUNTED=1
     if _rescue_is_bass "$top"; then
       R_DEV="$dev"
@@ -193,6 +194,7 @@ _rescue_set_default() {
   new="$top/@bass-restore-$ts"
   old="$top/@bass-broken-$ts"
   [[ -e "$new" || -e "$old" ]] && bass_die 1 "$new or $old already exists; try again in a second"
+  mount -o remount,rw "$top" || bass_die 1 "could not make $R_DEV writable"
   btrfs subvolume snapshot "$src" "$new" || bass_die 1 "could not copy snapshot $R_ID"
   # The copy has an empty placeholder where the nested .snapshots subvolume
   # was; the real history moves into the new @ so Limine and snapper keep it.
@@ -206,8 +208,11 @@ _rescue_set_default() {
     bass_die 1 "could not move the current system aside; nothing was changed except the copy $new"
   fi
   if ! mv "$new" "$top/@"; then
-    mv "$old" "$top/@"
-    bass_die 1 "could not put the snapshot in place; the old system was put back"
+    # put everything back as it was: old @, then its snapshot history
+    if mv "$old" "$top/@" && { [[ ! -d "$new/.snapshots" ]] || mv "$new/.snapshots" "$top/@/.snapshots"; }; then
+      bass_die 1 "could not put the snapshot in place; the old system was put back (the unused copy is ${new##*/})"
+    fi
+    bass_die 1 "could not put the snapshot in place AND could not fully undo: check ${old##*/}, ${new##*/} and @ on $R_DEV by hand (bass rescue chroot will not work until @ exists)"
   fi
   newid="$(btrfs subvolume show "$top/@" | awk -F: '/Subvolume ID/ { gsub(/[[:space:]]/, "", $2); print $2; exit }')"
   if [[ "$newid" =~ ^[0-9]+$ ]]; then

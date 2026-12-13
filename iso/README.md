@@ -4,6 +4,17 @@ Builds `bass-1.0-x86_64.iso`: a live USB that boots into Plasma as `liveuser`
 (no password) so Bass can be tried first, with an **Install Bass** icon on the
 desktop (Calamares). The USB stick doubles as the rescue drive (`bass rescue`).
 
+## Before you install
+
+- **Secure Boot must be OFF** in the firmware (BIOS) to boot the live USB: the
+  ISO is not signed with keys your PC trusts. Bass's own Secure Boot (sbctl,
+  Bass keys + Microsoft keys) is set up after installing with
+  `bass security secureboot-setup`.
+- **Check the target drive.** "Erase disk" is preselected, on the first disk
+  Calamares lists. On the partition page, and again on the summary page, check
+  the drive's model and size before clicking Install: everything on that drive
+  is deleted.
+
 ## Building
 
 - **CI:** the `iso` job in `.github/workflows/packages.yml` (after `build`, same

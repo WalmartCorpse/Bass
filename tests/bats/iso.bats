@@ -102,6 +102,9 @@ assert p["initialPartitioningChoice"] == "erase"
 assert p["enableLuksAutomatedPartitioning"] is True
 assert p.get("preCheckEncryption", False) is False
 assert p["efiSystemPartition"] == "/boot"
+assert p["efi"]["mountPoint"] == "/boot"
+assert p["efi"]["recommendedSize"] == p["efiSystemPartitionSize"] == "4096MiB"
+assert p["efi"]["minimumSize"] == "2048MiB"
 assert p["defaultPartitionTableType"] == "gpt"
 ' "$CAL/modules/partition-bass.conf"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -166,7 +169,7 @@ assert yaml.safe_load(open(os.path.join(d, "displaymanager-bass.conf")))["displa
 @test "every live-only file in the image is removed by bass-prepare" {
   for f in etc/sudoers.d/00-bass-live etc/polkit-1/rules.d/48-bass-live.rules etc/sddm.conf.d/00-bass-live.conf \
     etc/systemd/system/pacman-init.service etc/systemd/system/etc-pacman.d-gnupg.mount \
-    etc/systemd/journald.conf.d/00-bass-live-volatile.conf etc/systemd/logind.conf.d/00-bass-live-nosuspend.conf \
+    etc/systemd/journald.conf.d/zz-bass-live-volatile.conf etc/systemd/logind.conf.d/00-bass-live-nosuspend.conf \
     etc/mkinitcpio.conf.d/archiso.conf usr/local/bin/bass-install usr/local/share/applications/bass-install.desktop \
     usr/local/share/bass-live; do
     [ -e "$ISO/airootfs/$f" ] || { echo "not in image: $f"; return 1; }
@@ -187,6 +190,14 @@ assert yaml.safe_load(open(os.path.join(d, "displaymanager-bass.conf")))["displa
   [ "$(readlink "$CAL/branding/bass/logo.png")" = /usr/share/plymouth/themes/bass/logo.png ]
   grep -qx 'plymouth/bass/logo.png /usr/share/plymouth/themes/bass/logo.png 644' "$BASS_REPO_DIR/packages/bass-branding/files.manifest"
   grep -q 'contents/screenshot.png 644' "$BASS_REPO_DIR/packages/bass-branding/files.manifest"
+}
+
+@test "live volatile journal drop-in sorts after bass-settings' persistent one" {
+  live="$(ls "$ISO/airootfs/etc/systemd/journald.conf.d/")"
+  [ "$live" = zz-bass-live-volatile.conf ]
+  per="$(awk '$2 ~ /journald.conf.d/ { n=split($2, a, "/"); print a[n] }' "$BASS_REPO_DIR/packages/bass-settings/files.manifest")"
+  [ -n "$per" ]
+  [ "$(printf '%s\n%s\n' "$per" "$live" | LC_ALL=C sort | tail -1)" = "$live" ]
 }
 
 @test "kernel cmdline gets splash: plymouth is a bass-branding dependency" {

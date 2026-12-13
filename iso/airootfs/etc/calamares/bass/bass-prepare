@@ -22,7 +22,7 @@ live_only=(
   /etc/systemd/system/multi-user.target.wants/pacman-init.service
   /etc/systemd/system/pacman-init.service
   /etc/systemd/system/etc-pacman.d-gnupg.mount
-  /etc/systemd/journald.conf.d/00-bass-live-volatile.conf
+  /etc/systemd/journald.conf.d/zz-bass-live-volatile.conf
   /etc/systemd/logind.conf.d/00-bass-live-nosuspend.conf
   /etc/mkinitcpio.conf.d/archiso.conf
   /usr/local/bin/bass-install
