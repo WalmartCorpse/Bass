@@ -282,6 +282,18 @@ Do this once the backup drive arrives.
 - [ ] **D10h. Startup apps.** `bass startup on steam`, log out and in. Pass: Steam is in the tray, no window. `bass startup off steam`.
 - [ ] **D10i. Cleanup asks first.** `bass clean check`, then `bass clean run` and answer **n** to everything. Pass: nothing was deleted (`bass clean check` shows the same numbers).
 
+### D11. Bass 1.2
+
+- [ ] **D11a. Speed check.** `bass hw check`. Pass: RAM speed matches your kit's sticker (after XMP), Resizable BAR on.
+- [ ] **D11b. Game profile.** In Control Center > Games pick Deadlock, Save, Use in Steam (Steam closed), start it. Pass: Bass Boost turns on while it runs (`bass boost status`) and off after you quit.
+- [ ] **D11c. DX11 + ultrawide.** A DX12 game with `-dx11` in Launch options starts in DX11; a 16:9-only game with Ultrawide "16:9 in the middle" shows black bars left and right, not stretched.
+- [ ] **D11d. Stutter report.** MangoHud on, Shift+F2 for a minute of play, Shift+F2, then `bass game report`.
+- [ ] **D11e. Frame generation** (only if you own Lossless Scaling, single-player game): turn it on for that game. Pass: MangoHud FPS roughly doubles. Record the result either way.
+- [ ] **D11f. Hear better.** `bass audio hear on`, start a game: it offers 7.1 / surround in its audio settings; footsteps move around your head. Discord voices clear. `bass audio hear off`: sound as before (D2 routing still right).
+- [ ] **D11g. Instant replay.** OBS open, `bass obs replay start`, play 1 min, `bass obs replay save`. Pass: a file in ~/Videos.
+- [ ] **D11h. Sleep and wake** with a game open: no black screen, game still runs (repeat D9).
+- [ ] **D11i. MA3 sandbox.** `bass ma3 launch`. Pass: MA3 starts; its file dialogs show only S: (Shows) and C:.
+
 ## E. Safety checks
 
 These test the undo button and the crash report. Do them after D passes, so you have a good system to fall back to.

@@ -104,7 +104,25 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 - **Startup apps:** only GoXLR Utility starts at login. `bass startup on steam` (also `vesktop`, `easyeffects`) adds one, started minimized; `bass startup off steam` removes it.
 - **Cleanup:** once a month a notification says how much space could be freed. Nothing is deleted until you say yes: `bass clean run` asks about each item.
 
-## 9. If something goes wrong
+## 9. New in Bass 1.2
+
+- **Free speed check first:** Control Center, **Speed check** (or `bass hw check`). It tells you if your RAM runs below its rated speed (XMP off) or Resizable BAR is off, with the exact BIOS steps for your board. Bass never changes the BIOS itself.
+- **Game settings per game:** Control Center, **Games**. Pick a game, set what you want, **Save**, then **Use these settings in Steam** once (Steam must be closed). Or in a terminal: `bass game set <id> boost=1 args=-dx11`, then `bass game add <id>` (ids: `bass game list`).
+  - *Launch options*, e.g. `-dx11`: DX11 is often faster than DX12 on NVIDIA.
+  - *Ultrawide*: for games without 21:9, run them 16:9 in the middle, stretched, or forced to 2560×1080.
+  - *Bass Boost while this game runs*: on when the game starts, off when it closes. Deadlock has this on by default.
+  - *FPS overlay*: MangoHud. In game, **Shift+F2** starts and stops a recording, and `bass game report` then shows average FPS, 1 % lows and stutters.
+  - *Frame generation* (needs Lossless Scaling from Steam) and *Newest DLSS*: they hook into the game, so they are off everywhere until you turn them on for one game. Only use them in single-player games.
+  - *Proton version*: then `bass game proton <id>` (Steam closed).
+- **Hear better:** Control Center, Extras, *Hear better* (or `bass audio hear on`). Games get virtual 7.1 surround for your headphones (clearer footsteps), everything gets the HD 280 PRO correction, and Discord gets a voice-clarity lift. `bass audio hear off` puts sound back exactly as before. For a game "focus" sound, load the EasyEffects preset **Bass-Game-Focus**.
+- **Instant replay:** in OBS, Start Replay Buffer (or `bass obs replay start`). `bass obs replay save` keeps the last 60 seconds. Tip: System Settings, Keyboard, Shortcuts, Add New, Command, `bass obs replay save`, and give it a key.
+- **Quieter Show Mode:** `bass show power balanced` keeps Balanced fans while you program shows.
+- **grandMA3** now runs in a sandbox: it only sees its own folder and `~/Shows`.
+- **Sleep:** the NVIDIA settings for waking up without a black screen are on.
+- **Ultrawide window tiles:** KDE already gives the 21:9 screen a 25/50/25 layout. Hold Shift while dragging a window to drop it into a tile; Meta+T changes the layout.
+- **Updates for Bass itself:** see `docs/SIGNING.md` (a one-time key, about 5 minutes). After that, Control Center, Updates updates Bass too, no reinstall.
+
+## 10. If something goes wrong
 
 - **It won't boot:** the **Bass Boot Report** screen appears. Take a photo and send it to Claude. Press **3** for a repair terminal.
 - **Black screen or no desktop at all:** boot the USB stick, open a terminal and run `bass rescue list`. Send Claude a photo.
