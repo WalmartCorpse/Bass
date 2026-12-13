@@ -6,6 +6,8 @@
 #     (pacman -Si). Fails listing the missing names.
 #  2. linux-cachyos and linux-cachyos-nvidia-open must share a version base
 #     (pkgver, ignoring pkgrel), so the NVIDIA module matches the kernel.
+#  3. linux-cachyos-nvidia-open must depend on linux-cachyos=<version>, so
+#     pacman cannot upgrade one without the other.
 set -euo pipefail
 
 # Names built by this repo: package names plus everything they provide.
@@ -45,4 +47,12 @@ if [ "${kver%-*}" != "${nver%-*}" ]; then
   echo "linux-cachyos ($kver) and linux-cachyos-nvidia-open ($nver) have different version bases" >&2
   rc=1
 fi
+ndeps=$(pacman -Si linux-cachyos-nvidia-open | awk -F': *' '$1 ~ /^Depends On/ { print $2; exit }')
+case " $ndeps " in
+  *" linux-cachyos="*) ;;
+  *)
+    echo "linux-cachyos-nvidia-open does not depend on linux-cachyos= (Depends On: $ndeps)" >&2
+    rc=1
+    ;;
+esac
 exit "$rc"
