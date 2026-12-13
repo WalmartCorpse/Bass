@@ -91,7 +91,7 @@ dropin="$T/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf"
 if grep -qE '^HOOKS=\(.*\bsystemd\b' "$T/etc/mkinitcpio.conf"; then want=sd-btrfs-overlayfs; else want=btrfs-overlayfs; fi
 grep -qx "HOOKS+=($want)" "$dropin" || { echo "expected HOOKS+=($want) in $dropin" >&2; cat "$dropin" >&2 || true; exit 1; }
 # bass-post must rebuild the initramfs after writing the drop-in
-find "$T/boot" -name 'initramfs*' -newer "$dropin" | grep -q . ||
+[ -n "$(find "$T/boot" -name 'initramfs*' -newer "$dropin" -print -quit)" ] ||
   { echo "no initramfs on /boot is newer than $dropin (not rebuilt)" >&2; exit 1; }
 
 step "services-systemd@bass"
