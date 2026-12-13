@@ -106,7 +106,30 @@ if [[ -n "$G_ARGS" ]]; then
   read -r -a extra <<<"$G_ARGS"
   cmd+=("${extra[@]}")
 fi
-if [[ "$G_MANGOHUD" == 1 ]]; then
+# FPS cap through MangoHud's limiter (works for Proton, Vulkan and OpenGL
+# games; no game files touched). auto = game screen refresh - 3.
+cap=""
+case "$G_FPS_CAP" in
+  off) ;;
+  auto)
+    if j="$(kscreen-doctor -j 2>/dev/null)" && cap="$("${BASS_DISPLAY_HELPER:-/usr/lib/bass/bass-display}" cap <<<"$j" 2>/dev/null)" &&
+      [[ "$cap" =~ ^[0-9]+$ ]]; then :; else
+      cap=""
+      echo "bass-game: could not read the screen's refresh rate; starting without the FPS cap" >&2
+    fi
+    ;;
+  *) cap="$G_FPS_CAP" ;;
+esac
+if [[ -n "$cap" ]]; then
+  if [[ -n "${MANGOHUD_CONFIG:-}" ]]; then
+    export MANGOHUD_CONFIG="$MANGOHUD_CONFIG,fps_limit=$cap"
+  elif [[ "$G_MANGOHUD" == 1 ]]; then
+    export MANGOHUD_CONFIG="read_cfg,fps_limit=$cap"   # keep the overlay's config file
+  else
+    export MANGOHUD_CONFIG="no_display,fps_limit=$cap" # limiter only, no overlay
+  fi
+fi
+if [[ "$G_MANGOHUD" == 1 || -n "$cap" ]]; then
   mkdir -p "$(_game_logdir)" 2>/dev/null
   cmd=(mangohud "${cmd[@]}")
 fi

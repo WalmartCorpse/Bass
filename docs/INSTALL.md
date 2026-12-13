@@ -38,6 +38,7 @@ Press **Delete** while the PC starts to open the BIOS.
 1. Plug in the stick and start the PC. Press **F12** for the boot menu and pick the **UEFI** entry for the USB stick.
 2. Choose **Bass** in the menu. It boots straight to the desktop with no password.
 3. Try things: Ethernet, both monitors, GoXLR sound, open Steam and Zen. Nothing is saved to your drive.
+   Everything you change lives in RAM (up to 75 % of it), so don't install games on the live stick.
 4. Quick checks in a terminal (Konsole, or press F12 for the drop-down one):
    ```
    bass version
@@ -106,7 +107,7 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 ## 9. New in Bass 1.2
 
-- **Free speed check first:** Control Center, **Speed check** (or `bass hw check`). It tells you if your RAM runs below its rated speed (XMP off) or Resizable BAR is off, with the exact BIOS steps for your board. Bass never changes the BIOS itself.
+- **Free speed check first:** Control Center, **Speed & screens** (or `bass hw check`). It tells you if your RAM runs below its rated speed (XMP off) or Resizable BAR is off, with the exact BIOS steps for your board. Bass never changes the BIOS itself.
 - **Game settings per game:** Control Center, **Games**. Pick a game, set what you want, **Save**, then **Use these settings in Steam** once (Steam must be closed). Or in a terminal: `bass game set <id> boost=1 args=-dx11`, then `bass game add <id>` (ids: `bass game list`).
   - *Launch options*, e.g. `-dx11`: DX11 is often faster than DX12 on NVIDIA.
   - *Ultrawide*: for games without 21:9, run them 16:9 in the middle, stretched, or forced to 2560×1080.
@@ -122,7 +123,29 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 - **Ultrawide window tiles:** KDE already gives the 21:9 screen a 25/50/25 layout. Hold Shift while dragging a window to drop it into a tile; Meta+T changes the layout.
 - **Updates for Bass itself:** see `docs/SIGNING.md` (a one-time key, about 5 minutes). After that, Control Center, Updates updates Bass too, no reinstall.
 
-## 10. If something goes wrong
+## 10. Ultrawide: smoothest and sharpest
+
+For the MSI MAG301CR2 (2560×1080, 200 Hz, FreeSync Premium 48–200 Hz).
+
+**On the monitor** (joystick under the screen):
+- **Adaptive Sync / FreeSync: On.** Without it the PC cannot match the screen to your FPS.
+- **Response Time: Fast.** Fastest usually leaves bright or dark trails on this VA panel; compare both and keep the cleaner one.
+- **MPRT / Anti Motion Blur: Off.** It strobes the backlight and usually cannot run together with FreeSync.
+- **Night Vision: Off** (Normal at most). **Sharpness:** default. Higher adds halos.
+- **Cable: DisplayPort** (or USB-C). Over HDMI the MSI stops at 180 Hz.
+
+**In Bass:**
+- Control Center, **Speed & screens** (or `bass display status`) checks each screen: resolution, refresh rate, adaptive sync, primary screen, cable, scale and colour range, and says what to fix.
+- **Use best screen settings** (or `bass display best`): native resolution at the highest refresh rate, adaptive sync on, ultrawide primary. A new install does this once at first login.
+- **FPS cap:** Control Center, Games, *FPS cap* (or `bass game set <id> fps_cap=auto`). *Auto* caps 3 FPS under the refresh rate (197 on 200 Hz). With adaptive sync that is the smoothest, lowest-lag setup: no tearing and no V-Sync delay. Deadlock has it on by default. It uses MangoHud's limiter, so the overlay stays hidden unless you turn it on.
+
+**In each game:**
+- Display mode **Fullscreen** or **Borderless**, resolution **2560×1080**.
+- **V-Sync off** in the game (adaptive sync plus the Bass FPS cap do its job without the lag). Turn **NVIDIA Reflex On** where offered.
+- Sharpest picture: **DLAA**, or **DLSS Quality** if you need more FPS. Avoid FSR 1 / "resolution scale" below 100 %.
+- No 21:9 in a game? Games page, *Ultrawide*: 16:9 in the middle (clean black bars) is the sharpest choice.
+
+## 11. If something goes wrong
 
 - **It won't boot:** the **Bass Boot Report** screen appears. Take a photo and send it to Claude. Press **3** for a repair terminal.
 - **Black screen or no desktop at all:** boot the USB stick, open a terminal and run `bass rescue list`. Send Claude a photo.

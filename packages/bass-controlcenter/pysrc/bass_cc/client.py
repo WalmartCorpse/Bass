@@ -137,7 +137,7 @@ class CleanReport:
 
 STARTUP_APPS = ("steam", "vesktop", "easyeffects", "goxlr")
 
-GAME_KEYS = ("args", "ultrawide", "mangohud", "boost", "framegen", "framegen_mult", "dlss", "proton")
+GAME_KEYS = ("args", "ultrawide", "mangohud", "boost", "framegen", "framegen_mult", "dlss", "fps_cap", "proton")
 
 
 @dataclass
@@ -159,6 +159,7 @@ class GameProfile:
     framegen_mult: int = 2
     dlss: bool = False
     proton: str = ""
+    fps_cap: str = "off"
 
 
 @dataclass
@@ -363,7 +364,7 @@ class BassClient:
         on = lambda k: str(d.get(k, "0")) == "1"  # noqa: E731
         return GameProfile(str(appid), str(d.get("name", "")), str(d.get("args", "")), str(d.get("ultrawide", "off")),
                            on("mangohud"), on("boost"), on("framegen"), int(d.get("framegen_mult") or 2),
-                           on("dlss"), str(d.get("proton", "")))
+                           on("dlss"), str(d.get("proton", "")), fps_cap=str(d.get("fps_cap") or "off"))
 
     def set_game(self, appid: str, **values) -> None:
         if not str(appid).isdigit():
@@ -410,3 +411,16 @@ class BassClient:
         if action not in ("start", "save", "stop"):
             raise ValueError(action)
         self._do_strict("obs", "replay", action)
+
+    # -- screens ----------------------------------------------------------------
+    def display_report(self) -> str:
+        rc, out = self._run([BASS, "display", "status"])
+        if rc == 3:
+            return "Screens can only be checked inside the desktop session."
+        if rc != 0:
+            raise BassError(f"bass display status failed (exit {rc})")
+        return out
+
+    def display_best(self) -> None:
+        """Native resolution, highest refresh rate, adaptive sync, ultrawide primary."""
+        self._do_strict("display", "best")

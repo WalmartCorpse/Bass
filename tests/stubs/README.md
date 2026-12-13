@@ -34,3 +34,9 @@ until SIGTERM and does not run its wrapped command (used by the Show Mode tests)
 `pgrep.running` fixture, else 1 (nothing running is the default).
 
 `bwrap` logs its call, then runs the wrapped command (in `--chdir`) unsandboxed.
+
+`kscreen-doctor -j` prints the screens JSON in `$KSCREEN_JSON` (default
+`fixtures/kscreen-good.json`: ultrawide at 200 Hz with adaptive sync, primary).
+Its `.rc` fixture is checked before printing, so a failing `-j` prints nothing.
+
+`mangohud` logs its call, then runs the wrapped command (like `bwrap`).

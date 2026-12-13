@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # bass-vrr-default: set adaptive sync (VRR) to "automatic" on every enabled
-# output, once, on the first Plasma login.
+# output, once, on the first Plasma login. With bass-cli's bass-display
+# helper present it also sets each screen to its native resolution at the
+# highest refresh rate (KDE can start a 200 Hz monitor at 60 Hz) and makes
+# the ultrawide the primary screen (same as `bass display best`).
 #
 # Plasma 6 keeps VRR per output (vrrPolicy in ~/.config/kwinoutputconfig.json,
 # keyed by monitor), not in kwinrc, and KWin has no system-wide default for it,
@@ -38,6 +41,15 @@ while IFS= read -r name; do
     applied=1
   fi
 done <<<"$outputs"
+
+# Best mode and primary screen, in one call (skipped when already right).
+helper="${BASS_DISPLAY_HELPER:-/usr/lib/bass/bass-display}"
+if [[ -x "$helper" ]] && json="$(kscreen-doctor -j 2>/dev/null)"; then
+  mapfile -t plan < <("$helper" plan <<<"$json" 2>/dev/null)
+  if ((${#plan[@]})) && kscreen-doctor "${plan[@]}" >/dev/null 2>&1; then
+    applied=1
+  fi
+fi
 
 # Only remember success if at least one call worked, else retry next login.
 if [[ "$applied" -eq 1 ]]; then

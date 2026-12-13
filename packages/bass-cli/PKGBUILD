@@ -16,6 +16,7 @@ package() {
   install -Dm755 "$src/bin/bass-game" "$pkgdir/usr/bin/bass-game"
   install -Dm755 "$src/libexec/bass-steam-edit" "$pkgdir/usr/lib/bass/bass-steam-edit"
   install -Dm755 "$src/libexec/bass-obs-ws" "$pkgdir/usr/lib/bass/bass-obs-ws"
+  install -Dm755 "$src/libexec/bass-display" "$pkgdir/usr/lib/bass/bass-display"
   local f
   for f in "$src"/lib/*.sh; do
     install -Dm644 "$f" "$pkgdir/usr/lib/bass/$(basename "$f")"

@@ -1,0 +1,12 @@
+{"outputs":[
+ {"id":1,"name":"DP-1","type":14,"enabled":true,"connected":true,"priority":1,"scale":1,
+  "currentModeId":"3","size":{"width":2560,"height":1080},
+  "modes":[{"id":"1","name":"2560x1080@60","refreshRate":60.0,"size":{"width":2560,"height":1080}},
+           {"id":"3","name":"2560x1080@200","refreshRate":199.99,"size":{"width":2560,"height":1080}}],
+  "vrrPolicy":2,"rgbRange":0},
+ {"id":2,"name":"HDMI-A-1","type":11,"enabled":true,"connected":true,"priority":2,"scale":1,
+  "currentModeId":"11","size":{"width":1920,"height":1080},
+  "modes":[{"id":"10","name":"1920x1080@60","refreshRate":60.0,"size":{"width":1920,"height":1080}},
+           {"id":"11","name":"1920x1080@75","refreshRate":74.97,"size":{"width":1920,"height":1080}}],
+  "rgbRange":0}
+]}

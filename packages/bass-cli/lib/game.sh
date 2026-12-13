@@ -18,13 +18,17 @@
 #   FRAMEGEN    0|1   lsfg-vk frame generation (needs Lossless Scaling on Steam)
 #   FRAMEGEN_MULT 2|3|4
 #   DLSS        0|1   newest DLSS presets + DLL update (CachyOS dlss-swapper set)
+#   FPS_CAP     off | auto | 30-1000  frame cap via MangoHud's limiter (overlay
+#               stays hidden unless MANGOHUD=1). auto = the game screen's
+#               refresh rate minus 3 (`bass display cap`): with adaptive sync
+#               that keeps games inside the VRR range, no V-Sync lag, no tearing
 #   PROTON      Steam compatibility tool name (applied by `bass game add` and
 #               `bass game proton`, while Steam is closed)
 # Ban safety: FRAMEGEN and DLSS hook into the game, so they are only ever on
 # for a game whose profile turns them on; bass-game sets DISABLE_LSFGVK=1
 # otherwise. Nothing here touches game files or memory.
 
-BASS_GAME_KEYS=(NAME ARGS ULTRAWIDE MANGOHUD BOOST FRAMEGEN FRAMEGEN_MULT DLSS PROTON)
+BASS_GAME_KEYS=(NAME ARGS ULTRAWIDE MANGOHUD BOOST FRAMEGEN FRAMEGEN_MULT DLSS FPS_CAP PROTON)
 
 _game_dir() { bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/bass/games"; }
 _game_sysdir() { bass_path /usr/share/bass/games; }
@@ -67,7 +71,7 @@ _game_profile_file() {
 # shellcheck disable=SC2034  # G_* are read by bin/bass-game and _game_show
 bass_game_load() {
   local f k v line
-  G_NAME="" G_ARGS="" G_ULTRAWIDE=off G_MANGOHUD=0 G_BOOST=0 G_FRAMEGEN=0 G_FRAMEGEN_MULT=2 G_DLSS=0 G_PROTON=""
+  G_NAME="" G_ARGS="" G_ULTRAWIDE=off G_MANGOHUD=0 G_BOOST=0 G_FRAMEGEN=0 G_FRAMEGEN_MULT=2 G_DLSS=0 G_FPS_CAP=off G_PROTON=""
   f="$(_game_profile_file "$1")"
   [[ -n "$f" ]] || return 0
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -87,6 +91,7 @@ _game_check() {
     ULTRAWIDE) [[ "$2" =~ ^(off|center|stretch|native)$ ]] ;;
     MANGOHUD | BOOST | FRAMEGEN | DLSS) [[ "$2" =~ ^[01]$ ]] ;;
     FRAMEGEN_MULT) [[ "$2" =~ ^[234]$ ]] ;;
+    FPS_CAP) [[ "$2" =~ ^(off|auto)$ ]] || { [[ "$2" =~ ^[1-9][0-9]{1,3}$ ]] && (($2 >= 30 && $2 <= 1000)); } ;;
     PROTON) [[ -z "$2" || "$2" =~ ^[A-Za-z0-9._\ +-]{1,64}$ ]] ;;
     *) return 1 ;;
   esac || { echo "bass game: bad value for $1: $2" >&2; return 1; }

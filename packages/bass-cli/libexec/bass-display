@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""bass-display: screen check for `bass display` and first-login defaults.
+
+Reads `kscreen-doctor -j` JSON on stdin.
+  status [--json]  each enabled screen: mode, best mode, adaptive sync, primary,
+                   scale, RGB range, and plain-words issues; plus the FPS cap
+  plan             kscreen-doctor arguments, one per line, that set each screen
+                   to its best mode, adaptive sync to automatic, and the game
+                   screen as primary (never touches RGB range or scale)
+  cap              FPS cap for games: game screen's refresh rate minus 3
+
+The game screen is the widest enabled screen (aspect ratio 2 or more, an
+ultrawide), else the primary one. KWin writes "vrrPolicy" only for screens
+that can do adaptive sync, so a missing key means unsupported (often FreeSync
+switched off in the monitor's own menu, or the cable).
+Exit codes: 0 ok, 2 usage, 3 no screens / unreadable input.
+"""
+import json
+import sys
+
+VRR = {0: "never", 1: "always", 2: "automatic"}
+RGB = {0: "automatic", 1: "full", 2: "limited"}
+
+
+def hz(mode):
+    return float(mode.get("refreshRate") or 0)
+
+
+def size(mode):
+    s = mode.get("size") or {}
+    return int(s.get("width") or 0), int(s.get("height") or 0)
+
+
+def label(mode):
+    if not mode:
+        return "?"
+    w, h = size(mode)
+    return "%dx%d@%d" % (w, h, round(hz(mode)))
+
+
+def best_mode(modes):
+    """Largest size (native resolution), then the highest refresh rate."""
+    if not modes:
+        return None
+    return max(modes, key=lambda m: (size(m)[0] * size(m)[1], hz(m)))
+
+
+def current_mode(o):
+    cur = str(o.get("currentModeId", ""))
+    return next((m for m in o.get("modes", []) if str(m.get("id")) == cur), None)
+
+
+def load():
+    try:
+        data = json.load(sys.stdin)
+        outs = [o for o in data.get("outputs", []) if o.get("enabled") and o.get("name") and o.get("modes")]
+    except (ValueError, AttributeError, TypeError):
+        outs = []
+    if not outs:
+        print("bass display: no screens found (is the desktop running?)", file=sys.stderr)
+        sys.exit(3)
+    return outs
+
+
+def game_screen(outs):
+    def aspect(o):
+        w, h = size(current_mode(o) or best_mode(o["modes"]))
+        return w / h if h else 0
+    wide = [o for o in outs if aspect(o) >= 2]
+    if wide:
+        return max(wide, key=lambda o: (aspect(o), -int(o.get("priority") or 99)))
+    prim = [o for o in outs if int(o.get("priority") or 0) == 1]
+    return prim[0] if prim else outs[0]
+
+
+def fps_cap(game):
+    cur = current_mode(game) or best_mode(game["modes"])
+    return max(30, int(round(hz(cur))) - 3)
+
+
+def check(o, is_game):
+    cur, best = current_mode(o), best_mode(o["modes"])
+    issues = []
+    if cur and best:
+        if size(cur) != size(best):
+            issues.append("not at its native resolution (%dx%d)" % size(best))
+        elif hz(best) - hz(cur) >= 1:
+            issues.append("runs at %d Hz but can do %d Hz" % (round(hz(cur)), round(hz(best))))
+    vrr = VRR.get(o.get("vrrPolicy"), "unsupported") if "vrrPolicy" in o else "unsupported"
+    if is_game:
+        if vrr == "unsupported":
+            issues.append("no adaptive sync (VRR): turn on FreeSync / Adaptive-Sync in the monitor's own menu")
+        elif vrr == "never":
+            issues.append("adaptive sync (VRR) is off")
+        if int(o.get("priority") or 0) != 1:
+            issues.append("not the primary screen (games and the taskbar open on the primary screen)")
+        if o["name"].startswith("HDMI"):
+            issues.append("connected over HDMI: ultrawide 200 Hz monitors like the MSI MAG301CR2 reach "
+                          "full speed only over DisplayPort (or USB-C); HDMI tops out lower")
+    scale = float(o.get("scale") or 1)
+    if abs(scale - 1) > 0.01:
+        issues.append("scale %d%%: 100%% is sharpest on a 1080-line screen "
+                      "(System Settings > Display)" % round(scale * 100))
+    rgb = RGB.get(o.get("rgbRange"), "automatic") if "rgbRange" in o else None
+    if rgb == "limited":
+        issues.append("limited colour range: blacks look grey and colours washed out; fix with "
+                      "kscreen-doctor output.%s.rgbrange.full (undo: .automatic)" % o["name"])
+    return {
+        "name": o["name"],
+        "game": is_game,
+        "mode": label(cur),
+        "best": label(best),
+        "vrr": vrr,
+        "primary": int(o.get("priority") or 0) == 1,
+        "scale": scale,
+        "rgb_range": rgb or "automatic",
+        "issues": issues,
+    }
+
+
+def plan(outs):
+    game = game_screen(outs)
+    args = []
+    for o in outs:
+        cur, best = current_mode(o), best_mode(o["modes"])
+        if best and (not cur or str(cur.get("id")) != str(best.get("id"))) and \
+                (not cur or size(cur) != size(best) or hz(best) - hz(cur) >= 1):
+            args.append("output.%s.mode.%s" % (o["name"], best.get("id")))
+        if "vrrPolicy" in o and o.get("vrrPolicy") != 2:
+            args.append("output.%s.vrrpolicy.automatic" % o["name"])
+        if o is game and int(o.get("priority") or 0) != 1:
+            args.append("output.%s.priority.1" % o["name"])
+    return args
+
+
+def main(argv):
+    if not argv or argv[0] not in ("status", "plan", "cap"):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    outs = load()
+    game = game_screen(outs)
+    if argv[0] == "plan":
+        for a in plan(outs):
+            print(a)
+        return 0
+    if argv[0] == "cap":
+        print(fps_cap(game))
+        return 0
+    screens = [check(o, o is game) for o in outs]
+    ok = not any(s["issues"] for s in screens)
+    if "--json" in argv[1:]:
+        print(json.dumps({"ok": ok, "fps_cap": fps_cap(game), "outputs": screens}))
+        return 0
+    for s in screens:
+        w = s["mode"].replace("@", " @ ") + " Hz"
+        print("%s%s: %s, adaptive sync %s%s" % (s["name"], " (game screen)" if s["game"] else "", w,
+                                                 s["vrr"], ", primary" if s["primary"] else ""))
+        for i in s["issues"]:
+            print("  - " + i)
+    if ok:
+        print("All screens are at their best settings.")
+    elif plan(outs):
+        print("Fix the resolution, refresh rate, adaptive sync and primary screen with: bass display best")
+    print("FPS cap for games: %d (game profiles with FPS_CAP=auto)" % fps_cap(game))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

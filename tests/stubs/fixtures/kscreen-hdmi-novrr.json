@@ -1,0 +1,6 @@
+{"outputs":[
+ {"id":1,"name":"HDMI-A-1","type":11,"enabled":true,"connected":true,"priority":1,"scale":1.25,
+  "currentModeId":"5","size":{"width":2560,"height":1080},
+  "modes":[{"id":"5","name":"2560x1080@180","refreshRate":180.0,"size":{"width":2560,"height":1080}}],
+  "rgbRange":0}
+]}

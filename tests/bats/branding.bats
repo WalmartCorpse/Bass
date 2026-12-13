@@ -370,6 +370,42 @@ STUB
   [ ! -s "$BASS_TEST_LOG" ]
 }
 
+@test "first login also sets best refresh rate and primary screen via bass-display when present" {
+  s="$BR/libexec/bass-vrr-default"
+  grep -q 'BASS_DISPLAY_HELPER:-/usr/lib/bass/bass-display' "$s"
+  mkdir -p "$BASS_ROOT/bin" "$BASS_ROOT/state"
+  cat >"$BASS_ROOT/bin/kscreen-doctor" <<STUB
+#!/usr/bin/env bash
+printf 'kscreen-doctor %s\\n' "\$*" >>"$BASS_TEST_LOG"
+[ "\$1" = "-j" ] && cat "$BASS_REPO_DIR/tests/stubs/fixtures/kscreen-start60.json"
+exit 0
+STUB
+  chmod +x "$BASS_ROOT/bin/kscreen-doctor"
+  run env PATH="$BASS_ROOT/bin:$PATH" XDG_STATE_HOME="$BASS_ROOT/state" BASS_VRR_RETRIES=1 \
+    BASS_DISPLAY_HELPER="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-display" "$s"
+  [ "$status" -eq 0 ]
+  assert_called "kscreen-doctor output.DP-1.vrrpolicy.automatic"
+  assert_called "kscreen-doctor output.DP-1.mode.3 output.DP-1.vrrpolicy.automatic output.DP-1.priority.1 output.HDMI-A-1.mode.11"
+  [ -e "$BASS_ROOT/state/bass/vrr-default-done" ]
+}
+
+@test "first login without bass-display keeps the VRR-only behaviour" {
+  s="$BR/libexec/bass-vrr-default"
+  mkdir -p "$BASS_ROOT/bin" "$BASS_ROOT/state"
+  cat >"$BASS_ROOT/bin/kscreen-doctor" <<'STUB'
+#!/usr/bin/env bash
+printf 'kscreen-doctor %s\n' "$*" >>"$BASS_TEST_LOG"
+[ "$1" = "-j" ] && echo '{"outputs":[{"name":"DP-1","enabled":true}]}'
+exit 0
+STUB
+  chmod +x "$BASS_ROOT/bin/kscreen-doctor"
+  run env PATH="$BASS_ROOT/bin:$PATH" XDG_STATE_HOME="$BASS_ROOT/state" BASS_VRR_RETRIES=1 \
+    BASS_DISPLAY_HELPER="$BASS_ROOT/missing" "$s"
+  [ "$status" -eq 0 ]
+  assert_called "kscreen-doctor output.DP-1.vrrpolicy.automatic"
+  [ "$(grep -c '^kscreen-doctor output' "$BASS_TEST_LOG")" -eq 1 ]
+}
+
 @test "VRR script does not mark done when every set call fails" {
   s="$BR/libexec/bass-vrr-default"
   mkdir -p "$BASS_ROOT/bin" "$BASS_ROOT/state"

@@ -185,12 +185,14 @@ def test_games_and_profiles():
         ("bass", "game", "list", "--json"): (0, J({"games": [{"appid": "1422450", "name": "Deadlock", "profile": True}]})),
         ("bass", "game", "show", "1422450", "--json"): (0, J({"appid": "1422450", "name": "Deadlock", "args": "", "ultrawide": "off",
                                                             "mangohud": "0", "boost": "1", "framegen": "0", "framegen_mult": "2",
-                                                            "dlss": "0", "proton": ""})),
+                                                            "dlss": "0", "fps_cap": "auto", "proton": ""})),
     })
     c = BassClient(run)
     assert c.games()[0].name == "Deadlock"
     p = c.game("1422450")
-    assert p.boost and not p.framegen and not p.dlss and p.framegen_mult == 2
+    assert p.boost and not p.framegen and not p.dlss and p.framegen_mult == 2 and p.fps_cap == "auto"
+    c.set_game("1422450", fps_cap="141")
+    assert ["bass", "game", "set", "1422450", "fps_cap=141"] in run.calls
     c.set_game("1422450", boost=False, args="-dx11", ultrawide="center")
     assert ["bass", "game", "set", "1422450", "boost=0", "args=-dx11", "ultrawide=center"] in run.calls
     c.game_add("1422450")
@@ -217,3 +219,16 @@ def test_hear_show_power_replay_and_hw():
         c.obs_replay("save")
     with pytest.raises(ValueError):
         c.set_show_power("turbo")
+
+
+def test_display_report_and_best():
+    run = fake({("bass", "display", "status"): (0, "DP-1 (game screen): 2560x1080 @ 200 Hz\n"),
+                ("bass", "display", "best"): (0, "Changed\n")})
+    c = BassClient(run)
+    assert "200 Hz" in c.display_report()
+    c.display_best()
+    assert ["bass", "display", "best"] in run.calls
+    c = BassClient(fake({("bass", "display", "status"): (3, ""), ("bass", "display", "best"): (3, "")}))
+    assert "desktop" in c.display_report()
+    with pytest.raises(BassError):
+        c.display_best()

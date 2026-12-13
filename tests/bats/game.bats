@@ -23,7 +23,7 @@ setup() {
   cat >"$BASS_ROOT/bin/fakegame" <<SH
 #!/usr/bin/env bash
 printf 'fakegame %s\n' "\$*" >>"$BASS_TEST_LOG"
-env | grep -E '^(PROTON_|DISABLE_LSFGVK|LSFGVK_|DXVK_NVAPI|PULSE_SINK)' | sort >"$BASS_ROOT/game-env"
+env | grep -E '^(PROTON_|DISABLE_LSFGVK|LSFGVK_|DXVK_NVAPI|PULSE_SINK|MANGOHUD_CONFIG)' | sort >"$BASS_ROOT/game-env"
 exit \${FAKEGAME_RC:-0}
 SH
   chmod +x "$BASS_ROOT/bin/fakegame"
@@ -47,8 +47,8 @@ teardown() {
   assert_called "fakegame -foo"
   grep -qx 'PROTON_ENABLE_NVAPI=1' "$BASS_ROOT/game-env"
   grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
-  ! grep -q 'LSFGVK_ENV\|DXVK_NVAPI_DRS' "$BASS_ROOT/game-env"
-  ! grep -q '^bass boost' "$BASS_TEST_LOG"
+  ! grep -q 'LSFGVK_ENV\|DXVK_NVAPI_DRS\|MANGOHUD_CONFIG' "$BASS_ROOT/game-env"
+  ! grep -q '^bass boost\|^kscreen-doctor\|^mangohud' "$BASS_TEST_LOG"
 }
 
 @test "frame generation and the DLSS override are never on unless the game's profile says so" {
@@ -299,4 +299,58 @@ SH
   run "$BASS" game add 570
   [ "$status" -eq 0 ]
   grep -A3 '"570"' "$STEAM/config/config.vdf" | grep -q '"name"[[:space:]]*"GE-Proton11-18"'
+}
+
+@test "FPS cap auto: game screen refresh minus 3 via MangoHud's limiter, overlay stays hidden" {
+  "$BASS" game set 570 fps_cap=auto
+  export BASS_DISPLAY_HELPER="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-display"
+  KSCREEN_JSON="$BASS_REPO_DIR/tests/stubs/fixtures/kscreen-good.json" SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  assert_called "mangohud fakegame"
+  grep -qx 'MANGOHUD_CONFIG=no_display,fps_limit=197' "$BASS_ROOT/game-env"
+}
+
+@test "FPS cap with the overlay on keeps the MangoHud config file and wraps once" {
+  "$BASS" game set 570 fps_cap=auto mangohud=1
+  export BASS_DISPLAY_HELPER="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-display"
+  KSCREEN_JSON="$BASS_REPO_DIR/tests/stubs/fixtures/kscreen-hdmi-novrr.json" SteamAppId=570 run "$GAME" fakegame
+  assert_called "mangohud fakegame"
+  grep -qx 'MANGOHUD_CONFIG=read_cfg,fps_limit=177' "$BASS_ROOT/game-env"
+  [ "$(grep -c '^mangohud' "$BASS_TEST_LOG")" -eq 1 ]
+}
+
+@test "FPS cap: a fixed number needs no screen check; the user's own MangoHud settings are kept" {
+  "$BASS" game set 570 fps_cap=141 mangohud=1
+  SteamAppId=570 run "$GAME" MANGOHUD_CONFIG=position=top-right fakegame
+  grep -qx 'MANGOHUD_CONFIG=position=top-right,fps_limit=141' "$BASS_ROOT/game-env"
+  ! grep -q '^kscreen-doctor' "$BASS_TEST_LOG"
+}
+
+@test "FPS cap auto without readable screens starts the game uncapped" {
+  "$BASS" game set 570 fps_cap=auto
+  echo "1 -j" >"$FX/kscreen-doctor.rc"
+  export BASS_DISPLAY_HELPER="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-display"
+  SteamAppId=570 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  ! grep -q 'MANGOHUD_CONFIG' "$BASS_ROOT/game-env"
+  [[ "$output" == *"FPS cap"* ]]
+}
+
+@test "FPS cap values are checked; Deadlock's Bass default is auto" {
+  for v in 10 1001 abc 60fps ''; do
+    run "$BASS" game set 570 fps_cap="$v"
+    [ "$status" -eq 2 ]
+  done
+  for v in off auto 30 141 1000; do
+    run "$BASS" game set 570 fps_cap="$v"
+    [ "$status" -eq 0 ]
+  done
+  run "$BASS" game show 1422450 --json
+  echo "$output" | jq -e '.fps_cap == "auto"'
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.fps_cap == "1000"'
+  "$BASS" game reset 570
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.fps_cap == "off"'
 }

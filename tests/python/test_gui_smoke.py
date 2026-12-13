@@ -27,8 +27,11 @@ class FakeClient(BassClient):
     def hear(self): return HearStatus(hear=True)
     def show_power(self): return "balanced"
     def games(self): return [GameInfo("1422450", "Deadlock", True), GameInfo("570", "Dota 2")]
-    def game(self, appid): return GameProfile(appid, boost=appid == "1422450", ultrawide="center")
+    def game(self, appid): return GameProfile(appid, boost=appid == "1422450", ultrawide="center",
+                                              fps_cap="auto" if appid == "1422450" else "off")
     def hw_report(self): return "RAM: 3600 MT/s. Good."
+    def display_report(self): return "DP-1 (game screen): 2560x1080 @ 200 Hz, adaptive sync automatic, primary"
+    def display_best(self): self.best_called = True
     def discord_rpc(self): return True
     def fan(self): return FanStatus(control=True, boost_link=True)
     def startup(self): return [StartupApp("steam", "Steam", False), StartupApp("goxlr", "GoXLR Utility", True)]
@@ -132,6 +135,7 @@ def test_games_page_lists_games_and_loads_a_profile(qapp):
     assert not page.framegen.isChecked() and not page.dlss.isChecked()
     v = page.values()
     assert v["framegen"] is False and v["dlss"] is False and v["ultrawide"] == "center"
+    assert v["fps_cap"] == "auto"
 
 
 def test_speed_page_shows_the_report(qapp):
@@ -142,6 +146,28 @@ def test_speed_page_shows_the_report(qapp):
     w.nav.setCurrentRow(i)
     _wait(qapp, lambda: "3600" in w.pages[i].report.text())
     assert "Good" in w.pages[i].report.text()
+    _wait(qapp, lambda: "200 Hz" in w.pages[i].screens.text())
+    w.pages[i].best_btn.click()
+    _wait(qapp, lambda: getattr(w.client, "best_called", False))
+
+
+def test_games_page_keeps_a_custom_fps_cap(qapp):
+    from bass_cc.app import ControlCenter
+    from bass_cc.pages.games import GamesPage
+
+    class Custom(FakeClient):
+        def game(self, appid):
+            return GameProfile(appid, fps_cap="141")
+    w = ControlCenter(Custom())
+    page = next(p for p in w.pages if isinstance(p, GamesPage))
+    page.refresh()
+    _wait(qapp, lambda: page.list.count() == 2)
+    page.list.setCurrentRow(1)
+    _wait(qapp, lambda: page.save_btn.isEnabled())
+    assert page.values()["fps_cap"] == "141"
+    page.list.setCurrentRow(0)
+    _wait(qapp, lambda: page.save_btn.isEnabled() and page.current == "1422450")
+    assert page.values()["fps_cap"] == "141"
 
 
 def test_games_page_ignores_a_stale_profile_and_starts_from_defaults(qapp):

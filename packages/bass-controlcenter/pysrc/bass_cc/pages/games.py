@@ -10,6 +10,10 @@ ULTRAWIDE = [("Off (game decides)", "off"), ("16:9 in the middle", "center"),
              ("Stretch 16:9 to 21:9", "stretch"), ("Force 2560x1080", "native")]
 
 
+FPS_CAP = [("Off", "off"), ("Auto: refresh rate - 3 (smoothest with adaptive sync)", "auto"),
+           ("60", "60"), ("120", "120"), ("141", "141"), ("165", "165")]
+
+
 class GamesPage(Page):
     """Per-game Bass profiles (bass game ...). Frame generation and the DLSS
     override are off for every game until switched on here for that game."""
@@ -37,6 +41,9 @@ class GamesPage(Page):
         for m in (2, 3, 4):
             self.mult.addItem(f"{m}x", m)
         self.dlss = QCheckBox("Newest DLSS (override; single-player only)")
+        self.fps_cap = QComboBox()
+        for label, v in FPS_CAP:
+            self.fps_cap.addItem(label, v)
         self.proton = QLineEdit()
         self.proton.setPlaceholderText("Steam default (e.g. GE-Proton11-18)")
         form.addRow("Launch options", self.args)
@@ -46,6 +53,7 @@ class GamesPage(Page):
         form.addRow(self.framegen)
         form.addRow("Frame multiplier", self.mult)
         form.addRow(self.dlss)
+        form.addRow("FPS cap", self.fps_cap)
         form.addRow("Proton version", self.proton)
         warn = QLabel("Frame generation and the DLSS override hook into the game: keep them off in games "
                       "with online anti-cheat. Everything else here is safe in any game.")
@@ -86,6 +94,7 @@ class GamesPage(Page):
         for box in (self.boost, self.mangohud, self.framegen, self.dlss):
             box.setChecked(False)
         self.mult.setCurrentIndex(0)
+        self.fps_cap.setCurrentIndex(0)
         self.proton.clear()
 
     def _pick(self, item, _prev=None):
@@ -113,6 +122,11 @@ class GamesPage(Page):
             self.framegen.setChecked(p.framegen)
             self.mult.setCurrentIndex(max(self.mult.findData(p.framegen_mult), 0))
             self.dlss.setChecked(p.dlss)
+            i = self.fps_cap.findData(p.fps_cap)
+            if i < 0:  # a custom number from `bass game set`: keep it
+                self.fps_cap.addItem(p.fps_cap, p.fps_cap)
+                i = self.fps_cap.count() - 1
+            self.fps_cap.setCurrentIndex(i)
             self.proton.setText(p.proton)
             self.save_btn.setEnabled(True)
             self.add_btn.setEnabled(True)
@@ -123,7 +137,8 @@ class GamesPage(Page):
         return dict(args=self.args.text().strip(), ultrawide=self.ultrawide.currentData(),
                     boost=self.boost.isChecked(), mangohud=self.mangohud.isChecked(),
                     framegen=self.framegen.isChecked(), framegen_mult=self.mult.currentData(),
-                    dlss=self.dlss.isChecked(), proton=self.proton.text().strip())
+                    dlss=self.dlss.isChecked(), fps_cap=self.fps_cap.currentData(),
+                    proton=self.proton.text().strip())
 
     def save(self):
         if not self.current:

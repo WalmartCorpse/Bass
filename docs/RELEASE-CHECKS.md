@@ -294,6 +294,12 @@ Do this once the backup drive arrives.
 - [ ] **D11h. Sleep and wake** with a game open: no black screen, game still runs (repeat D9).
 - [ ] **D11i. MA3 sandbox.** `bass ma3 launch`. Pass: MA3 starts; its file dialogs show only S: (Shows) and C:.
 
+### D12. Ultrawide
+
+- [ ] **D12a. Screens at their best.** `bass display status`. Pass: the MSI says 2560x1080 @ 200 Hz, adaptive sync automatic, primary, and "All screens are at their best settings" (else `bass display best`, then check again).
+- [ ] **D12b. Adaptive sync works.** Monitor menu: FreeSync on. In a game with MangoHud on and no FPS cap, FPS between 60 and 190 shows no tearing; the monitor's refresh counter (OSD info) follows the FPS.
+- [ ] **D12c. FPS cap.** Deadlock (FPS_CAP=auto) with MangoHud on: FPS stays at 197 or below and never tears.
+
 ## E. Safety checks
 
 These test the undo button and the crash report. Do them after D passes, so you have a good system to fall back to.

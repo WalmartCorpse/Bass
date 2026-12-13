@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Test stub: logs "kscreen-doctor <args>" to $BASS_TEST_LOG. With -j it prints
+# the screens JSON from $KSCREEN_JSON (default fixtures/kscreen-good.json).
+# Exit codes: fixtures/kscreen-doctor.rc as for every stub (see README.md).
+name="$(basename "$0")"
+args="${*}"
+printf '%s\n' "$name${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+if [ -f "$fxdir/$name.rc" ]; then
+  while read -r rc glob; do
+    [ -z "$rc" ] && continue
+    # shellcheck disable=SC2254
+    case "$args" in
+      $glob) exit "$rc" ;;
+    esac
+  done <"$fxdir/$name.rc"
+fi
+if [ "${1:-}" = -j ]; then
+  cat "${KSCREEN_JSON:-$(dirname "$(readlink -f "$0")")/fixtures/kscreen-good.json}"
+fi
+exit 0

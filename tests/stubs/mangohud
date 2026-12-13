@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# Test stub: logs "<basename> <args>" to $BASS_TEST_LOG; prints fixture if any.
-# See README.md. Fixture dir: $BASS_STUB_FIXTURES or ./fixtures.
+# Test stub: logs "mangohud <args>" to $BASS_TEST_LOG, then runs the wrapped
+# command (like the real mangohud, minus the overlay). Exit codes: the .rc
+# fixture as for every stub (see README.md), else the command's own.
 name="$(basename "$0")"
 args="${*}"
 printf '%s\n' "$name${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
 fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
-[ -f "$fxdir/$name" ] && cat "$fxdir/$name"
-# Optional exit codes: $fxdir/<name>.rc, one rule per line: "<rc> [glob]".
-# First rule whose glob matches the joined args wins (no glob = any args).
 if [ -f "$fxdir/$name.rc" ]; then
   while read -r rc glob; do
     [ -z "$rc" ] && continue
@@ -17,4 +15,5 @@ if [ -f "$fxdir/$name.rc" ]; then
     esac
   done <"$fxdir/$name.rc"
 fi
-exit 0
+(($#)) || exit 0
+exec "$@"
