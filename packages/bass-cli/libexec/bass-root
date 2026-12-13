@@ -28,6 +28,7 @@ BASS_ROOT_ACTIONS=(
   noop
   boost-on
   boost-off
+  boost-reset
 )
 
 if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
@@ -59,8 +60,12 @@ note() { echo "bass-root: $*" >&2; }
 
 # boost-on: system-wide half of Bass Boost (see lib/boost.sh for the design).
 do_boost_on() {
-  local max
+  local max marker
+  marker="$(bass_path /var/lib/bass)/boost-profile-set"
   if command -v powerprofilesctl >/dev/null 2>&1; then
+    # power-profiles-daemon persists the profile across reboots, so leave a
+    # persistent marker; boost-reset (at boot) undoes it if boost is not on.
+    mkdir -p "${marker%/*}" && : >"$marker"
     powerprofilesctl set performance || note "could not set performance profile"
   else
     note "powerprofilesctl not found, skipping power profile"
@@ -91,12 +96,27 @@ do_boost_off() {
     nvidia-smi -rgc >/dev/null 2>&1 || note "could not reset NVIDIA clocks"
   fi
   d="$(bass_path /run/bass)"
-  rm -f "$d/boost" "$d/boost-nvidia"
+  rm -f "$d/boost" "$d/boost-nvidia" "$(bass_path /var/lib/bass)/boost-profile-set"
+}
+
+# boost-reset (boot-time oneshot): if boost is not on but the marker says boost
+# changed the persisted profile, set balanced. Never touches a profile the
+# user chose themselves (no marker = no call).
+do_boost_reset() {
+  local marker
+  marker="$(bass_path /var/lib/bass)/boost-profile-set"
+  [[ -f "$marker" ]] || return 0
+  [[ "$(bass_state_get boost)" == "on" ]] && return 0
+  if command -v powerprofilesctl >/dev/null 2>&1; then
+    powerprofilesctl set balanced || note "could not set balanced profile"
+  fi
+  rm -f "$marker"
 }
 
 case "$action" in
   noop) exit 0 ;;
   boost-on) do_boost_on; exit 0 ;;
   boost-off) do_boost_off; exit 0 ;;
+  boost-reset) do_boost_reset; exit 0 ;;
 esac
 exit 2

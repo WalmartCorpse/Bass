@@ -18,6 +18,7 @@ teardown() {
   teardown_bass_env
 }
 
+kde_prev() { echo "$BASS_ROOT$HOME/.local/state/bass/boost-kde-prev"; }
 state_file() { echo "$BASS_ROOT/run/bass/boost"; }
 paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
 
@@ -64,11 +65,24 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
 }
 
 @test "boost on twice keeps paused record and does not start a second holder" {
+  # a live `sleep` stands in for the holder the first run started
+  mkdir -p "$BASS_ROOT/run/user/1000/bass"
+  sleep 300 3>&- &
+  local hpid=$!
+  echo "$hpid" >"$BASS_ROOT/run/user/1000/bass/boost-gamemode.pid"
   run "$BASS" boost on
   echo "3 *is-active*" >"$FX/systemctl.rc"
   run "$BASS" boost on
   [ "$status" -eq 0 ]
   grep -qxF bass-backup.timer "$(paused_file)"
+  [ "$(grep -cxF 'gamemoderun sleep infinity' "$BASS_TEST_LOG")" -eq 0 ]
+  kill "$hpid"
+  # and without a live holder the first run starts exactly one
+  rm -f "$BASS_ROOT/run/user/1000/bass/boost-gamemode.pid"
+  : > "$BASS_TEST_LOG"
+  run "$BASS" boost on
+  run "$BASS" boost on
+  [ "$(grep -cxF 'gamemoderun sleep infinity' "$BASS_TEST_LOG")" -ge 1 ]
 }
 
 @test "boost on applies KDE effect reduction and remembers previous value" {
@@ -128,7 +142,7 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
 
 @test "boost off kills the gamemode holder it recorded" {
   mkdir -p "$BASS_ROOT/run/user/1000/bass"
-  sleep 300 &
+  sleep 300 3>&- &
   local pid=$!
   echo "$pid" >"$BASS_ROOT/run/user/1000/bass/boost-gamemode.pid"
   run "$BASS" boost off
@@ -211,4 +225,97 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" boost-off
   [ "$status" -eq 0 ]
   assert_called "powerprofilesctl set balanced"
+}
+
+@test "KDE previous value is stored persistently, not in the runtime dir" {
+  echo "0.5" >"$FX/kreadconfig6"
+  "$BASS" boost on
+  [ "$(cat "$(kde_prev)")" = "0.5" ]
+  [ ! -e "$BASS_ROOT/run/user/1000/bass/boost-kde-prev" ]
+}
+
+@test "XDG_STATE_HOME is respected for the KDE previous value" {
+  export XDG_STATE_HOME=/custom/state
+  echo "0.5" >"$FX/kreadconfig6"
+  "$BASS" boost on
+  [ -f "$BASS_ROOT/custom/state/bass/boost-kde-prev" ]
+}
+
+@test "reboot simulation: restore-session restores the KDE value" {
+  echo "0.5" >"$FX/kreadconfig6"
+  "$BASS" boost on
+  rm -rf "$BASS_ROOT/run"   # /run and XDG_RUNTIME_DIR are tmpfs
+  : > "$BASS_TEST_LOG"
+  run "$BASS" boost restore-session
+  [ "$status" -eq 0 ]
+  assert_called "kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor 0.5"
+  [ ! -e "$(kde_prev)" ]
+}
+
+@test "restore-session deletes the key when it was unset before boost" {
+  "$BASS" boost on
+  rm -rf "$BASS_ROOT/run"
+  run "$BASS" boost restore-session
+  assert_called "kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --delete"
+}
+
+@test "restore-session does nothing while boost is on or with no prev file" {
+  run "$BASS" boost restore-session
+  [ "$status" -eq 0 ]
+  ! grep -q kwriteconfig6 "$BASS_TEST_LOG"
+  echo "0.5" >"$FX/kreadconfig6"
+  "$BASS" boost on
+  : > "$BASS_TEST_LOG"
+  run "$BASS" boost restore-session
+  ! grep -q kwriteconfig6 "$BASS_TEST_LOG"
+  [ -f "$(kde_prev)" ]
+}
+
+@test "boost on never records 0 as previous when a prev file exists" {
+  mkdir -p "${BASS_ROOT}$HOME/.local/state/bass"
+  echo "0.5" >"$(kde_prev)"
+  echo "0" >"$FX/kreadconfig6"
+  "$BASS" boost on
+  [ "$(cat "$(kde_prev)")" = "0.5" ]
+}
+
+@test "boost-reset sets balanced only when marker exists and boost is off" {
+  "$BASS" boost on
+  [ -f "$BASS_ROOT/var/lib/bass/boost-profile-set" ]
+  rm -rf "$BASS_ROOT/run"   # reboot: state gone, /var persists
+  : > "$BASS_TEST_LOG"
+  run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" boost-reset
+  [ "$status" -eq 0 ]
+  assert_called "powerprofilesctl set balanced"
+  [ ! -e "$BASS_ROOT/var/lib/bass/boost-profile-set" ]
+}
+
+@test "boost-reset with no marker makes no powerprofilesctl call" {
+  run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" boost-reset
+  [ "$status" -eq 0 ]
+  ! grep -q powerprofilesctl "$BASS_TEST_LOG"
+}
+
+@test "boost-reset leaves the profile alone while boost is on" {
+  "$BASS" boost on
+  : > "$BASS_TEST_LOG"
+  run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" boost-reset
+  ! grep -q powerprofilesctl "$BASS_TEST_LOG"
+  [ -f "$BASS_ROOT/var/lib/bass/boost-profile-set" ]
+}
+
+@test "boost off removes the profile marker" {
+  "$BASS" boost on
+  "$BASS" boost off
+  [ ! -e "$BASS_ROOT/var/lib/bass/boost-profile-set" ]
+}
+
+@test "systemd units are shipped and installed by the PKGBUILD" {
+  local d="$BASS_REPO_DIR/packages/bass-cli"
+  grep -q 'boost-reset' "$d/systemd/bass-boost-reset.service"
+  grep -q 'After=power-profiles-daemon.service' "$d/systemd/bass-boost-reset.service"
+  grep -q 'WantedBy=multi-user.target' "$d/systemd/bass-boost-reset.service"
+  grep -q 'restore-session' "$d/systemd/bass-boost-restore.service"
+  grep -q 'bass-boost-reset.service' "$d/PKGBUILD"
+  grep -q 'bass-boost-restore.service' "$d/PKGBUILD"
 }

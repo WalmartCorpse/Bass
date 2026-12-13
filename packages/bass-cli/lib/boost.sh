@@ -10,7 +10,7 @@
 #   - NVIDIA "prefer maximum performance": nvidia-settings' PowerMizer
 #     attribute needs an X server and does not work on Wayland, so we do not
 #     use it. Instead we lock the GPU graphics clock to its highest supported
-#     value with `nvidia-smi -lgc max,max` (needs root, no display server) and
+#     value with `nvidia-smi -lgc <max>,<max>` (needs root, no display server) and
 #     undo it with `nvidia-smi -rgc`. Only undone if we locked it.
 #   - State: /run/bass/boost (tmpfs, so a reboot or crash comes back "off").
 #
@@ -27,8 +27,16 @@
 #     those, so off with no record is a clean no-op restore.
 #   - KDE effect reduction: set AnimationDurationFactor=0 in kdeglobals
 #     (instant animations; works on Wayland) and tell KWin to reconfigure via
-#     qdbus6. The previous value is saved in boost-kde-prev and restored (or
-#     the key deleted if it was unset).
+#     qdbus6. kdeglobals is persistent, so the previous value is saved
+#     persistently too, in ${XDG_STATE_HOME:-~/.local/state}/bass/boost-kde-prev,
+#     and restored on off (or the key deleted if it was unset). After a crash or
+#     reboot `bass boost restore-session` (run at login by the user unit
+#     bass-boost-restore.service) restores it when boost is off. A later
+#     `boost on` never overwrites an existing prev file (so never records 0).
+#   - Power profile persistence: power-profiles-daemon keeps the profile across
+#     reboots, so the root half leaves /var/lib/bass/boost-profile-set and the
+#     boot oneshot bass-boost-reset.service (bass-root boost-reset) sets
+#     balanced when that marker exists and boost is not on.
 #
 # Every mechanism is idempotent and skipped with a note if its tool is
 # missing. bass_boost_is_on is safe to call from other modules that source
@@ -44,6 +52,11 @@ _boost_note() { echo "bass boost: $*" >&2; }
 # _boost_rt: user runtime dir for boost files.
 _boost_rt() {
   bass_path "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bass"
+}
+
+# _boost_kde_prev: persistent file holding the pre-boost animation value.
+_boost_kde_prev() {
+  bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/boost-kde-prev"
 }
 
 _boost_pause_list() {
@@ -62,7 +75,7 @@ _boost_pause_on() {
   fi
   read -r -a list <<<"$(_boost_pause_list)"
   for u in "${list[@]}"; do
-    [[ "$u" =~ ^[A-Za-z0-9@:._-]+$ ]] || continue
+    [[ "$u" =~ ^[A-Za-z0-9][A-Za-z0-9@:._-]*$ ]] || continue
     if systemctl --user is-active --quiet "$u"; then
       systemctl --user stop "$u" || continue
       grep -qxF -- "$u" "$rt/boost-paused" 2>/dev/null ||
@@ -76,7 +89,7 @@ _boost_pause_off() {
   rt="$(_boost_rt)"
   [[ -f "$rt/boost-paused" ]] || return 0
   while IFS= read -r u; do
-    [[ "$u" =~ ^[A-Za-z0-9@:._-]+$ ]] || continue
+    [[ "$u" =~ ^[A-Za-z0-9][A-Za-z0-9@:._-]*$ ]] || continue
     if command -v systemctl >/dev/null 2>&1; then
       systemctl --user start "$u" || _boost_note "could not restart $u"
     fi
@@ -118,29 +131,29 @@ _boost_gamemode_off() {
 }
 
 _boost_kde_on() {
-  local rt prev
-  rt="$(_boost_rt)"
+  local pf prev
+  pf="$(_boost_kde_prev)"
   if ! command -v kwriteconfig6 >/dev/null 2>&1; then
     _boost_note "kwriteconfig6 not found, skipping KDE effects"
     return 0
   fi
-  mkdir -p "$rt"
-  if [[ ! -f "$rt/boost-kde-prev" ]]; then
+  mkdir -p "${pf%/*}"
+  if [[ ! -f "$pf" ]]; then
     prev=""
     if command -v kreadconfig6 >/dev/null 2>&1; then
       prev="$(kreadconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor)"
     fi
-    printf '%s\n' "${prev:-unset}" >"$rt/boost-kde-prev"
+    printf '%s\n' "${prev:-unset}" >"$pf"
   fi
   kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor 0
   _boost_kde_reload
 }
 
 _boost_kde_off() {
-  local rt prev
-  rt="$(_boost_rt)"
-  [[ -f "$rt/boost-kde-prev" ]] || return 0
-  prev="$(cat "$rt/boost-kde-prev")"
+  local pf prev
+  pf="$(_boost_kde_prev)"
+  [[ -f "$pf" ]] || return 0
+  prev="$(cat "$pf")"
   if command -v kwriteconfig6 >/dev/null 2>&1; then
     if [[ "$prev" == "unset" ]]; then
       kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --delete
@@ -149,7 +162,7 @@ _boost_kde_off() {
     fi
     _boost_kde_reload
   fi
-  rm -f "$rt/boost-kde-prev"
+  rm -f "$pf"
 }
 
 _boost_kde_reload() {
@@ -190,6 +203,11 @@ bass_boost_main() {
   case "$action" in
     on) _boost_on ;;
     off) _boost_off ;;
+    restore-session)
+      # Login-time cleanup after a crash/reboot: boost is off but KDE was left
+      # reduced. Does nothing while boost is on.
+      bass_boost_is_on || _boost_kde_off
+      ;;
     status)
       if bass_boost_is_on; then
         ((json)) && bass_json boost true || echo "Bass Boost: on"
@@ -198,7 +216,7 @@ bass_boost_main() {
       fi
       ;;
     *)
-      echo "Usage: bass boost on|off|status [--json]" >&2
+      echo "Usage: bass boost on|off|status|restore-session [--json]" >&2
       return 2
       ;;
   esac

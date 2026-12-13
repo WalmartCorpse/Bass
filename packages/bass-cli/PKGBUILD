@@ -25,4 +25,8 @@ package() {
     "$pkgdir/usr/share/polkit-1/rules.d/49-bass.rules"
   install -Dm644 "$src/tmpfiles/bass.conf" \
     "$pkgdir/usr/lib/tmpfiles.d/bass.conf"
+  install -Dm644 "$src/systemd/bass-boost-reset.service" \
+    "$pkgdir/usr/lib/systemd/system/bass-boost-reset.service"
+  install -Dm644 "$src/systemd/bass-boost-restore.service" \
+    "$pkgdir/usr/lib/systemd/user/bass-boost-restore.service"
 }

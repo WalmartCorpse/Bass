@@ -1,0 +1,11 @@
+[Unit]
+Description=Reset power profile left by Bass Boost after a crash or reboot
+After=power-profiles-daemon.service
+Wants=power-profiles-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/bass/bass-root boost-reset
+
+[Install]
+WantedBy=multi-user.target

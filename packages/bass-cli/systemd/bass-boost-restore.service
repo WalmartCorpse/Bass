@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore KDE animation setting left by Bass Boost after a crash or reboot
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bass boost restore-session
+
+[Install]
+WantedBy=graphical-session.target
