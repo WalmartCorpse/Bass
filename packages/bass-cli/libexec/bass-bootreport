@@ -137,7 +137,7 @@ while true; do
       printf '\nReboot into the boot menu now? [y/N] '
       rd ans
       if [[ "$ans" == y || "$ans" == Y ]]; then
-        systemctl reboot --boot-loader-menu=60
+        systemctl reboot --boot-loader-menu=60 || systemctl reboot
       fi
       press_any
       ;;

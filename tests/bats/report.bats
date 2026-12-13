@@ -416,3 +416,12 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   assert_called "chvt 2"
   ! grep -qx 'chvt 1' "$BASS_TEST_LOG" || false
 }
+
+@test "bootreport option 1 reboot falls back to a plain reboot when the loader menu flag is unsupported (Limine)" {
+  export BASS_LIB
+  mkdir -p "$BASS_ROOT/fx4"
+  echo "1 reboot --boot-loader-menu*" >"$BASS_ROOT/fx4/systemctl.rc"
+  BASS_STUB_FIXTURES="$BASS_ROOT/fx4" run bash -c "(printf 1; sleep 1; printf y; sleep 1; printf x) | '$CLI/libexec/bass-bootreport' --mode emergency --timeout 3"
+  assert_called "systemctl reboot --boot-loader-menu=60"
+  assert_called "systemctl reboot"
+}
