@@ -47,47 +47,9 @@ jobs:
       - name: Add CachyOS x86-64-v3 repos
         # Method from the CachyOS wiki, "Adding CachyOS Repository" (manual install
         # for x86-64-v3): https://wiki.cachyos.org/cachyos_repositories/how_to_add_cachyos_repo/
-        # (the same steps the CachyOS/cachyos-repo-add-script automates).
-        # Import and locally sign the CachyOS key, install keyring + mirrorlists,
-        # put the v3 repo sections above the Arch ones. The package file names are
-        # pinned on that page; if one 404s, update it from the wiki.
-        run: |
-          # the container has no local signing key yet; lsign needs one
-          pacman-key --init
-          pacman-key --populate archlinux
-          pacman-key --recv-keys F3B607488DB35A47 --keyserver keyserver.ubuntu.com
-          pacman-key --lsign-key F3B607488DB35A47
-          base=https://mirror.cachyos.org/repo/x86_64/cachyos
-          pacman -U --noconfirm \
-            "$base/cachyos-keyring-20240331-1-any.pkg.tar.zst" \
-            "$base/cachyos-mirrorlist-18-1-any.pkg.tar.zst" \
-            "$base/cachyos-v3-mirrorlist-18-1-any.pkg.tar.zst"
-          cat > /tmp/cachyos-repos.conf <<'CONF'
-          [cachyos-v3]
-          Include = /etc/pacman.d/cachyos-v3-mirrorlist
-
-          [cachyos-core-v3]
-          Include = /etc/pacman.d/cachyos-v3-mirrorlist
-
-          [cachyos-extra-v3]
-          Include = /etc/pacman.d/cachyos-v3-mirrorlist
-
-          [cachyos]
-          Include = /etc/pacman.d/cachyos-mirrorlist
-
-          CONF
-          # insert the CachyOS sections above [core] so they take priority
-          python - <<'PY'
-          import re
-          p = "/etc/pacman.conf"
-          blk = open("/tmp/cachyos-repos.conf").read().strip() + "\n\n"
-          t = open(p).read()
-          t = re.sub(r"^\[core\]", lambda m: blk + "[core]", t, count=1, flags=re.M)
-          open(p, "w").write(t)
-          PY
-          grep -q '^\[cachyos-v3\]' /etc/pacman.conf
-          pacman -Syu --noconfirm
-          grep -n '^\[' /etc/pacman.conf
+        # Package names are resolved from the mirror index at run time (the pinned
+        # names on the wiki go stale); see scripts/ci-cachyos-repos.sh.
+        run: scripts/ci-cachyos-repos.sh
 
       - name: Create build user
         run: |
