@@ -201,6 +201,7 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   for f in "$BASS_REPO_DIR"/packages/bass-cli/lib/*.sh; do
     m="$(basename "$f" .sh)"
     [ "$m" = common ] && continue
+    [[ "$m" == *-* ]] && continue   # helper files (audio-hear.sh), not modules
     [[ " $mods " == *" $m "* ]] || { echo "no completion for $m" >&2; return 1; }
   done
   for m in $mods; do

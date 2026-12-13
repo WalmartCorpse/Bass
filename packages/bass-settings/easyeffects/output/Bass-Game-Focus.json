@@ -1,0 +1,28 @@
+{
+  "output": {
+    "blocklist": [],
+    "plugins_order": [
+      "compressor#0",
+      "limiter#0"
+    ],
+    "compressor#0": {
+      "bypass": false,
+      "input-gain": 0.0,
+      "output-gain": 0.0,
+      "threshold": -28.0,
+      "ratio": 3.0,
+      "attack": 5.0,
+      "release": 150.0,
+      "makeup": 6.0
+    },
+    "limiter#0": {
+      "bypass": false,
+      "input-gain": 0.0,
+      "output-gain": 0.0,
+      "threshold": -1.0,
+      "lookahead": 5.0,
+      "attack": 5.0,
+      "release": 20.0
+    }
+  }
+}

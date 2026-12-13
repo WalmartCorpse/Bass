@@ -25,6 +25,10 @@
 
 _AUDIO_LOW_QUANTUM=128
 
+# hear-better audio (bass audio hear ...)
+# shellcheck source=packages/bass-cli/lib/audio-hear.sh
+. "${BASS_LIB:-/usr/lib/bass}/audio-hear.sh"
+
 # _audio_goxlr_connected: exit 0 if a GoXLR Mini sink is present.
 _audio_goxlr_connected() {
   command -v pactl >/dev/null 2>&1 || return 1
@@ -181,8 +185,9 @@ bass_audio_main() {
     status) _audio_status "$json" ;;
     buffers) _audio_buffers "${args[1]:-}" "$json" ;;
     mic) _audio_mic "$json" "${args[@]:1}" ;;
+    hear) _audio_hear "$json" "${args[@]:1}" ;;
     *)
-      echo "Usage: bass audio status [--json] | buffers low|safe | mic ..." >&2
+      echo "Usage: bass audio status [--json] | buffers low|safe | mic ... | hear on|off|status" >&2
       return 2
       ;;
   esac

@@ -371,3 +371,109 @@ PY
   run "$BASS" audio mic goxlr '../etc'
   [ "$status" -eq 2 ]
 }
+
+# --- 1.2: hear-better audio ----------------------------------------------------
+
+hear_env() {
+  install -Dm644 /dev/null "$BASS_ROOT/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa"
+  PWF="$BASS_ROOT/home/tester/.config/pipewire/pipewire.conf.d/60-bass-hear.conf"
+  PUF="$BASS_ROOT/home/tester/.config/pipewire/pipewire-pulse.conf.d/60-bass-hear.conf"
+  unset XDG_CONFIG_HOME
+}
+
+spa() { python3 "$BASS_REPO_DIR/tests/bats/spajson.py" "$1"; }
+
+@test "hear on writes valid filter chains: surround game sink, voice chat, corrected music/system" {
+  hear_env
+  run "$BASS" audio hear on
+  [ "$status" -eq 0 ]
+  spa "$PWF" >"$BASS_ROOT/pw.json"
+  python3 - "$BASS_ROOT/pw.json" <<'PY'
+import json, sys
+mods = json.load(open(sys.argv[1]))["context.modules"]
+by = {m["args"]["capture.props"]["node.name"]: m["args"] for m in mods}
+assert set(by) == {"bass_hear_game", "bass_hear_chat", "bass_hear_music", "bass_hear_system"}, by.keys()
+G = "alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__"
+want = {"bass_hear_game": "Line1", "bass_hear_chat": "Headphones", "bass_hear_music": "Line2", "bass_hear_system": "Speaker"}
+for n, a in by.items():
+    assert a["playback.props"]["target.object"] == G + want[n] + "__sink", n
+    g = a["filter.graph"]
+    names = {x["name"] for x in g["nodes"]}
+    for l in g.get("links", []):
+        assert l["output"].split(":")[0] in names and l["input"].split(":")[0] in names, l
+    for io in g.get("inputs", []) + g.get("outputs", []):
+        assert io.split(":")[0] in names, io
+game = by["bass_hear_game"]
+assert game["capture.props"]["audio.channels"] == 8
+assert len(game["filter.graph"]["inputs"]) == 8 and len(game["filter.graph"]["outputs"]) == 2
+sofa = [x for x in game["filter.graph"]["nodes"] if x["type"] == "sofa"]
+assert len(sofa) == 8 and all(x["config"]["filename"] == "/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa" for x in sofa)
+assert {x["name"]: x["control"]["Azimuth"] for x in sofa}["spSL"] == 90.0
+# HD 280 PRO correction: preamp + 10 filters per side, oratory1990 values
+eq = [x for x in game["filter.graph"]["nodes"] if x["name"].startswith("eL_")]
+assert len(eq) == 11
+assert any(x["label"] == "bq_peaking" and x["control"]["Freq"] == 3946 and x["control"]["Gain"] == 5.9 for x in eq)
+assert by["bass_hear_system"]["capture.props"]["priority.session"] == 2600
+chat = [x["name"] for x in by["bass_hear_chat"]["filter.graph"]["nodes"]]
+assert chat[:2] == ["v_hp", "v_pres"]
+PY
+}
+
+@test "hear on routes games, Vesktop, Zen and music through the Bass sinks" {
+  hear_env
+  "$BASS" audio hear on
+  spa "$PUF" >"$BASS_ROOT/pu.json"
+  python3 - "$BASS_ROOT/pu.json" <<'PY'
+import json, sys
+rules = json.load(open(sys.argv[1]))["stream.rules"]
+tgt = [r["actions"]["update-props"]["target.object"] for r in rules]
+assert tgt == ["bass_hear_game", "bass_hear_chat", "bass_hear_system", "bass_hear_music"], tgt
+assert any('wine(64)?-preloader' in str(m) for m in rules[0]["matches"])
+PY
+  # same matches as the 1.0 routing file (later file wins)
+  for m in 'steam|steamwebhelper' 'wine(64)?-preloader' 'vesktop' 'zen(-bin)?' 'spotify'; do
+    grep -qF "$m" "$RT" && grep -qF "$m" "$PUF"
+  done
+  assert_called "systemctl --user restart pipewire.service pipewire-pulse.service wireplumber.service"
+}
+
+@test "hear off removes the drop-ins: routing is the 1.0 routing again" {
+  hear_env
+  "$BASS" audio hear on
+  run "$BASS" audio hear off
+  [ "$status" -eq 0 ]
+  [ ! -e "$PWF" ] && [ ! -e "$PUF" ]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.hear == false'
+}
+
+@test "hear on surround / on eq pick one part" {
+  hear_env
+  "$BASS" audio hear on eq
+  ! grep -q 'type = sofa' "$PWF"
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.hear and (.surround | not) and .eq'
+  "$BASS" audio hear on surround
+  spa "$PWF" >/dev/null
+  ! grep -q 'name = e_pre\|name = eL_pre' "$PWF"
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.surround and (.eq | not)'
+  run "$BASS" audio hear on louder
+  [ "$status" -eq 2 ]
+}
+
+@test "hear on without the head model refuses surround (exit 3)" {
+  hear_env
+  rm "$BASS_ROOT/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa"
+  run "$BASS" audio hear on
+  [ "$status" -eq 3 ]
+  [ ! -e "$PWF" ]
+  run "$BASS" audio hear on eq
+  [ "$status" -eq 0 ]
+}
+
+@test "the Bass game focus preset is a valid EasyEffects output preset" {
+  f="$SETTINGS/easyeffects/output/Bass-Game-Focus.json"
+  jq -e '.output.plugins_order == ["compressor#0","limiter#0"] and .output["compressor#0"].ratio >= 2' "$f"
+  grep -qE '^easyeffects/output/Bass-Game-Focus.json /usr/share/easyeffects/output/Bass-Game-Focus.json 644$' "$SETTINGS/files.manifest"
+}
