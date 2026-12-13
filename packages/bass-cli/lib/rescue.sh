@@ -75,7 +75,17 @@ _rescue_top() { bass_path /run/bass/rescue/top; }
 _rescue_rootmnt() { bass_path /run/bass/rescue/root; }
 
 R_TOP_MOUNTED=0
+R_TOP_RW=0
 R_ROOT_MOUNTED=0
+
+# _rescue_top_rw: make the top-level mount writable. Needed before writing
+# and before mounting @ read-write (btrfs refuses rw and ro mounts of the
+# same filesystem side by side).
+_rescue_top_rw() {
+  ((R_TOP_RW)) && return 0
+  mount -o remount,rw "$(_rescue_top)" || bass_die 1 "could not make $R_DEV writable"
+  R_TOP_RW=1
+}
 _rescue_cleanup() {
   if ((R_ROOT_MOUNTED)); then
     umount -R "$(_rescue_rootmnt)" || echo "bass-root: could not unmount $(_rescue_rootmnt)" >&2
@@ -112,8 +122,16 @@ _rescue_open() {
   fi
   mkdir -p "$top" || bass_die 1 "cannot create $top"
   for dev in "${devs[@]}"; do
-    # read-only until an action needs to write (set-default remounts rw)
-    mount -o ro,subvolid=5 "$dev" "$top" || continue
+    # Read-only until an action needs to write (_rescue_top_rw). If the
+    # volume is already mounted read-write elsewhere (e.g. the live desktop
+    # automounted it), btrfs may refuse a read-only mount: then mount rw.
+    if mount -o ro,subvolid=5 "$dev" "$top"; then
+      R_TOP_RW=0
+    elif mount -o subvolid=5 "$dev" "$top"; then
+      R_TOP_RW=1
+    else
+      continue
+    fi
     R_TOP_MOUNTED=1
     if _rescue_is_bass "$top"; then
       R_DEV="$dev"
@@ -194,7 +212,7 @@ _rescue_set_default() {
   new="$top/@bass-restore-$ts"
   old="$top/@bass-broken-$ts"
   [[ -e "$new" || -e "$old" ]] && bass_die 1 "$new or $old already exists; try again in a second"
-  mount -o remount,rw "$top" || bass_die 1 "could not make $R_DEV writable"
+  _rescue_top_rw
   btrfs subvolume snapshot "$src" "$new" || bass_die 1 "could not copy snapshot $R_ID"
   # The copy has an empty placeholder where the nested .snapshots subvolume
   # was; the real history moves into the new @ so Limine and snapper keep it.
@@ -229,6 +247,7 @@ _rescue_set_default() {
 }
 
 _rescue_chroot() {
+  _rescue_top_rw
   _rescue_mount_root
   echo "Opening a root shell inside the installed Bass system ($R_DEV). Type 'exit' when done."
   arch-chroot "$(_rescue_rootmnt)"

@@ -200,6 +200,16 @@ assert yaml.safe_load(open(os.path.join(d, "displaymanager-bass.conf")))["displa
   [ "$(printf '%s\n%s\n' "$per" "$live" | LC_ALL=C sort | tail -1)" = "$live" ]
 }
 
+@test "Limine splash image is a file bass-branding installs" {
+  img="$(sed -n 's/^limineSplashLogo: *"\(.*\)"$/\1/p' "$CAL/modules/bootloader-bass.conf")"
+  [ -n "$img" ]
+  grep -q " $img 644$" "$BASS_REPO_DIR/packages/bass-branding/files.manifest"
+}
+
+@test "install replay checks the initramfs was rebuilt after the overlay drop-in" {
+  grep -q -- '-newer "$dropin"' "$BASS_REPO_DIR/tests/iso/install-replay.sh"
+}
+
 @test "kernel cmdline gets splash: plymouth is a bass-branding dependency" {
   grep -qE "^depends=\(.*'plymouth'" "$BASS_REPO_DIR/packages/bass-branding/PKGBUILD"
 }

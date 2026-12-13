@@ -25,7 +25,7 @@
 #   7. Zen Browser: installed at ISO build time; installed here only if it is
 #      missing and the network is up;
 #   8. installation snapshot (like CachyOS's "Fresh Installation"), last.
-# Exit 1 only if Limine could not be refreshed; everything else warns.
+# Exit 1 if the initramfs rebuild or Limine refresh failed; everything else warns.
 # BASS_ROOT prefixes every path (tests only; empty in the installer).
 set -u
 R="${BASS_ROOT:-}"
@@ -57,17 +57,23 @@ unset SNAP_PAC_SKIP
 
 # Booting a read-only snapshot needs an overlay hook that matches the
 # initramfs type initcpiocfg chose: sd-btrfs-overlayfs for a systemd-based
-# initramfs, btrfs-overlayfs for a busybox (udev) one. The last HOOKS=
-# assignment (mkinitcpio.conf, then its drop-ins in order) decides.
-hooks_line="$(cat "$R/etc/mkinitcpio.conf" "$R"/etc/mkinitcpio.conf.d/*.conf 2>/dev/null | grep -E '^[[:space:]]*HOOKS=\(' | tail -n 1)"
-hooks_words=" $(tr '()' '  ' <<<"${hooks_line#*=}") "
+# initramfs, btrfs-overlayfs for a busybox (udev) one. The last HOOKS=(...)
+# array (mkinitcpio.conf, then its drop-ins in order) decides; comments are
+# stripped and the array may span several lines.
+hooks_words=" $(cat "$R/etc/mkinitcpio.conf" "$R"/etc/mkinitcpio.conf.d/*.conf 2>/dev/null | sed 's/#.*$//' | awk '
+  !inarr && /^[[:space:]]*HOOKS=\(/ { inarr = 1; cur = ""; sub(/^[[:space:]]*HOOKS=\(/, "") }
+  inarr {
+    i = index($0, ")")
+    if (i) { cur = cur " " substr($0, 1, i - 1); last = cur; inarr = 0 } else { cur = cur " " $0 }
+  }
+  END { print last }') "
 overlay=""
-if [[ "$hooks_words" == *" systemd "* ]]; then
+if [[ "$hooks_words" =~ [[:space:]]systemd[[:space:]] ]]; then
   overlay=sd-btrfs-overlayfs
-elif [[ "$hooks_words" == *" udev "* ]]; then
+elif [[ "$hooks_words" =~ [[:space:]]udev[[:space:]] ]]; then
   overlay=btrfs-overlayfs
 else
-  warn "could not tell the initramfs type from HOOKS (${hooks_line:-none}); snapshot entries may not boot"
+  warn "could not tell the initramfs type from HOOKS (${hooks_words// /}); snapshot entries may not boot"
 fi
 if [[ -n "$overlay" && -f "$R/etc/limine-snapper-sync.conf" ]]; then
   if [[ -e "$R/usr/lib/initcpio/install/$overlay" ]]; then
@@ -75,6 +81,12 @@ if [[ -n "$overlay" && -f "$R/etc/limine-snapper-sync.conf" ]]; then
     printf '%s\n' "# Bass (as CachyOS): needed to boot Limine snapshot entries (read-only" \
       "# snapshots get an overlay). Matches this system's initramfs type. Do not remove." \
       "HOOKS+=($overlay)" >"$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf"
+    # Calamares built the initramfs before this hook existed: rebuild it now,
+    # before Limine copies kernels and initramfs images to the boot partition.
+    if ! mkinitcpio -P; then
+      echo "bass-post: mkinitcpio -P failed after adding $overlay; snapshot entries will not boot until it succeeds" >&2
+      rc=1
+    fi
   else
     warn "mkinitcpio hook $overlay is not installed; snapshot entries may not boot"
   fi

@@ -128,7 +128,7 @@ live() { mkdir -p "$BASS_ROOT/run/archiso"; }
   grep -qE "^btrfs subvolume snapshot $TOP/@/\.snapshots/11/snapshot $TOP/@bass-restore-[0-9-]+$" "$BASS_TEST_LOG"
   assert_called "btrfs subvolume set-default 777 $TOP"
   assert_called "mount -o remount,rw $TOP"
-  rw="$(grep -n 'remount,rw' "$BASS_TEST_LOG" | cut -d: -f1)"
+  rw="$(grep -n 'remount,rw' "$BASS_TEST_LOG" | head -1 | cut -d: -f1)"
   snap="$(grep -n '^btrfs subvolume snapshot' "$BASS_TEST_LOG" | cut -d: -f1)"
   [ "$rw" -lt "$snap" ]
   [ "$(cat "$TOP/@/etc/which")" = "marker-11" ]
@@ -180,10 +180,25 @@ EOF
   [ "$status" -eq 2 ]
 }
 
+@test "rescue falls back to a read-write discovery mount when read-only is refused" {
+  live
+  echo '32 -o ro,subvolid=5*' >"$FX/mount.rc"
+  run "$BASS" rescue list
+  [ "$status" -eq 0 ]
+  assert_called "mount -o ro,subvolid=5 /dev/nvme0n1p2 $TOP"
+  assert_called "mount -o subvolid=5 /dev/nvme0n1p2 $TOP"
+  [[ "$output" == *"pacman -Syu"* ]]
+}
+
 @test "rescue chroot mounts @ and the boot partition, then opens a shell" {
   live
   run "$BASS" rescue chroot
   [ "$status" -eq 0 ]
+  # btrfs refuses an rw mount of @ next to an ro top-level mount: remount first
+  assert_called "mount -o remount,rw $TOP"
+  rw="$(grep -n 'remount,rw' "$BASS_TEST_LOG" | cut -d: -f1)"
+  at="$(grep -n 'subvol=@ ' "$BASS_TEST_LOG" | cut -d: -f1)"
+  [ "$rw" -lt "$at" ]
   assert_called "mount -o subvol=@ /dev/nvme0n1p2 $BASS_ROOT/run/bass/rescue/root"
   assert_called "mount UUID=AAAA-BBBB $BASS_ROOT/run/bass/rescue/root/boot"
   assert_called "arch-chroot $BASS_ROOT/run/bass/rescue/root"

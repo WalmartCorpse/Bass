@@ -14,7 +14,7 @@ setup() {
   echo btrfs >"$FX/findmnt"
   FAKEBIN="$(mktemp -d)"
   export PATH="$FAKEBIN:$PATH"
-  for c in pacman pacman-key flatpak curl limine-update; do fake "$c"; done
+  for c in pacman pacman-key flatpak curl limine-update mkinitcpio; do fake "$c"; done
   # btrfs subvolume create makes the directory, like the real one
   cat >"$FAKEBIN/btrfs" <<'EOF'
 #!/usr/bin/env bash
@@ -163,6 +163,40 @@ installed_tree() {
   echo 'HOOKS=(base systemd block filesystems)' >"$R/etc/mkinitcpio.conf.d/50-local.conf"
   run "$SCRIPTS/bass-post"
   grep -qx 'HOOKS+=(sd-btrfs-overlayfs)' "$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf"
+}
+
+@test "post ignores comments in HOOKS lines" {
+  installed_tree
+  echo 'HOOKS=(base udev block filesystems) # was: base systemd ...' >"$R/etc/mkinitcpio.conf"
+  run "$SCRIPTS/bass-post"
+  grep -qx 'HOOKS+=(btrfs-overlayfs)' "$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf"
+}
+
+@test "post reads a HOOKS array that spans several lines" {
+  installed_tree
+  printf 'MODULES=()\nHOOKS=(base\n  systemd   # systemd-based\n  autodetect block filesystems\n)\nCOMPRESSION="zstd"\n' >"$R/etc/mkinitcpio.conf"
+  run "$SCRIPTS/bass-post"
+  grep -qx 'HOOKS+=(sd-btrfs-overlayfs)' "$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf"
+}
+
+@test "post rebuilds the initramfs after adding the overlay hook, before Limine" {
+  installed_tree
+  run "$SCRIPTS/bass-post"
+  [ "$status" -eq 0 ]
+  assert_called "mkinitcpio -P"
+  mk="$(grep -n '^mkinitcpio -P' "$BASS_TEST_LOG" | cut -d: -f1)"
+  lsm="$(grep -n '^bass-root kernel-lsm' "$BASS_TEST_LOG" | cut -d: -f1)"
+  upd="$(grep -n '^limine-update' "$BASS_TEST_LOG" | head -1 | cut -d: -f1)"
+  snap="$(grep -n '^systemctl enable limine-snapper-sync' "$BASS_TEST_LOG" | cut -d: -f1)"
+  [ "$mk" -lt "$lsm" ] && [ "$mk" -lt "$upd" ] && [ "$mk" -lt "$snap" ]
+}
+
+@test "post fails loudly when the initramfs rebuild fails" {
+  installed_tree
+  fake mkinitcpio 1
+  run "$SCRIPTS/bass-post"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"mkinitcpio -P failed"* ]]
 }
 
 @test "post warns and adds no overlay hook when the matching hook is not installed" {
