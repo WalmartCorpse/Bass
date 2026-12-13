@@ -38,9 +38,12 @@ BASS_MA3_WINETRICKS=(win10 corefonts vcrun2022)
 # the update first, then _ma3_drives, then starts MA3 (and cleans up again
 # after MA3 exits). MA3 keeps its show data under ProgramData
 # (gma3_library), not Documents, so Documents is not pointed at ~/Shows;
-# save/import shows on S:. Sandboxing MA3 with bubblewrap is Bass 1.1 (see the
-# release plan); in 1.0 the removed z: drive is the isolation. Anything run
-# under Wine can still act as the user, so only install from official sources.
+# save/import shows on S:. Since Bass 1.2 MA3 also runs inside a bubblewrap
+# sandbox (_ma3_sandbox): the system is read-only and the home folder is an
+# empty, throw-away one with only the prefix and ~/Shows in it, so even code
+# that ignores Wine's drives cannot read ~/Documents, ~/.ssh, browser data and
+# so on. MA3_SANDBOX=off in ~/.config/bass/bass.conf runs it without the
+# sandbox (for troubleshooting). Only install MA3 from official sources.
 #
 # Networking: MA3 is used for programming only (no live output, no MA USB
 # hardware), so no firewall ports are opened for it. No firewall rule.
@@ -160,6 +163,40 @@ _ma3_install() {
   echo "grandMA3 ${ver:-} installed. Shows folder: ~/Shows (drive S:)."
 }
 
+# _ma3_sandbox <workdir> <command...>: run inside bubblewrap. Kept: the GPU
+# (/dev), /tmp (X11 socket, wineserver), the user's runtime dir (Wayland,
+# PipeWire), the network (MA3 talks to itself over it). Hidden: all of /home
+# except the prefix and ~/Shows.
+_ma3_sandbox() {
+  local wd="$1" shows rt
+  shift
+  if [[ "$(bass_conf_get MA3_SANDBOX | tail -n1)" == off ]]; then
+    (cd "$wd" && "$@")
+    return
+  fi
+  if ! command -v bwrap >/dev/null 2>&1; then
+    echo "bass ma3: bubblewrap (bwrap) not found; starting without the sandbox" >&2
+    (cd "$wd" && "$@")
+    return
+  fi
+  shows="$(bass_path "$HOME/Shows")"
+  rt="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  bwrap --die-with-parent \
+    --ro-bind / / \
+    --dev-bind /dev /dev \
+    --proc /proc \
+    --bind /tmp /tmp \
+    --bind "$rt" "$rt" \
+    --tmpfs /home \
+    --dir "$HOME" \
+    --bind "$WINEPREFIX" "$WINEPREFIX" \
+    --bind "$shows" "$shows" \
+    --setenv HOME "$HOME" \
+    --setenv WINEPREFIX "$WINEPREFIX" \
+    --chdir "$wd" \
+    "$@"
+}
+
 _ma3_launch() {
   local rel dos turned_on=0 rc=0
   if ! _ma3_installed; then
@@ -193,7 +230,7 @@ _ma3_launch() {
   }
   trap '_ma3_launch_done' EXIT
   trap '_ma3_launch_done; exit 130' INT TERM HUP
-  (cd "$(dirname "$WINEPREFIX/drive_c/$rel")" && wine "$dos") || rc=$?
+  _ma3_sandbox "$(dirname "$WINEPREFIX/drive_c/$rel")" wine "$dos" || rc=$?
   command -v wineserver >/dev/null 2>&1 && wineserver -w
   _ma3_launch_done
   _ma3_drives || true

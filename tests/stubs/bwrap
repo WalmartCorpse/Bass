@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Test stub: logs "bwrap <args>" to $BASS_TEST_LOG, then runs the wrapped
+# command (after the options) in --chdir, without any sandboxing.
+printf '%s\n' "bwrap $*" >>"${BASS_TEST_LOG:-/dev/null}"
+wd=""
+while (($#)); do
+  case "$1" in
+    --die-with-parent | --new-session | --unshare-*) shift ;;
+    --proc | --tmpfs | --dir | --dev) shift 2 ;;
+    --chdir) wd="$2"; shift 2 ;;
+    --ro-bind | --bind | --dev-bind | --setenv | --symlink) shift 3 ;;
+    *) break ;;
+  esac
+done
+[[ -n "$wd" ]] && cd "$wd"
+exec "$@"

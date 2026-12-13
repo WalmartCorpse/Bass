@@ -32,3 +32,5 @@ until SIGTERM and does not run its wrapped command (used by the Show Mode tests)
 
 `pgrep` exits 0 ("found") only when its last argument is a line of the
 `pgrep.running` fixture, else 1 (nothing running is the default).
+
+`bwrap` logs its call, then runs the wrapped command (in `--chdir`) unsandboxed.

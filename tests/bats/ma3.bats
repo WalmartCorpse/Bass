@@ -276,3 +276,35 @@ seed_prefix() {
   assert_called "pkexec-direct /usr/lib/bass/bass-root show-off"
   [ ! -e "$BASS_ROOT/run/bass/show" ]
 }
+
+@test "ma3 runs inside bubblewrap: system read-only, home hidden except the prefix and ~/Shows" {
+  seed_prefix
+  run "$BASS" ma3 install "$INST"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" ma3 launch
+  [ "$status" -eq 0 ]
+  local b
+  b="$(grep '^bwrap ' "$BASS_TEST_LOG")"
+  [[ "$b" == *"--ro-bind / /"* ]]
+  [[ "$b" == *"--tmpfs /home"* ]]
+  [[ "$b" == *"--bind $PREFIX $PREFIX"* ]]
+  [[ "$b" == *"--bind $BASS_ROOT/home/tester/Shows $BASS_ROOT/home/tester/Shows"* ]]
+  [[ "$b" == *"--dev-bind /dev /dev"* ]]
+  # nothing else from the home folder is bound back in
+  [ "$(grep -o -- '--bind [^ ]*' <<<"$b" | grep -c '/home/')" -eq 2 ]
+  # /home is hidden before the two binds re-add the prefix and Shows
+  [[ "${b%%--tmpfs /home*}" != *"$PREFIX"* ]]
+  [[ "$b" == *"wine C:\\Program Files\\MALightingTechnology\\gma3_2.4.2.2\\grandMA3.exe" ]]
+}
+
+@test "MA3_SANDBOX=off runs MA3 without bubblewrap" {
+  seed_prefix
+  run "$BASS" ma3 install "$INST"
+  mkdir -p "$BASS_ROOT$HOME/.config/bass"
+  echo MA3_SANDBOX=off >"$BASS_ROOT$HOME/.config/bass/bass.conf"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" ma3 launch
+  [ "$status" -eq 0 ]
+  ! grep -q '^bwrap' "$BASS_TEST_LOG"
+  grep -q '^wine C:' "$BASS_TEST_LOG"
+}
