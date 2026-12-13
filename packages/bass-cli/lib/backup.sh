@@ -3,17 +3,22 @@
 # shellcheck shell=bash
 #
 #  set <path>  path must be an existing directory (else exit 2). The repo is
-#              <path>/bass-backup; BACKUP_REPO=<repo> goes into bass.conf
-#              ($XDG_CONFIG_HOME or ~/.config, /bass/bass.conf). The restic
-#              password is 32 random bytes (base64), stored with secret-tool
-#              (service bass-backup) and shown ONCE: losing it loses the
-#              backups. An existing keyring password is reused; an existing
-#              repo is never re-initialised.
+#              <path>/bass-backup; a path inside $HOME is refused (exit 2).
+#              BACKUP_REPO=<repo> goes into bass.conf. The restic password is
+#              32 random bytes (base64), stored with secret-tool (service
+#              bass-backup) and shown BEFORE `restic init`; a marker in the
+#              state dir makes every retry show it again until init succeeds.
+#              Losing it loses the backups. An existing keyring password is
+#              reused (never overwritten, also not on a secret-tool error);
+#              an existing repo is never re-initialised. Records
+#              backup-configured-at in the state dir.
 #  run         Exit 0 in every non-error case:
 #                not configured          -> says so, nothing else
 #                Bass Boost on           -> skips, retries in 1 hour
 #                destination missing     -> "destination not available",
 #                                           last success untouched
+#                keyring locked/empty    -> "backup password not available",
+#                                           retries in 1 hour
 #              Otherwise `restic backup $HOME` with the excludes file, record
 #              the time (state/bass/backup-last-success), then
 #              `restic forget --keep-weekly 8 --keep-monthly 6 --prune`.
@@ -21,45 +26,38 @@
 #  status      {"configured","available","last_success","days_since","warn"};
 #              always exit 0. warn: unconfigured, never succeeded, or
 #              days_since > 14.
-#  Notifications (notify-send): only the stale warning (days_since > 14, at
-#  most once a day, never when unconfigured) and "Backup complete" after a
+#  Notifications (notify-send): only the stale warning and "Backup complete" after a
 #  successful run that followed such a warning.
+#  The stale warning fires on every run that does not end in a successful
+#  backup (skip, missing destination or password, failure), at most once a
+#  day, never when unconfigured. Staleness counts from the last success, or
+#  from `set` when there has been none.
 
 _BACKUP_WARN_DAYS=14
 _BACKUP_EXCLUDES=/usr/share/bass/backup-excludes.txt
 _BACKUP_SECRET_CMD="secret-tool lookup service bass-backup"
 
-_backup_conf_file() {
-  bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/bass/bass.conf"
-}
 _backup_state_dir() {
   bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass"
 }
 
 # _backup_repo: print BACKUP_REPO from bass.conf (empty when unconfigured)
-_backup_repo() {
-  local f line repo=""
-  f="$(_backup_conf_file)"
-  if [[ -f "$f" ]]; then
-    while IFS= read -r line; do
-      [[ "$line" == BACKUP_REPO=* ]] && repo="${line#BACKUP_REPO=}"
-    done <"$f"
-  fi
-  printf '%s\n' "$repo"
-}
+_backup_repo() { bass_conf_get BACKUP_REPO | tail -n1; }
 
 _backup_repo_exists() { [[ -f "$(bass_path "$1")/config" ]]; }
 
-# _backup_last: print the last success ISO timestamp, empty if none or invalid
-_backup_last() {
+# _backup_stamp <state-file>: print the ISO timestamp in it, empty if none/invalid
+_backup_stamp() {
   local f ts
-  f="$(_backup_state_dir)/backup-last-success"
+  f="$(_backup_state_dir)/$1"
   [[ -f "$f" ]] || return 0
   ts="$(head -n1 "$f")"
   [[ "$ts" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$ ]] || return 0
   date -d "$ts" +%s >/dev/null 2>&1 && printf '%s\n' "$ts"
   return 0
 }
+
+_backup_last() { _backup_stamp backup-last-success; }
 
 # _backup_days <iso>: whole days since, never negative
 _backup_days() {
@@ -71,106 +69,151 @@ _backup_days() {
   echo "$d"
 }
 
+# _backup_stale_days: days since the last success, or since `set` when there
+# has been none; empty when neither is known
+_backup_stale_days() {
+  local t
+  t="$(_backup_last)"
+  [[ -n "$t" ]] || t="$(_backup_stamp backup-configured-at)"
+  [[ -n "$t" ]] && _backup_days "$t"
+  return 0
+}
+
 _backup_notify() { # <title> <body>
   notify-send --app-name=Bass --icon=drive-harddisk "$1" "$2" >/dev/null 2>&1 || true
 }
 
-# _backup_warn_notify <days>: stale warning, at most once a day
-_backup_warn_notify() {
-  local days="$1" f today
+# _backup_warn: stale warning for a run that did not back up; at most once a
+# day, and only when configured (callers are past the unconfigured check)
+_backup_warn() {
+  local days f today
+  days="$(_backup_stale_days)"
   [[ "$days" =~ ^[0-9]+$ ]] && ((days > _BACKUP_WARN_DAYS)) || return 0
   f="$(_backup_state_dir)/backup-last-notify"
   today="$(date +%F)"
   [[ -f "$f" && "$(head -n1 "$f")" == "$today" ]] && return 0
   mkdir -p "$(_backup_state_dir)" && printf '%s\n' "$today" >"$f"
-  _backup_notify "Backup overdue" "The last successful backup was $days days ago. Plug in the backup drive; the next weekly run will use it."
+  _backup_notify "Backup overdue" "No successful backup for $days days. Plug in the backup drive and unlock your keyring; the next weekly run will use them."
+}
+
+# _backup_secret: look up the restic password into _BACKUP_PW.
+# Returns 0 found, 1 no entry, 2 secret-tool error (locked/no keyring service).
+_backup_secret() {
+  local errf rc=0
+  _BACKUP_PW=""
+  errf="$(mktemp)" || return 2
+  _BACKUP_PW="$(secret-tool lookup service bass-backup 2>"$errf")" || rc=$?
+  if ((rc != 0)); then
+    if [[ -s "$errf" ]]; then rc=2; else rc=1; fi
+    rm -f "$errf"
+    _BACKUP_PW=""
+    return "$rc"
+  fi
+  rm -f "$errf"
+  [[ -n "$_BACKUP_PW" ]] || return 1
+  return 0
 }
 
 _backup_set() {
-  local path="${1:-}" repo conf tmp line pw="" shown=0
+  local path="${1:-}" repo marker pw found=0 rc=0 show=0
   [[ -n "$path" ]] || bass_die 2 "usage: bass backup set <path>"
   path="${path%/}"
   [[ "$path" == /* ]] || bass_die 2 "path must be absolute: $path"
   [[ -d "$(bass_path "$path")" ]] || bass_die 2 "not a directory: $path"
+  if [[ "$path" == "$HOME" || "$path" == "$HOME"/* ]]; then
+    bass_die 2 "the backup destination must be on a separate drive, not inside your home folder: $path"
+  fi
   repo="$path/bass-backup"
+  marker="$(_backup_state_dir)/backup-password-unacknowledged"
 
-  pw="$(secret-tool lookup service bass-backup 2>/dev/null || true)"
+  _backup_secret || rc=$?
+  case "$rc" in
+    0) found=1 ;;
+    1) ;;
+    *) bass_die 1 "could not read the keyring (is it unlocked?); nothing was changed" ;;
+  esac
+  pw="$_BACKUP_PW"
+
   if _backup_repo_exists "$repo"; then
-    [[ -n "$pw" ]] || bass_die 1 "a backup repository already exists at $repo but its password is not in the keyring; store it with: secret-tool store --label='Bass backup' service bass-backup"
+    ((found)) || bass_die 1 "a backup repository already exists at $repo but its password is not in the keyring; store it with: secret-tool store --label='Bass backup' service bass-backup"
   else
-    if [[ -z "$pw" ]]; then
+    if ((!found)); then
       pw="$(head -c32 /dev/urandom | base64 -w0)"
       printf '%s' "$pw" | secret-tool store --label="Bass backup" service bass-backup ||
         bass_die 1 "could not store the backup password in the keyring"
-      shown=1
+      mkdir -p "$(dirname "$marker")" && : >"$marker"
     fi
-    RESTIC_PASSWORD_COMMAND="$_BACKUP_SECRET_CMD" restic -r "$repo" init ||
-      bass_die 1 "could not create the backup repository at $repo"
   fi
+  [[ -f "$marker" ]] && show=1
 
-  conf="$(_backup_conf_file)"
-  mkdir -p "$(dirname "$conf")"
-  tmp="$conf.tmp.$$"
-  {
-    if [[ -f "$conf" ]]; then
-      while IFS= read -r line || [[ -n "$line" ]]; do
-        [[ "$line" == BACKUP_REPO=* ]] || printf '%s\n' "$line"
-      done <"$conf"
-    fi
-    printf 'BACKUP_REPO=%s\n' "$repo"
-  } >"$tmp" && mv "$tmp" "$conf"
-
-  echo "Backups will go to $repo"
-  if ((shown)); then
-    echo
-    echo "Backup password (shown only this once):"
+  if ((show)); then
+    echo "Backup password (write it down NOW, before anything else happens):"
     echo
     echo "    $pw"
     echo
-    echo "Write it down and keep it somewhere safe, away from this PC."
-    echo "If you lose it, the backups cannot be opened."
-  else
-    echo "Using the backup password already stored in the keyring."
+    echo "Keep it somewhere safe, away from this PC. If you lose it, the backups"
+    echo "cannot be opened."
+    echo
   fi
+  if ! _backup_repo_exists "$repo"; then
+    RESTIC_PASSWORD_COMMAND="$_BACKUP_SECRET_CMD" restic -r "$repo" init ||
+      bass_die 1 "could not create the backup repository at $repo; run the same command again (the password above stays valid)"
+  fi
+  rm -f "$marker"
+
+  bass_conf_set BACKUP_REPO "$repo"
+  mkdir -p "$(_backup_state_dir)"
+  date +%Y-%m-%dT%H:%M:%S >"$(_backup_state_dir)/backup-configured-at"
+  echo "Backups will go to $repo"
+  ((show)) || echo "Using the backup password already stored in the keyring."
 }
 
 _backup_run() {
-  local repo days_before="" last now_iso rc=0
+  local repo stale_before rc=0 pwrc=0
   repo="$(_backup_repo)"
   if [[ -z "$repo" ]]; then
     echo "backups are not configured; run: bass backup set <path>"
     return 0
   fi
+  stale_before="$(_backup_stale_days)"
   if bass_boost_is_on; then
     echo "Bass Boost is on; backup skipped, retrying in 1 hour"
     systemd-run --user --on-active=1h bass backup run >/dev/null 2>&1 || true
+    _backup_warn
     return 0
   fi
-  last="$(_backup_last)"
-  [[ -n "$last" ]] && days_before="$(_backup_days "$last")"
   if ! _backup_repo_exists "$repo"; then
     echo "destination not available ($repo)"
-    _backup_warn_notify "$days_before"
+    _backup_warn
     return 0
   fi
-  [[ -f "$(bass_path "$_BACKUP_EXCLUDES")" ]] ||
+  _backup_secret || pwrc=$?
+  if ((pwrc != 0)); then
+    echo "backup password not available (is the keyring unlocked?); retrying in 1 hour"
+    systemd-run --user --on-active=1h bass backup run >/dev/null 2>&1 || true
+    _backup_warn
+    return 0
+  fi
+  if [[ ! -f "$(bass_path "$_BACKUP_EXCLUDES")" ]]; then
+    _backup_warn
     bass_die 1 "missing $_BACKUP_EXCLUDES; refusing to back up without the exclude list"
+  fi
 
   export RESTIC_PASSWORD_COMMAND="$_BACKUP_SECRET_CMD"
   restic -r "$repo" backup --exclude-file "$_BACKUP_EXCLUDES" "$HOME" || rc=$?
   if ((rc == 3)); then
     echo "bass backup: some files could not be read; the snapshot was still saved" >&2
   elif ((rc != 0)); then
+    _backup_warn
     bass_die 1 "restic backup failed (exit $rc); last success unchanged"
   fi
 
-  now_iso="$(date +%Y-%m-%dT%H:%M:%S)"
   mkdir -p "$(_backup_state_dir)"
-  printf '%s\n' "$now_iso" >"$(_backup_state_dir)/backup-last-success"
+  date +%Y-%m-%dT%H:%M:%S >"$(_backup_state_dir)/backup-last-success"
   restic -r "$repo" forget --keep-weekly 8 --keep-monthly 6 --prune ||
     echo "bass backup: cleaning up old snapshots failed; the new backup is fine" >&2
   echo "Backup complete"
-  if [[ "$days_before" =~ ^[0-9]+$ ]] && ((days_before > _BACKUP_WARN_DAYS)); then
+  if [[ "$stale_before" =~ ^[0-9]+$ ]] && ((stale_before > _BACKUP_WARN_DAYS)); then
     _backup_notify "Backup complete" "Your files are backed up again."
   fi
   return 0

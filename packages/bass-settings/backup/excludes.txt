@@ -14,12 +14,13 @@
 # Trash
 .local/share/Trash
 
-# Steam game installs and re-downloadable data (not the Proton prefixes)
-.local/share/Steam/steamapps/common
-.local/share/Steam/steamapps/shadercache
-.local/share/Steam/steamapps/downloading
-.local/share/Steam/steamapps/temp
-.local/share/Steam/steamapps/workshop/content
+# Steam game installs and re-downloadable data. Generic patterns, so extra
+# Steam libraries inside $HOME are covered too. Proton prefixes are kept.
+steamapps/common
+steamapps/shadercache
+steamapps/downloading
+steamapps/temp
+steamapps/workshop/content
 .local/share/Steam/appcache
 .local/share/Steam/logs
 .local/share/Steam/config/htmlcache

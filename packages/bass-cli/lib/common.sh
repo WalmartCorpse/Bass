@@ -93,10 +93,15 @@ bass_state_set() {
   mkdir -p "$d" && printf '%s\n' "$2" >"$d/$1"
 }
 
-# bass_conf_get <key>: read KEY=value from ~/.config/bass/bass.conf.
+# _bass_conf_file: path of bass.conf ($XDG_CONFIG_HOME or ~/.config).
+_bass_conf_file() {
+  bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/bass/bass.conf"
+}
+
+# bass_conf_get <key>: read KEY=value from bass.conf.
 bass_conf_get() {
   local f line
-  f="$(bass_path "$HOME/.config/bass/bass.conf")"
+  f="$(_bass_conf_file)"
   [[ -f "$f" ]] || return 0
   while IFS= read -r line; do
     if [[ "$line" == "$1="* ]]; then
@@ -104,6 +109,24 @@ bass_conf_get() {
     fi
   done <"$f"
   return 0
+}
+
+# bass_conf_set <key> <value>: set KEY=value in bass.conf, replacing any
+# existing KEY lines and keeping all other lines.
+bass_conf_set() {
+  local f tmp line
+  [[ "$1" =~ ^[A-Z][A-Z0-9_]*$ ]] || bass_die 2 "invalid config key: $1"
+  f="$(_bass_conf_file)"
+  mkdir -p "$(dirname "$f")" || return 1
+  tmp="$f.tmp.$$"
+  {
+    if [[ -f "$f" ]]; then
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" == "$1="* ]] || printf '%s\n' "$line"
+      done <"$f"
+    fi
+    printf '%s=%s\n' "$1" "$2"
+  } >"$tmp" && mv "$tmp" "$f"
 }
 
 # bass_efivar_flag <Name>: print 1 or 0 for a one-byte EFI global variable

@@ -12,6 +12,8 @@ setup() {
   LAST="$BASS_ROOT/home/owner/.local/state/bass/backup-last-success"
   DEST=/mnt/backup
   REPO=/mnt/backup/bass-backup
+  echo "testpassword" >"$FX/secret-tool" # keyring has the backup password
+  STATE="$BASS_ROOT/home/owner/.local/state/bass"
   mkdir -p "$BASS_ROOT$DEST" "$BASS_ROOT/usr/share/bass"
   cp "$SETTINGS/backup/excludes.txt" "$BASS_ROOT/usr/share/bass/backup-excludes.txt"
 }
@@ -19,6 +21,15 @@ teardown() {
   rm -rf "$FX"
   teardown_bass_env
 }
+
+# no_secret: the keyring has no backup password yet
+no_secret() { rm -f "$FX/secret-tool"; }
+# configured_ago <days>: record when `set` ran
+configured_ago() {
+  mkdir -p "$STATE"
+  date -d "$1 days ago" +%Y-%m-%dT%H:%M:%S >"$STATE/backup-configured-at"
+}
+notifies() { grep -c '^notify-send' "$BASS_TEST_LOG" || true; }
 
 # configure: write bass.conf for $REPO
 configure() {
@@ -77,6 +88,7 @@ last_ago() {
 # ---- set -------------------------------------------------------------------
 
 @test "set stores repo, password in the keyring, and inits the repo" {
+  no_secret
   run "$BASS" backup set "$DEST"
   [ "$status" -eq 0 ]
   grep -qx "BACKUP_REPO=$REPO" "$CONF"
@@ -87,7 +99,7 @@ last_ago() {
   pw="$(cat "$BASS_TEST_LOG.secret")"
   [ "${#pw}" -eq 44 ]
   [[ "$output" == *"$pw"* ]]
-  [[ "$output" == *"Write it down"* ]]
+  [[ "$output" == *"write it down"* ]]
 }
 
 @test "set rejects a missing path and a plain file with exit 2" {
@@ -114,6 +126,7 @@ last_ago() {
 }
 
 @test "set refuses an existing repo whose password is not in the keyring" {
+  no_secret
   plug
   run "$BASS" backup set "$DEST"
   [ "$status" -eq 1 ]
@@ -239,11 +252,13 @@ last_ago() {
 
 @test "excludes Steam game installs but keeps Proton prefixes (saves)" {
   X="$SETTINGS/backup/excludes.txt"
-  grep -qxF '.local/share/Steam/steamapps/common' "$X"
-  grep -qxF '.local/share/Steam/steamapps/shadercache' "$X"
-  grep -qF '.local/share/Steam/steamapps' "$X"
+  # generic patterns: extra Steam libraries inside $HOME are covered too
+  for d in common shadercache downloading temp workshop/content; do
+    grep -qxF "steamapps/$d" "$X"
+  done
   grep -qxF '.cache' "$X"
   ! grep -qE 'compatdata|steamapps/?$' "$X" || false
+  ! grep -qE '^steamapps/(\*|compat)' "$X" || false
 }
 
 @test "includes bass config, goxlr profiles, easyeffects presets, Shows folder" {
@@ -281,4 +296,144 @@ last_ago() {
   grep -E "^depends=" "$BASS_REPO_DIR/packages/bass-cli/PKGBUILD" | grep -q "'restic'"
   grep -E "^depends=" "$BASS_REPO_DIR/packages/bass-cli/PKGBUILD" | grep -q "'libsecret'"
   grep -E "^depends=" "$BASS_REPO_DIR/packages/bass-cli/PKGBUILD" | grep -q "'libnotify'"
+}
+
+# ---- fix round 1 -----------------------------------------------------------
+
+@test "set records when it ran" {
+  run "$BASS" backup set "$DEST"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$STATE/backup-configured-at")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}$ ]]
+}
+
+@test "set refuses a destination inside home with exit 2" {
+  mkdir -p "$BASS_ROOT/home/owner/usb"
+  run "$BASS" backup set /home/owner/usb
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"home"* ]]
+  run "$BASS" backup set /home/owner
+  [ "$status" -eq 2 ]
+  [ ! -e "$CONF" ]
+}
+
+@test "set shows the password before init, and again on retry until init succeeds" {
+  no_secret
+  echo "1 *init" >"$FX/restic.rc"
+  run "$BASS" backup set "$DEST"
+  [ "$status" -eq 1 ]
+  pw="$(cat "$BASS_TEST_LOG.secret")"
+  [[ "$output" == *"$pw"* ]]
+  [ -e "$STATE/backup-password-unacknowledged" ]
+  [ ! -e "$CONF" ]
+  # retry: the keyring now has it, init works this time
+  printf '%s\n' "$pw" >"$FX/secret-tool"
+  rm "$FX/restic.rc"
+  run "$BASS" backup set "$DEST"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$pw"* ]]
+  [ ! -e "$STATE/backup-password-unacknowledged" ]
+  [ "$(grep -c '^secret-tool store' "$BASS_TEST_LOG")" -eq 1 ]
+  # and a third time it is not shown again
+  run "$BASS" backup set "$DEST"
+  [[ "$output" != *"$pw"* ]]
+}
+
+@test "set never overwrites the password when the keyring errors" {
+  echo "1 lookup*" >"$FX/secret-tool.rc"
+  echo "secret-tool: Cannot autolaunch D-Bus" >"$FX/secret-tool.err"
+  rm "$FX/secret-tool"
+  run "$BASS" backup set "$DEST"
+  [ "$status" -eq 1 ]
+  ! grep -q '^secret-tool store' "$BASS_TEST_LOG" || false
+  ! grep -q '^restic' "$BASS_TEST_LOG" || false
+  [ ! -e "$CONF" ]
+}
+
+@test "run with the keyring locked: says so, retries in 1 hour, exits 0" {
+  configure; plug; last_ago 3
+  : >"$FX/secret-tool"
+  run "$BASS" backup run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backup password not available"* ]]
+  assert_called 'systemd-run --user --on-active=1h bass backup run'
+  ! grep -q '^restic' "$BASS_TEST_LOG" || false
+  [ "$(notifies)" -eq 0 ]
+}
+
+@test "run with a keyring error behaves the same" {
+  configure; plug; last_ago 3
+  echo "1 lookup*" >"$FX/secret-tool.rc"
+  echo "secret-tool: locked" >"$FX/secret-tool.err"
+  run "$BASS" backup run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backup password not available"* ]]
+  ! grep -q '^restic' "$BASS_TEST_LOG" || false
+}
+
+@test "stale warning also fires when the keyring is locked" {
+  configure; plug; last_ago 20
+  : >"$FX/secret-tool"
+  run "$BASS" backup run
+  [ "$status" -eq 0 ]
+  [ "$(notifies)" -eq 1 ]
+}
+
+@test "stale warning also fires when boost skips the run" {
+  configure; plug; last_ago 20
+  mkdir -p "$BASS_ROOT/run/bass"; echo on >"$BASS_ROOT/run/bass/boost"
+  run "$BASS" backup run
+  [ "$status" -eq 0 ]
+  assert_called 'systemd-run --user --on-active=1h bass backup run'
+  [ "$(notifies)" -eq 1 ]
+}
+
+@test "stale warning also fires when restic fails, once a day" {
+  configure; plug; last_ago 20
+  echo "1 * backup *" >"$FX/restic.rc"
+  run "$BASS" backup run
+  [ "$status" -eq 1 ]
+  [ "$(notifies)" -eq 1 ]
+  run "$BASS" backup run
+  [ "$(notifies)" -eq 1 ]
+}
+
+@test "stale warning also fires when the excludes file is missing" {
+  configure; plug; last_ago 20
+  rm "$BASS_ROOT/usr/share/bass/backup-excludes.txt"
+  run "$BASS" backup run
+  [ "$status" -eq 1 ]
+  [ "$(notifies)" -eq 1 ]
+}
+
+@test "never succeeded: stale 14 days after set, not before" {
+  configure; configured_ago 10
+  run "$BASS" backup run
+  [ "$(notifies)" -eq 0 ]
+  configured_ago 15
+  run "$BASS" backup run
+  [ "$status" -eq 0 ]
+  [ "$(notifies)" -eq 1 ]
+}
+
+@test "a last success outranks the configured-at time" {
+  configure; configured_ago 40; last_ago 2
+  run "$BASS" backup run
+  [ "$(notifies)" -eq 0 ]
+}
+
+@test "unconfigured never notifies even with old state" {
+  configured_ago 40
+  run "$BASS" backup run
+  [ "$status" -eq 0 ]
+  [ "$(notifies)" -eq 0 ]
+}
+
+@test "bass_conf_get honours XDG_CONFIG_HOME and bass_conf_set keeps other keys" {
+  export XDG_CONFIG_HOME=/cfg
+  mkdir -p "$BASS_ROOT/cfg/bass"
+  printf 'A=1\nB=2\n' >"$BASS_ROOT/cfg/bass/bass.conf"
+  run bash -c ". '$BASS_LIB/common.sh'; bass_conf_set B 3; bass_conf_set C 4; bass_conf_get B; bass_conf_get A"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'3\n1' ]
+  [ "$(cat "$BASS_ROOT/cfg/bass/bass.conf")" = $'A=1\nB=3\nC=4' ]
 }
