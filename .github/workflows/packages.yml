@@ -35,6 +35,9 @@ jobs:
         run: |
           # steam and lib32-* live in [multilib]
           sed -i '/^#\[multilib\]/{s/^#//;n;s/^#//}' /etc/pacman.conf
+          # the image's pacman.conf may not have the commented block: append it
+          grep -q '^\[multilib\]' /etc/pacman.conf || \
+            printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf
           grep -A1 '^\[multilib\]' /etc/pacman.conf
           pacman -Syu --noconfirm --needed base-devel git sudo github-cli gnupg \
             bats python python-pytest python-yaml shellcheck
@@ -150,6 +153,7 @@ jobs:
         if: env.HAS_SIGNING_KEY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           cd out
           gh release view repo >/dev/null 2>&1 || gh release create repo --title "Bass package repo" --notes "Signed pacman repo. Do not edit."
