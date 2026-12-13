@@ -71,3 +71,6 @@ snapshots; `bass rescue set-default <id>` makes a copy of that snapshot the new
 `@` (old one kept as `@bass-broken-<time>`) and refreshes the kernel on `/boot`;
 `bass rescue chroot` opens a root shell in the installed system;
 `bass rescue report` prints the last saved boot report.
+If the installed system is encrypted, unlock it first
+(`sudo cryptsetup open /dev/nvme0n1p2 bassroot`) and pass the opened device:
+`bass rescue list --device /dev/mapper/bassroot`.
