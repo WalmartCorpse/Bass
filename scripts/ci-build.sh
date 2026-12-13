@@ -2,10 +2,9 @@
 # ci-build.sh <outdir>
 # Build every package dir that exists (packages/aur/* and packages/bass-*) with
 # makepkg as the non-root user "builder", into <outdir>. Runs as root inside the
-# archlinux container. If BASS_SIGN_KEY_ID is set, packages and the repo db are
-# signed with that key (already imported into builder's gpg home).
-# Each finished package is added to a local repo so later packages can depend on
-# earlier ones.
+# archlinux container. Never signs. Each finished package is added to a local
+# repo so later packages can depend on earlier ones; failed packages are retried
+# after the others (dependency order).
 set -euo pipefail
 
 out=${1:?usage: ci-build.sh <outdir>}
@@ -14,10 +13,8 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 chown builder: "$out"
 
-sign=()
-if [ -n "${BASS_SIGN_KEY_ID:-}" ]; then
-  sign=(--sign --key "$BASS_SIGN_KEY_ID")
-fi
+# Builds are always unsigned: build code (including mirrored AUR PKGBUILDs) must
+# never run with the signing key present. scripts/ci-sign.sh signs afterwards.
 
 # Let builder write only to its own build copy and the output dir.
 work=$(mktemp -d)
@@ -25,28 +22,55 @@ chown builder: "$work"
 
 local_repo_ready=0
 shopt -s nullglob
-dirs=("$src"/packages/aur/*/ "$src"/packages/bass-*/)
-for d in "${dirs[@]}"; do
+pending=()
+for d in "$src"/packages/aur/*/ "$src"/packages/bass-*/; do
   d=${d%/}
-  [ -f "$d/PKGBUILD" ] || continue
-  name=$(basename "$d")
-  echo "::group::build $name"
-  cp -a "$d" "$work/$name"
-  chown -R builder: "$work/$name"
-  su builder -c "cd '$work/$name' && PKGDEST='$out' makepkg --syncdeps --noconfirm --needed --cleanbuild ${sign[*]}"
-  echo "::endgroup::"
-
-  # Make the package visible to the next builds.
-  for p in "$out"/*.pkg.tar.zst; do
-    su builder -c "repo-add '$out/bass-local.db.tar.zst' '$p'" >/dev/null 2>&1 || true
-  done
-  if [ "$local_repo_ready" -eq 0 ]; then
-    printf '\n[bass-local]\nSigLevel = Optional TrustAll\nServer = file://%s\n' "$out" >> /etc/pacman.conf
-    local_repo_ready=1
-  fi
-  pacman -Sy --noconfirm >/dev/null
+  [ -f "$d/PKGBUILD" ] && pending+=("$d")
 done
 
-# Drop the helper local repo db from the output; the real db is made at publish time.
+# Build order: some mirrored packages depend on others from this repo (for
+# example goxlr-utility-ui needs goxlr-utility) and are not in any other repo.
+# Build what we can, retry the failures after each pass, stop when a full pass
+# makes no progress.
+while [ ${#pending[@]} -gt 0 ]; do
+  failed=()
+  built_any=0
+  for d in "${pending[@]}"; do
+    name=$(basename "$d")
+    echo "::group::build $name"
+    rm -rf "${work:?}/$name" "${work:?}/dest-$name"
+    cp -a "$d" "$work/$name"
+    mkdir "$work/dest-$name"
+    chown -R builder: "$work/$name" "$work/dest-$name"
+    # bass-meta is a dependency list only: do not install its dependencies to
+    # build an empty package (they may not exist yet).
+    flags=(--syncdeps --noconfirm --needed --cleanbuild)
+    [ "$name" = bass-meta ] && flags=(--nodeps --noconfirm --cleanbuild)
+    if su builder -c "cd '$work/$name' && PKGDEST='$work/dest-$name' makepkg ${flags[*]}"; then
+      echo "::endgroup::"
+      built_any=1
+      cp -a "$work/dest-$name"/*.pkg.tar.zst "$out"/
+      # Add only the package(s) just built to the local repo for later builds.
+      su builder -c "repo-add '$out/bass-local.db.tar.zst' '$work'/dest-$name/*.pkg.tar.zst"
+      if [ "$local_repo_ready" -eq 0 ]; then
+        printf '\n[bass-local]\nSigLevel = Optional TrustAll\nServer = file://%s\n' "$out" >> /etc/pacman.conf
+        local_repo_ready=1
+      fi
+      pacman -Sy --noconfirm
+    else
+      echo "::endgroup::"
+      echo "build of $name failed; will retry after the other packages" >&2
+      failed+=("$d")
+    fi
+  done
+  if [ ${#failed[@]} -gt 0 ] && [ "$built_any" -eq 0 ]; then
+    echo "no progress; these packages could not be built:" >&2
+    printf '  %s\n' "${failed[@]}" >&2
+    exit 1
+  fi
+  pending=("${failed[@]}")
+done
+
+# Drop the helper local repo db from the output; the real db is made by ci-sign.sh.
 rm -f "$out"/bass-local.db* "$out"/bass-local.files*
 ls -l "$out"

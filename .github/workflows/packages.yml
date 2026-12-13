@@ -3,7 +3,7 @@ name: packages
 # Builds every package dir (packages/aur/* and packages/bass-*), runs the tests,
 # and publishes the signed pacman repo "bass" to the `repo` release:
 #   https://github.com/WalmartCorpse/bass/releases/download/repo/
-# Publishing only happens when the BASS_SIGNING_KEY secret exists. Without it the
+# Publishing only happens on push to main, and only when the BASS_SIGNING_KEY secret exists. Without it the
 # packages are uploaded as a workflow artifact and nothing is published, so no
 # unsigned package is ever released.
 
@@ -16,8 +16,9 @@ on:
 permissions:
   contents: write
 
+# One global group: only one run at a time, so release uploads never interleave.
 concurrency:
-  group: packages-${{ github.ref }}
+  group: bass-packages-publish
   cancel-in-progress: false
 
 jobs:
@@ -30,6 +31,9 @@ jobs:
     steps:
       - name: Base tools
         run: |
+          # steam and lib32-* live in [multilib]
+          sed -i '/^#\[multilib\]/{s/^#//;n;s/^#//}' /etc/pacman.conf
+          grep -A1 '^\[multilib\]' /etc/pacman.conf
           pacman -Syu --noconfirm --needed base-devel git sudo github-cli gnupg \
             bats python python-pytest python-yaml shellcheck
 
@@ -84,17 +88,6 @@ jobs:
           chown -R builder: "$GITHUB_WORKSPACE"
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Import signing key
-        if: env.HAS_SIGNING_KEY == 'true'
-        env:
-          BASS_SIGNING_KEY: ${{ secrets.BASS_SIGNING_KEY }}
-          BASS_SIGNING_KEY_ID: ${{ secrets.BASS_SIGNING_KEY_ID }}
-        run: |
-          test -n "$BASS_SIGNING_KEY_ID" || { echo "secret BASS_SIGNING_KEY_ID is required with BASS_SIGNING_KEY" >&2; exit 1; }
-          printf '%s' "$BASS_SIGNING_KEY" | su builder -c 'gpg --batch --import'
-          su builder -c "gpg --list-secret-keys --keyid-format long '$BASS_SIGNING_KEY_ID'"
-          echo "BASS_SIGN_KEY_ID=$BASS_SIGNING_KEY_ID" >> "$GITHUB_ENV"
-
       - name: Tests
         run: |
           shellcheck scripts/*.sh
@@ -106,19 +99,14 @@ jobs:
       - name: Build packages
         run: scripts/ci-build.sh "$GITHUB_WORKSPACE/out"
 
-      - name: Create repo database
-        run: |
-          cd out
-          sign=()
-          if [ -n "${BASS_SIGN_KEY_ID:-}" ]; then sign=(--sign --key "$BASS_SIGN_KEY_ID"); fi
-          chown -R builder: .
-          su builder -c "cd '$PWD' && repo-add ${sign[*]} bass.db.tar.zst *.pkg.tar.zst"
-          # release assets cannot be symlinks: publish the plain names too
-          for n in db files; do
-            cp --remove-destination "bass.$n.tar.zst" "bass.$n"
-            if [ -f "bass.$n.tar.zst.sig" ]; then cp --remove-destination "bass.$n.tar.zst.sig" "bass.$n.sig"; fi
-          done
-          ls -l
+      - name: Sign packages and create repo database
+        # Runs after all build code is done; the key never exists while
+        # makepkg runs.
+        if: env.HAS_SIGNING_KEY == 'true'
+        env:
+          BASS_SIGNING_KEY: ${{ secrets.BASS_SIGNING_KEY }}
+          BASS_SIGNING_KEY_ID: ${{ secrets.BASS_SIGNING_KEY_ID }}
+        run: scripts/ci-sign.sh "$GITHUB_WORKSPACE/out"
 
       - name: Upload packages as artifact (unsigned builds are never published)
         if: env.HAS_SIGNING_KEY != 'true'
@@ -128,12 +116,15 @@ jobs:
           path: out/*.pkg.tar.zst
 
       - name: Publish to the repo release
-        if: env.HAS_SIGNING_KEY == 'true' && github.event_name != 'pull_request'
+        if: env.HAS_SIGNING_KEY == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd out
           gh release view repo >/dev/null 2>&1 || gh release create repo --title "Bass package repo" --notes "Signed pacman repo. Do not edit."
-          gh release upload repo --clobber ./*.pkg.tar.zst ./*.pkg.tar.zst.sig \
+          # packages and their signatures first, database last, so the db never
+          # points at a package that is not uploaded yet
+          gh release upload repo --clobber ./*.pkg.tar.zst ./*.pkg.tar.zst.sig
+          gh release upload repo --clobber \
             bass.db bass.db.tar.zst bass.db.tar.zst.sig bass.db.sig \
             bass.files bass.files.tar.zst bass.files.tar.zst.sig bass.files.sig
