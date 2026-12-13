@@ -52,6 +52,9 @@ jobs:
         # put the v3 repo sections above the Arch ones. The package file names are
         # pinned on that page; if one 404s, update it from the wiki.
         run: |
+          # the container has no local signing key yet; lsign needs one
+          pacman-key --init
+          pacman-key --populate archlinux
           pacman-key --recv-keys F3B607488DB35A47 --keyserver keyserver.ubuntu.com
           pacman-key --lsign-key F3B607488DB35A47
           base=https://mirror.cachyos.org/repo/x86_64/cachyos
