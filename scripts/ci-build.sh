@@ -33,9 +33,9 @@ cleanup_after_build() {
 }
 
 # Packages whose failure is only a warning (upstream checksum churn, etc.).
-# curseforge-bin: upstream serves an unversioned download, so the mirrored
-# sha256 goes stale; bass-meta lists it as optdepends until that is fixed.
-allow_fail=(curseforge-bin)
+# Empty: curseforge-bin (unversioned upstream download, stale checksum) was
+# dropped in 1.1; CurseForge's own AppImage is documented instead.
+allow_fail=()
 
 local_repo_ready=0
 shopt -s nullglob

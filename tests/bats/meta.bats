@@ -34,10 +34,19 @@ setup() {
   ! grep -q 'TODO(Task 14)' "$META"
 }
 
-@test "curseforge-bin is optional until upstream checksums are fixed" {
-  grep -qE "^  'curseforge-bin: " "$META"
-  deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
-  [[ "$deps" != *curseforge-bin* ]]
+@test "CurseForge is not packaged (unpinnable upstream download); the AppImage is documented" {
+  [ ! -e "$BASS_REPO_DIR/packages/aur/curseforge-bin" ]
+  ! grep -q 'curseforge' "$META"
+  ! grep -q '^allow_fail=(.*curseforge' "$BASS_REPO_DIR/scripts/ci-build.sh"
+  grep -q 'AppImage' "$BASS_REPO_DIR/docs/INSTALL.md"
+}
+
+@test "1.1 apps are in bass-meta and the required list" {
+  for p in obs-studio wallpaper-engine-kde-plugin-git coolercontrol coolercontrold it87-dkms-git \
+    dkms linux-cachyos-headers lm_sensors cameractrls; do
+    grep -q "'$p'" "$META" || { echo "missing in meta: $p" >&2; return 1; }
+    grep -qw -- "$p" "$BASS_REPO_DIR/scripts/check-meta.sh" || { echo "missing in check-meta: $p" >&2; return 1; }
+  done
 }
 
 @test "meta ships a file manager and archiver (Dolphin is pinned in the panel layout)" {

@@ -28,9 +28,11 @@ depends=(
   # fan control (off by default; bass fan on): CoolerControl + it87 for the
   # IT8688E (DKMS, needs the matching kernel headers), sensors
   'coolercontrol' 'coolercontrold' 'it87-dkms-git' 'dkms' 'linux-cachyos-headers' 'lm_sensors'
+  # webcam controls (lock exposure, white balance, gain, focus; best mode)
+  'cameractrls'
   # audio + GoXLR
-  'easyeffects' 'goxlr-utility' 'goxlr-utility-ui'
-  # games / mods (curseforge-bin is an optdepends, see below)
+  'easyeffects' 'lsp-plugins-lv2' 'goxlr-utility' 'goxlr-utility-ui'
+  # games / mods (CurseForge: official AppImage, see docs/INSTALL.md)
   'grimoire-bin'
   # snapshots, boot, security
   'snapper' 'snap-pac' 'limine' 'limine-snapper-sync' 'sbctl' 'firewalld' 'apparmor'
@@ -44,7 +46,4 @@ depends=(
   'qrencode' 'pyside6'
   # Bass packages
   'bass-cli' 'bass-settings' 'bass-branding' 'bass-controlcenter' 'bass-welcome'
-)
-optdepends=(
-  'curseforge-bin: Minecraft mod manager - install once upstream checksums are fixed'
 )

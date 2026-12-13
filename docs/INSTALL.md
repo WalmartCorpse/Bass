@@ -1,4 +1,4 @@
-# Installing Bass 1.0
+# Installing Bass
 
 ## 1. Download the ISO
 
@@ -77,9 +77,30 @@ Press **Delete** while the PC starts to open the BIOS.
 - **MangoHud FPS overlay:** press **Right Shift + F12** in a game. In Steam, add `mangohud %command%` to a game's launch options first.
 - **Updates:** Control Center, Updates, *Update now*. A snapshot is taken automatically first.
 - **Undo a bad update:** restart, choose an older **snapshot** in the boot menu, then run `sudo limine-snapper-restore` and confirm.
-- **CurseForge (Minecraft):** not preinstalled in 1.0 because the package is broken upstream. Download the official Linux AppImage from curseforge.com for now.
+- **CurseForge (Minecraft):** not preinstalled. CurseForge only offers an always-changing "latest" download, so Bass can't check it the way it checks every other package. Use CurseForge's own AppImage instead:
+  1. Download the Linux **AppImage** from curseforge.com (Download, Linux).
+  2. Make a folder for it: `mkdir -p ~/Applications` and move `CurseForge.AppImage` there.
+  3. Make it runnable: `chmod +x ~/Applications/CurseForge.AppImage`, then double-click it in Dolphin.
+  4. CurseForge says "Install" buttons on its website and sign-in links only reach an AppImage if you also install **AppImageLauncher** (`paru -S appimagelauncher`). Without it, start downloads from inside the app.
+  Minecraft: Java Edition is supported on Linux; Java comes with the app's modpacks.
 
-## 8. If something goes wrong
+## 8. New in Bass 1.1
+
+Everything new is **off until you turn it on**, so nothing extra runs in the background. Each item works from a terminal and from the Control Center's **Extras** page.
+
+- **Wallpaper Engine:** keep Wallpaper Engine installed in Steam (it only downloads your Workshop wallpapers). Run `bass wallpaper setup` once, then right-click the desktop, *Configure Desktop and Wallpaper*, Wallpaper type **Wallpaper Engine**, and pick one per monitor. It pauses in fullscreen games and while Bass Boost is on. If a wallpaper crashes the desktop, run `bass wallpaper reset` (from Yakuake/F12, or a TTY with Ctrl+Alt+F3).
+- **OBS:** open OBS: the **Bass** profile is ready (NVENC, 2560×1080, 60 fps). Recordings get six audio tracks: 1 stream mix, 2 game, 3 chat, 4 music, 5 system, 6 mic. If OBS was already set up, run `bass obs setup`.
+- **Fan control:** by default your BIOS fan curves run the fans. `bass fan on` turns on CoolerControl (and the driver for your board's fan chip); then open CoolerControl and make your curves. `bass fan off` hands the fans back to the BIOS.
+- **Boot sound and sound theme:** a short bass hit plays once after each boot. `bass sound boot off` silences it. To use your own sound: `bass sound set dialog-error ~/my-sound.ogg` (any event from `bass sound status`); `bass sound reset` undoes it.
+- **Webcam:** open **Cameractrls**, lock exposure, white balance, gain and focus, and pick the best resolution. To keep them after a reboot or replug: long-press preset **1** to save, then turn on *Start with Systemd*.
+- **Mic options:** two layers, both optional.
+  - On the GoXLR itself (no CPU cost): `bass audio mic goxlr Bass-Voice` (also `Bass-Natural`, `Bass-Broadcast`). They also appear in GoXLR Utility's mic profiles.
+  - In software: `bass audio mic apply Bass-Mic-Clean` (noise removal; also `Bass-Mic-Voice`, `Bass-Mic-Broadcast`), then pick **Easy Effects Source** as the mic in the app that should use it. `bass audio mic off` turns it off.
+- **Discord game status** ("Playing …", Proton games too): quit Vesktop, run `bass discord on`, start Vesktop. `bass discord off` hides it.
+- **Startup apps:** only GoXLR Utility starts at login. `bass startup on steam` (also `vesktop`, `easyeffects`) adds one, started minimized; `bass startup off steam` removes it.
+- **Cleanup:** once a month a notification says how much space could be freed. Nothing is deleted until you say yes: `bass clean run` asks about each item.
+
+## 9. If something goes wrong
 
 - **It won't boot:** the **Bass Boot Report** screen appears. Take a photo and send it to Claude. Press **3** for a repair terminal.
 - **Black screen or no desktop at all:** boot the USB stick, open a terminal and run `bass rescue list`. Send Claude a photo.
