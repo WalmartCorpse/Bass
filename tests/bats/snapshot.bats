@@ -36,7 +36,7 @@ teardown() { teardown_bass_env; }
 @test "restore rejects unknown id with exit 2" {
   run "$BASS" snapshot restore 999
   [ "$status" -eq 2 ]
-  ! grep -q 'bass-root' "$BASS_TEST_LOG"
+  ! grep -q 'bass-root' "$BASS_TEST_LOG" || false
 }
 
 @test "restore rejects non-numeric and snapshot 0 with exit 2" {
@@ -46,7 +46,7 @@ teardown() { teardown_bass_env; }
   done
   run "$BASS" snapshot restore
   [ "$status" -eq 2 ]
-  ! grep -q 'bass-root' "$BASS_TEST_LOG"
+  ! grep -q 'bass-root' "$BASS_TEST_LOG" || false
 }
 
 @test "restore prints boot-menu instructions, claims no success, runs nothing privileged" {
@@ -55,13 +55,13 @@ teardown() { teardown_bass_env; }
   [[ "$output" == *"snapshot 11"* ]]
   [[ "$output" == *"reboot"* || "$output" == *"Reboot"* ]]
   [[ "$output" == *"limine-snapper-restore"* ]]
-  ! grep -qE 'rollback|bass-root|^reboot|^shutdown' "$BASS_TEST_LOG"
+  ! grep -qE 'rollback|bass-root|^reboot|^shutdown' "$BASS_TEST_LOG" || false
 }
 
 @test "bass-root has no snapshot-restore action" {
   run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" snapshot-restore 11
   [ "$status" -eq 2 ]
-  ! grep -q rollback "$BASS_TEST_LOG"
+  ! grep -q rollback "$BASS_TEST_LOG" || false
 }
 
 @test "create calls bass-root snapshot-create with the description" {
@@ -81,7 +81,7 @@ teardown() { teardown_bass_env; }
   [ "$status" -eq 2 ]
   run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" snapshot-create $'a\nb'
   [ "$status" -eq 2 ]
-  ! grep -q 'create' "$BASS_TEST_LOG"
+  ! grep -q 'create' "$BASS_TEST_LOG" || false
 }
 
 @test "snapshot with no or unknown action is a usage error" {

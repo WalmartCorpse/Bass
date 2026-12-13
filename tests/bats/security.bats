@@ -52,7 +52,8 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
 
 @test "hardening sysctl has the three Bass keys; kptr_restrict comes from CachyOS" {
   f="$SETTINGS/sysctl/90-bass-hardening.conf"
-  ! grep -q 'kptr_restrict' "$f"
+  # no active setting (the explanatory comment may mention it)
+  ! grep -v '^[[:space:]]*#' "$f" | grep -q 'kptr_restrict' || false
   # provided by CachyOS-Settings instead (fixture of its sysctl file)
   grep -qx 'kernel.kptr_restrict = 2' "$BASS_REPO_DIR/tests/stubs/fixtures/cachyos-settings-sysctl.conf"
   grep -qx 'kernel.dmesg_restrict = 1' "$f"
@@ -73,20 +74,20 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   grep -q '<service name="dhcpv6-client"/>' "$z"
   grep -q '<service name="steam-streaming"/>' "$z"
   grep -q '<service name="steam-lan-transfer"/>' "$z"
-  ! grep -q '<port ' "$z"
-  ! grep -q '<rule' "$z"
+  ! grep -q '<port ' "$z" || false
+  ! grep -q '<rule' "$z" || false
 }
 
 @test "default zone is set by the install script, not by a shipped firewalld.conf" {
   inst="$SETTINGS/bass-settings.install"
   grep -q 'firewall-offline-cmd --set-default-zone=bass' "$inst"
-  ! grep -q 'firewalld.conf' "$SETTINGS/files.manifest"
+  ! grep -q 'firewalld.conf' "$SETTINGS/files.manifest" || false
 }
 
 @test "paru reviews PKGBUILDs" {
   f="$SETTINGS/paru/paru.conf"
   [ -f "$f" ]
-  ! grep -qi '^[^#]*SkipReview' "$f"
+  ! grep -qi '^[^#]*SkipReview' "$f" || false
   awk '{print $2}' "$SETTINGS/files.manifest" | grep -qx /etc/skel/.config/paru/paru.conf
 }
 
@@ -99,7 +100,7 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   grep -qx 'enable apparmor.service' "$SETTINGS/systemd/81-bass-settings.preset"
   grep -qx 'enable firewalld.service' "$SETTINGS/systemd/81-bass-settings.preset"
   grep -qx 'enable bass-update-reminder.timer' "$SETTINGS/systemd/81-bass-settings-user.preset"
-  ! grep -rq 'apparmor' "$BASS_REPO_DIR/packages/bass-cli/systemd"
+  ! grep -rq 'apparmor' "$BASS_REPO_DIR/packages/bass-cli/systemd" || false
 }
 
 @test "update reminder is a weekly persistent timer that runs notify-send" {
@@ -117,18 +118,18 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   jq -e '.policies.ExtensionSettings["uBlock0@raymondhill.net"].install_url | startswith("https://addons.mozilla.org/")' "$f"
   # flathub manifest of app.zen_browser.zen: add-extensions app.zen_browser.zen.systemconfig, directory etc/zen
   grep -qx 'zen/policies.json /var/lib/flatpak/extension/app.zen_browser.zen.systemconfig/x86_64/stable/policies/policies.json 644' "$SETTINGS/files.manifest"
-  ! grep -q '/usr/share/bass/zen' "$SETTINGS/files.manifest"
+  ! grep -q '/usr/share/bass/zen' "$SETTINGS/files.manifest" || false
 }
 
 @test "install script sets presets and zone on install only" {
   grep -q '^post_install()' "$SETTINGS/bass-settings.install"
-  ! grep -q 'post_upgrade' "$SETTINGS/bass-settings.install"
+  ! grep -q 'post_upgrade' "$SETTINGS/bass-settings.install" || false
 }
 
 @test "sbctl and jq are bass-cli dependencies, not bass-settings" {
   grep -q "^depends=.*'sbctl'" "$BASS_REPO_DIR/packages/bass-cli/PKGBUILD"
   grep -q "^depends=.*'jq'" "$BASS_REPO_DIR/packages/bass-cli/PKGBUILD"
-  ! grep -qE "^depends=.*'(sbctl|jq)'" "$SETTINGS/PKGBUILD"
+  ! grep -qE "^depends=.*'(sbctl|jq)'" "$SETTINGS/PKGBUILD" || false
 }
 
 # ---- bass security status --------------------------------------------------
@@ -145,7 +146,7 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   assert_called "firewall-cmd --state"
   assert_called "findmnt -nvo SOURCE /"
   assert_called "lsblk -nso TYPE /dev/mapper/cryptroot"
-  ! grep -q '^sbctl' "$BASS_TEST_LOG"
+  ! grep -q '^sbctl' "$BASS_TEST_LOG" || false
   [ "$(jq -cS . <<<"$output")" = '{"apparmor":true,"encryption":true,"firewall":true,"secureboot":true,"setup_mode":false}' ]
   [ "$(jq -r 'keys_unsorted | join(",")' <<<"$output")" = "firewall,secureboot,setup_mode,encryption,apparmor" ]
 }
@@ -191,7 +192,7 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   run "$BASS" security secureboot-setup
   [ "$status" -eq 3 ]
   [[ "$output" == *"Setup Mode"* ]]
-  ! grep -q 'enroll-keys\|create-keys\|bass-root' "$BASS_TEST_LOG"
+  ! grep -q 'enroll-keys\|create-keys\|bass-root' "$BASS_TEST_LOG" || false
 }
 
 @test "bass-root secureboot-setup re-checks setup mode itself" {
@@ -199,13 +200,13 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   run "$ROOTHELPER" secureboot-setup
   [ "$status" -eq 3 ]
   [[ "$output" == *"Setup Mode"* ]]
-  ! grep -q 'enroll-keys\|create-keys\|limine' "$BASS_TEST_LOG"
+  ! grep -q 'enroll-keys\|create-keys\|limine' "$BASS_TEST_LOG" || false
 }
 
 @test "secureboot-setup refuses on a non-UEFI boot" {
   run "$BASS" security secureboot-setup
   [ "$status" -eq 3 ]
-  ! grep -q 'enroll-keys' "$BASS_TEST_LOG"
+  ! grep -q 'enroll-keys' "$BASS_TEST_LOG" || false
 }
 
 @test "secureboot-setup without sbctl exits 3" {
@@ -220,7 +221,7 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   run "$BASS" security secureboot-setup
   [ "$status" -eq 0 ]
   assert_called "sbctl enroll-keys -m"
-  ! grep -q 'firmware-builtin' "$BASS_TEST_LOG"
+  ! grep -q 'firmware-builtin' "$BASS_TEST_LOG" || false
 }
 
 @test "secureboot-setup runs keys, Microsoft enroll, Limine config enroll, update in order" {
@@ -235,7 +236,7 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ -n "$d" ]
   [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ]
   # kernels are hash-verified by Limine, never sbctl-signed
-  ! grep -qE 'sbctl sign|sbctl-batch-sign' "$BASS_TEST_LOG"
+  ! grep -qE 'sbctl sign|sbctl-batch-sign' "$BASS_TEST_LOG" || false
   [ -f "$BASS_ROOT/var/lib/bass/secureboot-keys-enrolled" ]
 }
 
@@ -270,7 +271,7 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   [[ "$output" == *"Do NOT turn Secure Boot on"* ]]
   grep -qx 'COMMANDS_AFTER_SAVE="my-own-thing"' "$BASS_ROOT/etc/default/limine"
   [ -z "$(ls "$BASS_ROOT/etc/default" | grep -v '^limine$')" ]
-  ! grep -qx 'limine-enroll-config' "$BASS_TEST_LOG"
+  ! grep -qx 'limine-enroll-config' "$BASS_TEST_LOG" || false
 }
 
 @test "secureboot-setup keeps existing Bass keys" {
@@ -278,7 +279,7 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   sb_installed true
   run "$BASS" security secureboot-setup
   [ "$status" -eq 0 ]
-  ! grep -qx 'sbctl create-keys' "$BASS_TEST_LOG"
+  ! grep -qx 'sbctl create-keys' "$BASS_TEST_LOG" || false
   assert_called "sbctl enroll-keys -m"
 }
 
@@ -287,7 +288,7 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   printf '1 enroll-keys*\n' >"$FX/sbctl.rc"
   run "$BASS" security secureboot-setup
   [ "$status" -ne 0 ]
-  ! grep -q 'limine' "$BASS_TEST_LOG"
+  ! grep -q 'limine' "$BASS_TEST_LOG" || false
   [ ! -e "$BASS_ROOT/var/lib/bass/secureboot-keys-enrolled" ]
 }
 
@@ -304,7 +305,7 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   : >"$BASS_TEST_LOG"
   run "$BASS" security secureboot-setup
   [ "$status" -eq 0 ]
-  ! grep -q 'enroll-keys\|create-keys' "$BASS_TEST_LOG"
+  ! grep -q 'enroll-keys\|create-keys' "$BASS_TEST_LOG" || false
   assert_called "limine-enroll-config"
   assert_called "limine-update"
 }
@@ -418,8 +419,8 @@ lsm_env() {
   printf 'ENABLE_ENROLL_LIMINE_CONFIG=yes\n' >"$BASS_ROOT/etc/default/limine"
   run "$ROOTHELPER" kernel-lsm
   [ "$status" -eq 3 ]
-  ! grep -q lsm= "$BASS_ROOT/etc/default/limine"
-  ! grep -q limine-update "$BASS_TEST_LOG"
+  ! grep -q lsm= "$BASS_ROOT/etc/default/limine" || false
+  ! grep -q limine-update "$BASS_TEST_LOG" || false
 }
 
 @test "kernel-lsm seeds from /etc/kernel/cmdline when limine has no cmdline yet" {

@@ -47,14 +47,14 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   c="$(awk '/^Errors:$/{f=1;next} /^Disks:/{f=0} f' "$OUT" | wc -l)"
   [ "$c" -eq 15 ]
   grep -q 'final-error-line' "$OUT"
-  ! grep -q 'first-noise-line-0001' "$OUT"
-  ! awk 'length($0) > 100' "$OUT" | grep -q .
+  ! grep -q 'first-noise-line-0001' "$OUT" || false
+  ! awk 'length($0) > 100' "$OUT" | grep -q . || false
 }
 
 @test "duplicates and known-noisy sources are dropped" {
   collect
   [ "$(grep -c 'duplicate-me' "$OUT")" -eq 1 ]
-  ! grep -q 'ACPI BIOS Error' "$OUT"
+  ! grep -q 'ACPI BIOS Error' "$OUT" || false
 }
 
 @test "secret lines are never included in the report, the full log or the QR payload" {
@@ -134,7 +134,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   [ "$status" -eq 0 ]
   [ -s "$BASS_ROOT/var/lib/bass/boot-in-progress" ]
   [ ! -e "$BASS_ROOT/var/lib/bass/previous-boot-failed" ]
-  ! grep -q '^journalctl' "$BASS_TEST_LOG"
+  ! grep -q '^journalctl' "$BASS_TEST_LOG" || false
 }
 
 @test "boot-ok removes the marker only when an active graphical user session exists" {
@@ -192,7 +192,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   sed -i 's/2026-12-12T18:02:00/2026-12-09T08:00:00/' "$BASS_ROOT/var/log/pacman.log"
   run "$BASS" report rollback
   [ "$status" -eq 3 ]
-  ! grep -q 'snapshot restore' "$BASS_TEST_LOG"
+  ! grep -q 'snapshot restore' "$BASS_TEST_LOG" || false
 }
 
 @test "bootreport UI: key 3 in emergency mode returns to the shell, report shown, never blocks" {
@@ -226,7 +226,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   export BASS_LIB
   mkdir -p "$BASS_ROOT/usr/share/kbd/consolefonts"
   run bash -c "printf 3 | '$CLI/libexec/bass-bootreport' --mode emergency"
-  ! grep -q '^setfont' "$BASS_TEST_LOG"
+  ! grep -q '^setfont' "$BASS_TEST_LOG" || false
   : >"$BASS_ROOT/usr/share/kbd/consolefonts/ter-v32b.psf.gz"
   run bash -c "printf 3 | '$CLI/libexec/bass-bootreport' --mode emergency"
   assert_called "setfont ter-v32b"
@@ -243,7 +243,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   o="$SETTINGS/systemd/bass-boot-ok.service"
   grep -qx 'Requisite=graphical.target' "$o"
   grep -qx 'After=graphical.target' "$o"
-  ! grep -q '^\[Install\]' "$o"
+  ! grep -q '^\[Install\]' "$o" || false
   grep -q 'ExecStart=.*bass report boot-ok' "$o"
   grep -q '^OnUnitInactiveSec=' "$SETTINGS/systemd/bass-boot-ok.timer"
   grep -qx 'WantedBy=timers.target' "$SETTINGS/systemd/bass-boot-ok.timer"
@@ -254,7 +254,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
     f="$SETTINGS/systemd/$u.service.d/bass.conf"
     grep -qx '\[Service\]' "$f"
     grep -qx 'ExecStartPre=-/usr/lib/bass/bass-bootreport --mode emergency' "$f"
-    ! grep -q '^ExecStart=' "$f"
+    ! grep -q '^ExecStart=' "$f" || false
     grep -qx 'TimeoutStartSec=infinity' "$f"
   done
 }
@@ -266,7 +266,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   grep -q 'ExecStart=/usr/lib/bass/bass-bootreport --mode dm --tty %I' "$t"
   grep -q 'Conflicts=.*getty@%i.service' "$t"
   grep -q 'TTYPath=/dev/%I' "$t"
-  ! grep -q 'tty1' "$t" "$f"
+  ! grep -q 'tty1' "$t" "$f" || false
 }
 
 @test "presets enable the boot markers; packaging installs everything" {
@@ -298,7 +298,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   echo "00000000-old-boot-id" >"$BASS_ROOT/var/lib/bass/boot-in-progress"
   run "$BASS" report boot-begin
   [ "$status" -eq 0 ]
-  ! grep -q '^nvidia-smi' "$BASS_TEST_LOG"
+  ! grep -q '^nvidia-smi' "$BASS_TEST_LOG" || false
   grep -q 'NVIDIA 595.44.00$' "$(jq -r .report <<<"$("$BASS" report status)")"
   grep -q '^timeout\|journalctl' "$BASS_TEST_LOG"
 }
@@ -329,7 +329,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   chmod +x "$BASS_ROOT/pbin/id"
   PATH="$BASS_ROOT/pbin:$PATH" run "$BASS" report boot-ok-session
   [ "$status" -eq 0 ]
-  ! grep -q 'bass-root boot-ok' "$BASS_TEST_LOG"
+  ! grep -q 'bass-root boot-ok' "$BASS_TEST_LOG" || false
 }
 
 @test "snapper list is bounded by a timeout and boot-reached waits for /var" {
@@ -339,7 +339,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
 
 @test "indented continuation lines are dropped" {
   collect
-  ! grep -q 'api_value' "$OUT" "$OUT.full"
+  ! grep -q 'api_value' "$OUT" "$OUT.full" || false
 }
 
 @test "failed unit names are not secret-filtered" {
@@ -414,5 +414,5 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   BASS_STUB_FIXTURES="$BASS_ROOT/fx3" run bash -c "printf 2 | '$CLI/libexec/bass-bootreport' --mode dm"
   [ "$status" -eq 0 ]
   assert_called "chvt 2"
-  ! grep -qx 'chvt 1' "$BASS_TEST_LOG"
+  ! grep -qx 'chvt 1' "$BASS_TEST_LOG" || false
 }

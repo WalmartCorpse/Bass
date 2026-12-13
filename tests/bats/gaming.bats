@@ -35,7 +35,7 @@ write_vdf() { # write_vdf <body of the Steam block>
 @test "ntsync is loaded at boot (by cachyos-settings; Bass does not repeat it)" {
   grep -qx 'module: ntsync' "$FIX"
   [ ! -e "$SETTINGS/modules-load/ntsync.conf" ]
-  ! grep -q 'modules-load.d' "$SETTINGS/files.manifest"
+  ! grep -q 'modules-load.d' "$SETTINGS/files.manifest" || false
   grep -q "'cachyos-settings'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
 }
 
@@ -53,7 +53,7 @@ write_vdf() { # write_vdf <body of the Steam block>
 
 @test "gaming environment file lives in the vendor dir and has only KEY=value lines" {
   [ "$(manifest_dest environment/bass-gaming.conf)" = /usr/lib/environment.d/60-bass-gaming.conf ]
-  ! grep -vE '^(#.*|[A-Za-z_][A-Za-z0-9_]*=[^ ]*|)$' "$ENVF"
+  ! grep -vE '^(#.*|[A-Za-z_][A-Za-z0-9_]*=[^ ]*|)$' "$ENVF" || false
   grep -q '^[A-Za-z_]' "$ENVF"
 }
 
@@ -62,14 +62,14 @@ write_vdf() { # write_vdf <body of the Steam block>
     ! grep -qxF "env: $name" "$FIX" || { echo "duplicate: $name"; return 1; }
   done < <(grep -E '^[A-Za-z_]' "$ENVF")
   # nor a sysctl key
-  ! grep -E '^[a-z_.]+ *=' "$ENVF"
+  ! grep -E '^[a-z_.]+ *=' "$ENVF" || false
   # and each env var is set once inside the file
   [ -z "$(grep -E '^[A-Za-z_]' "$ENVF" | cut -d= -f1 | sort | uniq -d)" ]
 }
 
 @test "no env var or file touches game directories" {
-  ! grep -rE 'steamapps/common' "$ENVF" "$MH" "$SCRIPT" "$SETTINGS/systemd/bass-steam-compat.service"
-  ! grep -rEi 'steamapps' "$SCRIPT" | grep -vE '^\s*#'
+  ! grep -rE 'steamapps/common' "$ENVF" "$MH" "$SCRIPT" "$SETTINGS/systemd/bass-steam-compat.service" || false
+  ! grep -rEi 'steamapps' "$SCRIPT" | grep -vE '^\s*#' || false
 }
 
 @test "steam default tool script and unit are installed and enabled by preset" {

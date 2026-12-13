@@ -53,14 +53,14 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   echo "BOOST_PAUSE=x.timer" >"$BASS_ROOT$HOME/.config/bass/bass.conf"
   run "$BASS" boost on
   assert_called "systemctl --user stop x.timer"
-  ! grep -qF "stop bass-backup.timer" "$BASS_TEST_LOG"
+  ! grep -qF "stop bass-backup.timer" "$BASS_TEST_LOG" || false
 }
 
 @test "boost on skips units that are not active and does not record them" {
   echo "3 *is-active*" >"$FX/systemctl.rc"
   run "$BASS" boost on
   [ "$status" -eq 0 ]
-  ! grep -qF "stop bass-backup.timer" "$BASS_TEST_LOG"
+  ! grep -qF "stop bass-backup.timer" "$BASS_TEST_LOG" || false
   [ ! -s "$(paused_file)" ]
 }
 
@@ -127,14 +127,14 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   : > "$BASS_TEST_LOG"
   run "$BASS" boost off
   [ "$status" -eq 0 ]
-  ! grep -qF "systemctl --user start" "$BASS_TEST_LOG"
+  ! grep -qF "systemctl --user start" "$BASS_TEST_LOG" || false
 }
 
 @test "boost off with no state exits 0 and restores defaults" {
   run "$BASS" boost off
   [ "$status" -eq 0 ]
   assert_called "powerprofilesctl set balanced"
-  ! grep -qF "systemctl --user start" "$BASS_TEST_LOG"
+  ! grep -qF "systemctl --user start" "$BASS_TEST_LOG" || false
   run "$BASS" boost off
   [ "$status" -eq 0 ]
 }
@@ -147,7 +147,7 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   run "$BASS" boost off
   [ "$status" -eq 0 ]
   sleep 0.2
-  ! kill -0 "$pid" 2>/dev/null
+  ! kill -0 "$pid" 2>/dev/null || false
 }
 
 @test "boost off does not kill a recycled pid that is not a sleep holder" {
@@ -217,7 +217,7 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   export BASS_PKEXEC=false
   run "$BASS" boost on
   [ "$status" -eq 1 ]
-  ! grep -qF "systemctl --user stop" "$BASS_TEST_LOG"
+  ! grep -qF "systemctl --user stop" "$BASS_TEST_LOG" || false
 }
 
 @test "bass-root keeps the stub PATH when BASS_ROOT is set" {
@@ -261,12 +261,12 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
 @test "restore-session does nothing while boost is on or with no prev file" {
   run "$BASS" boost restore-session
   [ "$status" -eq 0 ]
-  ! grep -q kwriteconfig6 "$BASS_TEST_LOG"
+  ! grep -q kwriteconfig6 "$BASS_TEST_LOG" || false
   echo "0.5" >"$FX/kreadconfig6"
   "$BASS" boost on
   : > "$BASS_TEST_LOG"
   run "$BASS" boost restore-session
-  ! grep -q kwriteconfig6 "$BASS_TEST_LOG"
+  ! grep -q kwriteconfig6 "$BASS_TEST_LOG" || false
   [ -f "$(kde_prev)" ]
 }
 
@@ -292,14 +292,14 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
 @test "boost-reset with no marker makes no powerprofilesctl call" {
   run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" boost-reset
   [ "$status" -eq 0 ]
-  ! grep -q powerprofilesctl "$BASS_TEST_LOG"
+  ! grep -q powerprofilesctl "$BASS_TEST_LOG" || false
 }
 
 @test "boost-reset leaves the profile alone while boost is on" {
   "$BASS" boost on
   : > "$BASS_TEST_LOG"
   run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" boost-reset
-  ! grep -q powerprofilesctl "$BASS_TEST_LOG"
+  ! grep -q powerprofilesctl "$BASS_TEST_LOG" || false
   [ -f "$BASS_ROOT/var/lib/bass/boost-profile-set" ]
 }
 

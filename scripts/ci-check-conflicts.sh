@@ -41,18 +41,22 @@ declare -A origin=()
 for p in "${pkgs[@]}"; do
   n="$(pkgname_of "$p")"
   [[ "$n" == bass-* ]] || continue
+  listing="$("$tarcmd" -tf "$p")"   # a tar failure aborts here (set -e)
   while IFS= read -r f; do
     [[ -n "$f" && "$f" != */ && "$f" != .* ]] || continue   # dirs, .PKGINFO, .MTREE, ...
     origin["/$f"]="$n"
-  done < <("$tarcmd" -tf "$p")
+  done <<<"$listing"
 done
-[ ${#origin[@]} -gt 0 ] || exit 0
+if [ ${#origin[@]} -eq 0 ]; then
+  echo "no files collected from bass-* packages in $dir" >&2
+  exit 1
+fi
 
 # One pacman -F call for all paths. Exit 1 only means "nothing found"; any
 # other failure (e.g. a missing files database) must fail the job.
 rc=0
 pacman_ -F --machinereadable -- "${!origin[@]}" >"$tmp/out" 2>"$tmp/err" || rc=$?
-if [ "$rc" -gt 1 ]; then
+if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && [ -s "$tmp/err" ]; }; then
   echo "pacman -F failed (exit $rc):" >&2
   cat "$tmp/err" >&2
   exit 1

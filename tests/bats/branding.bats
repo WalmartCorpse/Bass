@@ -34,7 +34,7 @@ manifest_src() { awk -v d="$1" '$2==d {print $1}' "$MAN"; }
 }
 
 @test "branding never ships files owned by Arch packages (os-release, useradd)" {
-  ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -qE '^(/etc/os-release|/usr/lib/os-release|/etc/default/useradd)$'
+  ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -qE '^(/etc/os-release|/usr/lib/os-release|/etc/default/useradd)$' || false
 }
 
 @test "PKGBUILD is arch=any, uses the manifest and depends on what the zshrc and hooks need" {
@@ -148,7 +148,7 @@ make_arch_root() { # a fake root as Arch's filesystem package leaves it
   : >"$BASS_TEST_LOG"
   run env PATH="$BASS_ROOT/bin:$PATH" bash -c '. "$1"; post_upgrade' _ "$inst"
   [ "$status" -eq 0 ]
-  ! grep -q plymouth-set-default-theme "$BASS_TEST_LOG"
+  ! grep -q plymouth-set-default-theme "$BASS_TEST_LOG" || false
 }
 
 # ---- wallpapers ----------------------------------------------------------------
@@ -256,7 +256,7 @@ EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.deskt
   awk '/^\[Theme\]/{g=1;next} /^\[/{g=0} g && /^Current=breeze$/{f=1} END{exit !f}' "$BR/sddm/10-bass.conf"
   grep -qx 'background=/usr/share/wallpapers/Bass/contents/images/3440x1440.png' "$BR/sddm/theme.conf.user"
   grep -qx 'type=image' "$BR/sddm/theme.conf.user"
-  ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -q 'sddm/themes/bass'
+  ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -q 'sddm/themes/bass' || false
 }
 
 @test "Plymouth theme: script module with logo, installed under themes/bass" {
@@ -293,7 +293,7 @@ EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.deskt
   [ "$(manifest_dest yakuake/yakuakerc)" = /etc/xdg/yakuakerc ]
   # F12 is Yakuake's built-in default (stored in kglobalshortcutsrc); we must not bind anything else
   # no active (uncommented) key sets or rebinds a toggle shortcut
-  ! grep -v '^[[:space:]]*#' "$BR/yakuake/yakuakerc" | grep -qiE 'toggle|F12|shortcut'
+  ! grep -v '^[[:space:]]*#' "$BR/yakuake/yakuakerc" | grep -qiE 'toggle|F12|shortcut' || false
   # the only mention of F12 is the explanatory comment
   grep -q '^# F12 toggles Yakuake by default' "$BR/yakuake/yakuakerc"
   awk '/^\[Desktop Entry\]/{g=1;next} /^\[/{g=0} g && /^DefaultProfile=Bass.profile$/{f=1} END{exit !f}' "$BR/yakuake/yakuakerc"
@@ -337,13 +337,13 @@ EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.deskt
   grep -E '^depends=' "$SETTINGS/PKGBUILD" | grep -q "'joycond-git'"
   # no second preset file for the same units
   [ ! -e "$BR/systemd" ]
-  ! grep -rq 'joycond' "$BR/files.manifest"
+  ! grep -rq 'joycond' "$BR/files.manifest" || false
 }
 
 # ---- ultrawide: VRR -----------------------------------------------------------------------
 
 @test "no kwinrc VRR key is shipped (VRR is per-output in Plasma 6)" {
-  ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -q 'kwinrc'
+  ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -q 'kwinrc' || false
 }
 
 @test "VRR first-login script sets automatic on enabled outputs once" {
@@ -366,7 +366,7 @@ STUB
   [ "$status" -eq 0 ]
   assert_called "kscreen-doctor output.DP-1.vrrpolicy.automatic"
   assert_called "kscreen-doctor output.HDMI-A-1.vrrpolicy.automatic"
-  ! grep -q 'DP-2' <(grep vrrpolicy "$BASS_TEST_LOG")
+  ! grep -q 'DP-2' <(grep vrrpolicy "$BASS_TEST_LOG") || false
   [ -e "$BASS_ROOT/state/bass/vrr-default-done" ]
   # second login: the owner's later choice is left alone
   : >"$BASS_TEST_LOG"
@@ -495,6 +495,20 @@ run_conflicts() { run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci
   run_conflicts
   [ "$status" -eq 1 ]
   [[ "$output" == *".files databases"* ]]
+}
+
+@test "conflict check fails when no files are collected or pacman -F exits 1 with stderr" {
+  conflict_env
+  make_pkg other-pkg usr/bin/y
+  run_conflicts
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no files collected"* ]]
+  rm -rf "$BASS_ROOT/pkgs"
+  make_pkg bass-branding etc/xdg/kdeglobals
+  sed -i 's|^\[ -n "\${n:-}" \] \&\& exit 0 \|\| exit 1$|echo "error: database missing" >\&2; exit 1|' "$BASS_ROOT/bin/pacman"
+  run_conflicts
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"pacman -F failed"* ]]
 }
 
 @test "CI build job runs the conflict check after the build" {
