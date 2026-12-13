@@ -163,6 +163,17 @@ jobs:
           mv "$BIG/out/bass-1.0-x86_64.iso" "$BIG/out/bass-1.0-x86_64.iso.sha256" out/
           ls -la out
 
+      - name: Upload the ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: bass-iso
+          path: |
+            out/bass-1.0-x86_64.iso
+            out/bass-1.0-x86_64.iso.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
       - name: Enable KVM for QEMU
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -193,14 +204,3 @@ jobs:
           path: out/smoke-logs/**/*.log
           if-no-files-found: ignore
           retention-days: 14
-
-      - name: Upload the ISO
-        uses: actions/upload-artifact@v4
-        with:
-          name: bass-iso
-          path: |
-            out/bass-1.0-x86_64.iso
-            out/bass-1.0-x86_64.iso.sha256
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
