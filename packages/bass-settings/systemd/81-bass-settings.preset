@@ -3,3 +3,4 @@ enable firewalld.service
 enable bass-boot-begin.service
 enable bass-boot-ok.timer
 enable bass-boot-reached.service
+enable systemd-resolved.service

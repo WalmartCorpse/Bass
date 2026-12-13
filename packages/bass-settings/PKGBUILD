@@ -6,7 +6,7 @@ pkgdesc='Bass system configuration files (snapper, security, ...)'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
 license=('GPL-3.0-or-later')
-depends=('snapper' 'snap-pac' 'firewalld' 'apparmor' 'libnotify' 'python' 'procps-ng' 'bluez' 'joycond-git')
+depends=('snapper' 'snap-pac' 'firewalld' 'apparmor' 'libnotify' 'python' 'procps-ng' 'bluez' 'joycond-git' 'ethtool')
 install=bass-settings.install
 source=()
 

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Test stub: logs "resolvectl <args>". Prints fixture "resolvectl.<first arg>"
+# (e.g. resolvectl.dns, resolvectl.dnsovertls) from $BASS_STUB_FIXTURES.
+args="${*}"
+printf '%s\n' "resolvectl${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+[ -f "$fxdir/resolvectl.${1:-}" ] && cat "$fxdir/resolvectl.${1:-}"
+exit 0

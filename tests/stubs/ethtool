@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Test stub: logs "ethtool <args>". Prints fixture "ethtool.eee" for --show-eee,
+# otherwise "ethtool" (link info). Fixture dir: $BASS_STUB_FIXTURES or ./fixtures.
+args="${*}"
+printf '%s\n' "ethtool${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+f="$fxdir/ethtool"
+[ "${1:-}" = "--show-eee" ] && f="$fxdir/ethtool.eee"
+[ "${1:-}" = "--set-eee" ] && f=/nonexistent
+[ -f "$f" ] && cat "$f"
+if [ -f "$fxdir/ethtool.rc" ]; then
+  while read -r rc glob; do
+    [ -z "$rc" ] && continue
+    # shellcheck disable=SC2254
+    case "$args" in $glob) exit "$rc" ;; esac
+  done <"$fxdir/ethtool.rc"
+fi
+exit 0

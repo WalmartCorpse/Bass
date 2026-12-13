@@ -1,0 +1,3 @@
+# Energy-Efficient Ethernet off on wired NICs (no resident service: udev runs
+# the helper once per NIC when it appears). The helper re-checks the NIC is wired.
+ACTION=="add", SUBSYSTEM=="net", SUBSYSTEMS=="pci|usb", ATTR{type}=="1", KERNEL=="en*|eth*", RUN+="/usr/lib/bass/bass-eee-off %k"

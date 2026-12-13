@@ -20,3 +20,7 @@ default fixtures dir, stdout fixtures included).
 `pkexec-direct` is a stand-in for pkexec (`BASS_PKEXEC=.../pkexec-direct`): it
 runs the repo's `libexec/bass-root` directly so user-side and root-side halves
 of a command both run under bats.
+
+`ethtool` and `resolvectl` pick a fixture by their first argument:
+`ethtool` prints `ethtool` (link info) or `ethtool.eee` (for `--show-eee`),
+`resolvectl <verb>` prints `resolvectl.<verb>`; `ethtool.rc` works as above.

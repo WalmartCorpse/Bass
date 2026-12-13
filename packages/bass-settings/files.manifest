@@ -29,3 +29,6 @@ systemd/rescue.service.d/bass.conf /usr/lib/systemd/system/rescue.service.d/bass
 systemd/display-manager.service.d/bass-onfailure.conf /usr/lib/systemd/system/display-manager.service.d/bass-onfailure.conf 644
 journald/bass-persistent.conf /usr/lib/systemd/journald.conf.d/bass-persistent.conf 644
 systemd/bass-boot-reached.service /usr/lib/systemd/system/bass-boot-reached.service 644
+sysctl/91-bass-net.conf /usr/lib/sysctl.d/91-bass-net.conf 644
+resolved/bass-dns.conf /usr/lib/systemd/resolved.conf.d/bass-dns.conf 644
+udev/70-bass-eee-off.rules /usr/lib/udev/rules.d/70-bass-eee-off.rules 644

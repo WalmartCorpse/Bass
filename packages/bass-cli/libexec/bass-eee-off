@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# bass-eee-off <iface> - turn Energy-Efficient Ethernet off on one wired NIC.
+# Run by udev (70-bass-eee-off.rules) when a NIC appears; no resident service.
+# Best-effort: always exits 0, so a NIC without EEE support never breaks udev.
+# BASS_ROOT (tests only) prefixes /sys.
+set -u
+# Pinned PATH in production; the test harness (BASS_ROOT set) keeps its stub PATH.
+[[ -n "${BASS_ROOT:-}" ]] || PATH=/usr/bin:/usr/sbin
+
+iface="${1:-}"
+[[ "$iface" =~ ^[A-Za-z0-9_.-]{1,15}$ && "$iface" != . && "$iface" != .. ]] || exit 0
+d="${BASS_ROOT:-}/sys/class/net/$iface"
+# wired = a real device behind it, ethernet type, no wireless
+[[ -e "$d/device" && ! -e "$d/wireless" && ! -e "$d/phy80211" ]] || exit 0
+[[ "$(cat "$d/type" 2>/dev/null)" == 1 ]] || exit 0
+command -v ethtool >/dev/null 2>&1 || exit 0
+ethtool --set-eee "$iface" eee off >/dev/null 2>&1 || true
+exit 0

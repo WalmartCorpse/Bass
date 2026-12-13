@@ -5,7 +5,14 @@ post_install() {
   # first install (nothing runs on upgrade), so a later upgrade
   # never undoes a zone or service choice the owner made.
   firewall-offline-cmd --set-default-zone=bass >/dev/null 2>&1 || true
-  systemctl preset apparmor.service firewalld.service bass-boot-begin.service bass-boot-ok.timer bass-boot-reached.service >/dev/null 2>&1 || true
+  systemctl preset apparmor.service firewalld.service bass-boot-begin.service bass-boot-ok.timer bass-boot-reached.service systemd-resolved.service >/dev/null 2>&1 || true
   systemctl --global preset bass-update-reminder.timer bass-steam-compat.service >/dev/null 2>&1 || true
+  # NetworkManager already uses resolved (CachyOS-Settings ships dns=systemd-resolved);
+  # name lookups must go through the stub resolver, so link resolv.conf to it
+  # unless it already is. (BASS_ROOT is only ever set by the test harness.)
+  local rc="${BASS_ROOT:-}/etc/resolv.conf"
+  if [[ "$(readlink "$rc" 2>/dev/null)" != /run/systemd/resolve/stub-resolv.conf ]]; then
+    ln -sf /run/systemd/resolve/stub-resolv.conf "$rc" 2>/dev/null || true
+  fi
   sysctl --system >/dev/null 2>&1 || true
 }
