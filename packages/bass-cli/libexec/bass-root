@@ -30,7 +30,6 @@ BASS_ROOT_ACTIONS=(
   boost-off
   boost-reset
   snapshot-create
-  snapshot-restore
 )
 
 if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
@@ -126,27 +125,11 @@ do_snapshot_create() {
   snapper -c root create --description "$d"
 }
 
-# snapshot-restore <id>: never trust the caller; id must be a plain positive
-# number. `--ambit classic` is explicit because snapper's default "auto" may
-# pick the "transactional" ambit; on a plain Btrfs layout classic is right: it
-# snapshots the running system, makes a read-write copy of snapshot <id> and
-# sets that copy as the default subvolume, so the next boot uses it. (snapper(8):
-# "rollback [number]"; "--ambit classic|transactional|auto".) Does not reboot.
-do_snapshot_restore() {
-  local id="${1:-}"
-  if [[ ! "$id" =~ ^[1-9][0-9]*$ ]]; then
-    echo "bass-root: snapshot-restore: id must be a positive number" >&2
-    exit 2
-  fi
-  snapper --ambit classic rollback "$id"
-}
-
 case "$action" in
   noop) exit 0 ;;
   boost-on) do_boost_on; exit 0 ;;
   boost-off) do_boost_off; exit 0 ;;
   boost-reset) do_boost_reset; exit 0 ;;
   snapshot-create) do_snapshot_create "$@"; exit $? ;;
-  snapshot-restore) do_snapshot_restore "$@"; exit $? ;;
 esac
 exit 2

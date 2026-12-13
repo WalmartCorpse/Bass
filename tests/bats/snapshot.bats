@@ -49,29 +49,18 @@ teardown() { teardown_bass_env; }
   ! grep -q 'bass-root' "$BASS_TEST_LOG"
 }
 
-@test "restore calls bass-root snapshot-restore <id> and asks to reboot" {
+@test "restore prints boot-menu instructions, claims no success, runs nothing privileged" {
   run "$BASS" snapshot restore 11
   [ "$status" -eq 0 ]
-  assert_called "pkexec-direct /usr/lib/bass/bass-root snapshot-restore 11"
-  assert_called "snapper --ambit classic rollback 11"
-  [[ "$output" == *"reboot"* ]]
-  ! grep -qE '^(systemctl|reboot|shutdown)' "$BASS_TEST_LOG"
+  [[ "$output" == *"snapshot 11"* ]]
+  [[ "$output" == *"reboot"* || "$output" == *"Reboot"* ]]
+  [[ "$output" == *"limine-snapper-restore"* ]]
+  ! grep -qE 'rollback|bass-root|^reboot|^shutdown' "$BASS_TEST_LOG"
 }
 
-@test "restore reports failure when rollback fails" {
-  export BASS_STUB_FIXTURES="$BASS_ROOT/fx"
-  mkdir -p "$BASS_STUB_FIXTURES"
-  cp "$BASS_REPO_DIR/tests/stubs/fixtures/snapper" "$BASS_STUB_FIXTURES/"
-  echo "1 *rollback*" >"$BASS_STUB_FIXTURES/snapper.rc"
-  run "$BASS" snapshot restore 11
-  [ "$status" -eq 1 ]
-}
-
-@test "bass-root snapshot-restore re-validates the id itself" {
-  for bad in abc "1;id" "-1" "" 0 "1 2" 007; do
-    run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" snapshot-restore "$bad"
-    [ "$status" -eq 2 ]
-  done
+@test "bass-root has no snapshot-restore action" {
+  run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" snapshot-restore 11
+  [ "$status" -eq 2 ]
   ! grep -q rollback "$BASS_TEST_LOG"
 }
 
@@ -111,16 +100,6 @@ teardown() { teardown_bass_env; }
   grep -qx 'FSTYPE="btrfs"' "$SETTINGS/snapper/root"
 }
 
-@test "sign hook runs after limine-snapper-sync hook" {
-  hook="$SETTINGS/pacman-hooks/zz-bass-sbctl-sign.hook"
-  [ -f "$hook" ]
-  # libalpm runs hooks in filename order. Upstream's hook uses a numeric
-  # prefix (see the hook's comment); "zz-" sorts after every such name.
-  [[ "$(printf '%s\n' 95-limine-snapper-sync.hook 99-limine-snapper-sync.hook zz-bass-sbctl-sign.hook | LC_ALL=C sort | tail -n1)" == zz-bass-sbctl-sign.hook ]]
-  grep -qx 'Exec = /usr/bin/sbctl sign-all' "$hook"
-  grep -qx 'When = PostTransaction' "$hook"
-}
-
 @test "every manifest source exists and every settings file is listed" {
   man="$SETTINGS/files.manifest"
   [ -f "$man" ]
@@ -135,7 +114,6 @@ teardown() { teardown_bass_env; }
   [ "$listed" = "$actual" ]
 }
 
-@test "manifest installs snapper config and sign hook at the right paths" {
+@test "manifest installs snapper config at the right path" {
   grep -qE '^snapper/root /etc/snapper/configs/root ' "$SETTINGS/files.manifest"
-  grep -qE '^pacman-hooks/zz-bass-sbctl-sign.hook /usr/share/libalpm/hooks/zz-bass-sbctl-sign.hook ' "$SETTINGS/files.manifest"
 }

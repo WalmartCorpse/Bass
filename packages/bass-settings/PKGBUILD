@@ -2,11 +2,11 @@
 pkgname=bass-settings
 pkgver=1.0
 pkgrel=1
-pkgdesc='Bass system configuration files (snapper, pacman hooks, ...)'
+pkgdesc='Bass system configuration files (snapper, ...)'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
 license=('GPL-3.0-or-later')
-depends=('snapper' 'snap-pac' 'sbctl')
+depends=('snapper' 'snap-pac')
 source=()
 
 # Files are installed from files.manifest:

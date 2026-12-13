@@ -11,8 +11,23 @@
 #    {"root":[{"number":N,"date":"YYYY-MM-DD HH:MM:SS","description":...},...]}.
 #    Snapshot 0 is the live "current" system, never a restore target, so it
 #    is dropped.
-#  - create / restore need root: bass_root snapshot-create / snapshot-restore.
-#  - restore does NOT reboot; it tells the user to.
+#  - create needs root: bass_root snapshot-create.
+#  - restore: there is deliberately NO privileged restore action. `snapper
+#    rollback` only changes the Btrfs default subvolume, which does nothing
+#    here: Limine boots with explicit rootflags=subvol=@, and kernels live
+#    outside Btrfs so they would not roll back either. The tool that restores
+#    both the snapshot and its matching kernels is limine-snapper-restore
+#    (limine-snapper-sync; per CachyOS maintainer, discuss.cachyos.org/t/
+#    restoring-everything-including-kernels-from-last-working-snapshot/9727).
+#    Its documentation (linuxcommandlibrary.com/man/limine-snapper-sync, the
+#    CachyOS forum threads) shows only the bare, argument-less, interactive
+#    form, run after booting into the chosen snapshot; no non-interactive
+#    snapshot-id mode is documented. So `bass snapshot restore <id>` validates
+#    the id and prints instructions; it does not claim to have restored.
+#  - Secure Boot with Limine: sbctl signs the Limine EFI binary and Limine's
+#    config hash is enrolled; kernels (snapshot kernels too) are verified by
+#    BLAKE2 hashes in limine.conf, not sbctl signatures. That is Task 6, not
+#    handled here.
 
 _snapshot_need_snapper() {
   command -v snapper >/dev/null 2>&1 || bass_die 3 "snapper is not installed"
@@ -45,8 +60,14 @@ _snapshot_restore() {
   out="$(_snapshot_list_json)" || return $?
   jq -e --argjson id "$id" '.snapshots | any(.id == $id)' <<<"$out" >/dev/null ||
     bass_die 2 "no such snapshot: $id"
-  bass_root snapshot-restore "$id" || bass_die 1 "could not restore snapshot $id"
-  echo "Snapshot $id will be used on the next boot. Please reboot to finish the undo."
+  cat <<MSG
+To go back to snapshot $id:
+  1. Reboot (this command does not reboot for you).
+  2. In the boot menu, pick the entry for snapshot $id.
+  3. Once booted, run limine-snapper-restore (or accept the "Restore this
+     snapshot now" prompt) and follow it. That restores the snapshot and its
+     matching kernel.
+MSG
 }
 
 _snapshot_create() {

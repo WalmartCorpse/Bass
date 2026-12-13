@@ -2,4 +2,3 @@
 # Every file under bass-settings (except PKGBUILD and this manifest) must be
 # listed; tests/bats/snapshot.bats checks it. Later tasks only append lines.
 snapper/root /etc/snapper/configs/root 644
-pacman-hooks/zz-bass-sbctl-sign.hook /usr/share/libalpm/hooks/zz-bass-sbctl-sign.hook 644
