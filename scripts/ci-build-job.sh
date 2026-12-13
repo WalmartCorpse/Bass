@@ -14,7 +14,7 @@ grep -q '^\[multilib\]' /etc/pacman.conf ||
   printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf
 grep -A1 '^\[multilib\]' /etc/pacman.conf
 pacman -Syu --noconfirm --needed base-devel git sudo gnupg \
-  bats python python-pytest python-yaml shellcheck
+  bats jq python python-pytest python-yaml shellcheck
 
 # CachyOS x86-64-v3 repos; method and file-name resolution in the script
 scripts/ci-cachyos-repos.sh
