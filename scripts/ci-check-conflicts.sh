@@ -4,39 +4,69 @@
 # outside the packages built here; otherwise pacman would abort the install
 # with a file conflict. Needs the sync repos configured. Prints offenders and
 # exits 1 if there are any.
+#
+# ci-build.sh adds a throwaway file:// [bass-local] repo to pacman.conf and
+# deletes its databases afterwards, which would make `pacman -Fy` fail, so this
+# runs against a temporary copy of pacman.conf without that section. (Our own
+# packages are excluded via the owner list below anyway.)
 set -euo pipefail
 
 dir="${1:?usage: ci-check-conflicts.sh <package-dir>}"
+conf_in="${BASS_PACMAN_CONF:-/etc/pacman.conf}"
+syncdir="${BASS_PACMAN_SYNC_DIR:-/var/lib/pacman/sync}"
 if command -v bsdtar >/dev/null 2>&1; then tarcmd=bsdtar; else tarcmd=tar; fi
-
-pacman -Fy >/dev/null
 
 shopt -s nullglob
 pkgs=("$dir"/*.pkg.tar*)
 [ ${#pkgs[@]} -gt 0 ] || { echo "no packages in $dir" >&2; exit 1; }
 
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+# drop the [bass-local] section (up to the next [section])
+awk '/^\[/ { skip = ($0 == "[bass-local]") } !skip' "$conf_in" >"$tmp/pacman.conf"
+pacman_() { pacman --config "$tmp/pacman.conf" "$@"; }
+
+pacman_ -Fy >/dev/null
+files_dbs=("$syncdir"/*.files)
+[ ${#files_dbs[@]} -gt 0 ] || { echo "no .files databases in $syncdir after pacman -Fy" >&2; exit 1; }
+
+pkgname_of() { "$tarcmd" -xOf "$1" .PKGINFO | awk -F' = ' '$1=="pkgname" {print $2; exit}'; }
+
 # Names of every package built here (these may own files; nobody else may).
 own=" "
-for p in "${pkgs[@]}"; do
-  n="$("$tarcmd" -xOf "$p" .PKGINFO | awk -F' = ' '$1=="pkgname" {print $2; exit}')"
-  own+="$n "
-done
+for p in "${pkgs[@]}"; do own+="$(pkgname_of "$p") "; done
 
-rc=0
+# Collect every file of each bass-* package: absolute path -> our package.
+declare -A origin=()
 for p in "${pkgs[@]}"; do
-  n="$("$tarcmd" -xOf "$p" .PKGINFO | awk -F' = ' '$1=="pkgname" {print $2; exit}')"
+  n="$(pkgname_of "$p")"
   [[ "$n" == bass-* ]] || continue
   while IFS= read -r f; do
-    [[ -n "$f" && "$f" != */ && "$f" != .* ]] || continue
-    owners="$(pacman -F -q -- "$f" 2>/dev/null || true)"
-    while IFS= read -r o; do
-      [ -n "$o" ] || continue
-      o="${o##*/}"   # repo/name -> name
-      if [[ "$own" != *" $o "* ]]; then
-        echo "file conflict: /$f in $n is owned by $o"
-        rc=1
-      fi
-    done <<<"$owners"
+    [[ -n "$f" && "$f" != */ && "$f" != .* ]] || continue   # dirs, .PKGINFO, .MTREE, ...
+    origin["/$f"]="$n"
   done < <("$tarcmd" -tf "$p")
 done
-exit "$rc"
+[ ${#origin[@]} -gt 0 ] || exit 0
+
+# One pacman -F call for all paths. Exit 1 only means "nothing found"; any
+# other failure (e.g. a missing files database) must fail the job.
+rc=0
+pacman_ -F --machinereadable -- "${!origin[@]}" >"$tmp/out" 2>"$tmp/err" || rc=$?
+if [ "$rc" -gt 1 ]; then
+  echo "pacman -F failed (exit $rc):" >&2
+  cat "$tmp/err" >&2
+  exit 1
+fi
+
+# machine-readable: repo \0 pkgname \0 pkgver \0 path
+bad=0
+while IFS=$'\t' read -r _ owner _ path; do
+  [ -n "$owner" ] || continue
+  [[ "$path" == /* ]] || path="/$path"
+  [[ -n "${origin[$path]:-}" ]] || continue
+  if [[ "$own" != *" $owner "* ]]; then
+    echo "file conflict: $path in ${origin[$path]} is owned by $owner"
+    bad=1
+  fi
+done < <(tr '\0' '\t' <"$tmp/out")
+exit "$bad"

@@ -292,8 +292,10 @@ EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.deskt
 @test "yakuake toggles on F12 and uses the Bass profile" {
   [ "$(manifest_dest yakuake/yakuakerc)" = /etc/xdg/yakuakerc ]
   # F12 is Yakuake's built-in default (stored in kglobalshortcutsrc); we must not bind anything else
-  grep -q 'F12' "$BR/yakuake/yakuakerc"
-  ! grep -q '^toggle-window-state=' "$BR/yakuake/yakuakerc"
+  # no active (uncommented) key sets or rebinds a toggle shortcut
+  ! grep -v '^[[:space:]]*#' "$BR/yakuake/yakuakerc" | grep -qiE 'toggle|F12|shortcut'
+  # the only mention of F12 is the explanatory comment
+  grep -q '^# F12 toggles Yakuake by default' "$BR/yakuake/yakuakerc"
   awk '/^\[Desktop Entry\]/{g=1;next} /^\[/{g=0} g && /^DefaultProfile=Bass.profile$/{f=1} END{exit !f}' "$BR/yakuake/yakuakerc"
 }
 
@@ -406,53 +408,93 @@ STUB
 
 # ---- CI file-conflict check ---------------------------------------------------------------
 
-make_pkg() { # make_pkg <name> <file...>: a fake package tarball in $BASS_ROOT/pkgs
+make_pkg() { # make_pkg <name> <file...>: a fake package tarball in $BASS_ROOT/pkgs,
+  # with directory entries, .MTREE and .PKGINFO like a real one
   local name="$1"; shift
-  local d; d="$(mktemp -d)"
+  local d f top; d="$(mktemp -d)"
   printf 'pkgname = %s\n' "$name" >"$d/.PKGINFO"
-  local f
+  echo mtree >"$d/.MTREE"
   for f in "$@"; do mkdir -p "$d/$(dirname "$f")"; echo x >"$d/$f"; done
   mkdir -p "$BASS_ROOT/pkgs"
-  (cd "$d" && tar -cf "$BASS_ROOT/pkgs/$name-1.0-1-any.pkg.tar.zst" .PKGINFO "$@")
+  top="$(printf '%s\n' "$@" | cut -d/ -f1 | sort -u)"
+  # shellcheck disable=SC2086
+  (cd "$d" && tar -cf "$BASS_ROOT/pkgs/$name-1.0-1-any.pkg.tar.zst" .PKGINFO .MTREE $top)
   rm -rf "$d"
 }
 
-conflict_env() { # pacman stub: -Fy ok; -F -q <path> answers from $BASS_ROOT/owners (path owner)
-  mkdir -p "$BASS_ROOT/bin"
+conflict_env() { # fake pacman: --config must not contain [bass-local]; -Fy makes a .files db;
+  # -F --machinereadable -- <paths> answers from $BASS_ROOT/owners ("<path> <owner>")
+  mkdir -p "$BASS_ROOT/bin" "$BASS_ROOT/sync"
+  printf '[options]\nHoldPkg = pacman\n\n[core]\nInclude = /x\n\n[bass-local]\nServer = file:///out\n\n[extra]\nInclude = /x\n' >"$BASS_ROOT/pacman.conf"
+  export BASS_PACMAN_CONF="$BASS_ROOT/pacman.conf" BASS_PACMAN_SYNC_DIR="$BASS_ROOT/sync"
   cat >"$BASS_ROOT/bin/pacman" <<'STUB'
 #!/usr/bin/env bash
-[ "$1" = "-Fy" ] && exit 0
-path="${@: -1}"
-awk -v p="$path" '$1==p {print $2}' "$BASS_ROOT/owners"
+[ "$1" = "--config" ] || { echo "pacman called without --config" >&2; exit 9; }
+if grep -q 'bass-local' "$2"; then echo "bass-local still in config" >&2; exit 9; fi
+shift 2
+if [ "$1" = "-Fy" ]; then [ -e "$BASS_ROOT/no-files-db" ] || : >"$BASS_ROOT/sync/core.files"; exit 0; fi
+[ -e "$BASS_ROOT/pacman-fail" ] && { echo "boom" >&2; exit 2; }
+shift 3   # -F --machinereadable --
+n=0
+for p in "$@"; do
+  echo "$p" >>"$BASS_ROOT/queried"
+  o="$(awk -v p="$p" '$1==p {print $2}' "$BASS_ROOT/owners")"
+  [ -n "$o" ] && { printf 'extra\0%s\0%s\0%s\n' "$o" 1.0-1 "${p#/}"; n=1; }
+done
+[ -n "${n:-}" ] && exit 0 || exit 1
 STUB
   chmod +x "$BASS_ROOT/bin/pacman"
   : >"$BASS_ROOT/owners"
 }
 
+run_conflicts() { run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci-check-conflicts.sh" "$BASS_ROOT/pkgs"; }
+
 @test "conflict check passes when no other package owns a Bass file" {
   conflict_env
   make_pkg bass-branding etc/xdg/kdeglobals etc/skel/.zshrc
-  echo 'etc/xdg/kdeglobals extra/bass-branding' >"$BASS_ROOT/owners"
-  run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci-check-conflicts.sh" "$BASS_ROOT/pkgs"
+  run_conflicts
   [ "$status" -eq 0 ]
 }
 
 @test "conflict check names the offending file and owner and exits 1" {
   conflict_env
   make_pkg bass-branding etc/xdg/kdeglobals etc/skel/.zshrc
-  echo 'etc/skel/.zshrc extra/some-other-pkg' >"$BASS_ROOT/owners"
-  run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci-check-conflicts.sh" "$BASS_ROOT/pkgs"
+  echo '/etc/skel/.zshrc some-other-pkg' >"$BASS_ROOT/owners"
+  run_conflicts
   [ "$status" -eq 1 ]
-  [[ "$output" == *"/etc/skel/.zshrc"* && "$output" == *some-other-pkg* ]]
+  [[ "$output" == *"file conflict: /etc/skel/.zshrc in bass-branding is owned by some-other-pkg"* ]]
 }
 
 @test "conflict check allows files owned by another package built here" {
   conflict_env
   make_pkg bass-branding etc/xdg/foo
   make_pkg bass-extra usr/bin/x
-  echo 'etc/xdg/foo bass-extra' >"$BASS_ROOT/owners"
-  run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci-check-conflicts.sh" "$BASS_ROOT/pkgs"
+  echo '/etc/xdg/foo bass-extra' >"$BASS_ROOT/owners"
+  run_conflicts
   [ "$status" -eq 0 ]
+}
+
+@test "conflict check queries absolute file paths only (no dirs, .MTREE, .PKGINFO)" {
+  conflict_env
+  make_pkg bass-branding etc/xdg/kdeglobals usr/share/bass/os-release
+  run_conflicts
+  [ "$status" -eq 0 ]
+  [ "$(sort "$BASS_ROOT/queried")" = "$(printf '%s\n' /etc/xdg/kdeglobals /usr/share/bass/os-release | sort)" ]
+}
+
+@test "conflict check fails loudly on real pacman -F errors and a missing files db" {
+  conflict_env
+  make_pkg bass-branding etc/xdg/kdeglobals
+  : >"$BASS_ROOT/pacman-fail"
+  run_conflicts
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"pacman -F failed"* ]]
+  rm "$BASS_ROOT/pacman-fail"
+  rm -f "$BASS_ROOT"/sync/*.files
+  : >"$BASS_ROOT/no-files-db"
+  run_conflicts
+  [ "$status" -eq 1 ]
+  [[ "$output" == *".files databases"* ]]
 }
 
 @test "CI build job runs the conflict check after the build" {
