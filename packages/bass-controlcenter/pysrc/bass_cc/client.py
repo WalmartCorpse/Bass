@@ -112,6 +112,7 @@ class FanStatus:
     control: bool = False
     daemon: bool = False
     driver: bool = False
+    boost_link: bool = False
 
 
 @dataclass
@@ -276,6 +277,11 @@ class BassClient:
 
     def set_fan(self, on: bool) -> None:
         self._do_strict("fan", "on" if on else "off")
+
+    def fan_link(self) -> None:
+        """Map CoolerControl's Quiet/Balanced/Performance Modes to the power
+        profiles, so Bass Boost switches the fan curve. Needs a Performance Mode."""
+        self._do_strict("fan", "link")
 
     def startup(self) -> list[StartupApp]:
         rc, d = self._json("startup", "list")

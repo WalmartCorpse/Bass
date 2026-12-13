@@ -112,7 +112,7 @@ def test_extras_parse_and_commands():
     run = fake({
         ("bass", "sound", "status", "--json"): (0, J({"theme": "Bass", "boot_sound": False, "custom": ["bell"]})),
         ("bass", "discord", "status", "--json"): (0, J({"rpc": True})),
-        ("bass", "fan", "status", "--json"): (0, J({"control": True, "daemon": True, "driver": False})),
+        ("bass", "fan", "status", "--json"): (0, J({"control": True, "daemon": True, "driver": False, "boost_link": True})),
         ("bass", "startup", "list", "--json"): (0, J({"apps": [{"name": "steam", "label": "Steam", "on": False},
                                                               {"name": "goxlr", "label": "GoXLR Utility", "on": True}]})),
         ("bass", "clean", "check", "--json"): (0, J({"items": [{"id": "pkgcache", "bytes": 10, "detail": "x"}],
@@ -123,7 +123,7 @@ def test_extras_parse_and_commands():
     assert s.boot_sound is False and s.custom == ["bell"]
     assert c.discord_rpc() is True
     f = c.fan()
-    assert f.control and not f.driver
+    assert f.control and not f.driver and f.boost_link
     apps = c.startup()
     assert [(a.name, a.on) for a in apps] == [("steam", False), ("goxlr", True)]
     rep = c.clean_check()
@@ -168,3 +168,13 @@ def test_setup_actions_report_not_available_as_failure():
         c.wallpaper_setup()
     with pytest.raises(BassError):
         c.obs_setup()
+
+
+def test_fan_link_runs_and_reports_missing_performance_mode():
+    run = fake({("bass", "fan", "link"): (3, "")})
+    c = BassClient(run)
+    with pytest.raises(BassError):
+        c.fan_link()
+    ok = fake({})
+    BassClient(ok).fan_link()
+    assert ["bass", "fan", "link"] in ok.calls

@@ -25,7 +25,9 @@ class ExtrasPage(Page):
         self.boot_sound = QCheckBox("Boot sound (a short bass hit once after each start-up)")
         self.discord = QCheckBox("Discord game status in Vesktop (quit Vesktop first)")
         self.fan = QCheckBox("Fan control with CoolerControl (off = BIOS fan curves)")
-        for w in (self.boot_sound, self.discord, self.fan):
+        self.fan_link = QLabel("")
+        self.fan_link.setWordWrap(True)
+        for w in (self.boot_sound, self.discord, self.fan, self.fan_link):
             self.lay.addWidget(w)
 
         self.startup_box = QGroupBox("Start at login (minimized)")
@@ -36,6 +38,9 @@ class ExtrasPage(Page):
         self.clean_label = QLabel("")
         self.clean_label.setWordWrap(True)
         buttons = [
+            ("Make Bass Boost switch the fan curve (needs Modes named Quiet, Balanced, Performance)",
+             lambda: self._run(self.client.fan_link, "Linked: Bass Boost now uses your Performance fan curve.",
+                               fail="Make a Mode named Performance in CoolerControl first.")),
             ("Set up Wallpaper Engine", lambda: self._run(self.client.wallpaper_setup,
                                                           "Wallpaper Engine is ready: pick a wallpaper in the desktop settings.")),
             ("Reset wallpaper (if the desktop keeps crashing)", lambda: self._run(self.client.wallpaper_reset,
@@ -90,6 +95,13 @@ class ExtrasPage(Page):
                 box.blockSignals(True)
                 box.setChecked(bool(v))
                 box.blockSignals(False)
+            if not fan.control:
+                self.fan_link.setText("")
+            elif fan.boost_link:
+                self.fan_link.setText("Bass Boost switches the fans to your Performance curve.")
+            else:
+                self.fan_link.setText("Bass Boost does not change the fan curve yet: make Modes in CoolerControl, "
+                                      "then use the button below.")
             for a in apps:
                 box = self.startup.get(a.name)
                 if box is None:

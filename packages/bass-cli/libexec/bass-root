@@ -39,6 +39,7 @@ BASS_ROOT_ACTIONS=(
   limine-rehash
   fan-on
   fan-off
+  fan-link
   clean-pkgcache
   clean-orphans
   clean-journal
@@ -482,6 +483,59 @@ do_fan_off() {
   return 0
 }
 
+# fan-link: let Bass Boost switch the fan curves. Bass Boost (and Show Mode)
+# set the power profile to "performance"; CoolerControl (>= 5.0) switches to
+# the Mode mapped to the active power profile. This maps, by Mode name
+# (any case): Quiet -> power-saver, Balanced -> balanced, Performance ->
+# performance, in config.toml's [power_profile_modes] table. Modes come from
+# /etc/coolercontrol/modes.json (made in CoolerControl; they hold the owner's
+# curves). The daemon is stopped while the file is edited (it rewrites the
+# file on save) and started again if it was running.
+# Exit 3 when there is no Performance Mode yet.
+_CC_DIR=/etc/coolercontrol
+
+do_fan_link() {
+  local dir modes conf map line prof uid running=0 tmp
+  dir="$(bass_path "$_CC_DIR")"
+  modes="$dir/modes.json"
+  conf="$dir/config.toml"
+  [[ -f "$modes" ]] || { echo "bass-root: no CoolerControl Modes yet ($_CC_DIR/modes.json)" >&2; exit 3; }
+  map="$(jq -r '
+    [.modes[]? | {n: (.name | ascii_downcase), u: .uid}] as $m
+    | [["quiet","power-saver"],["balanced","balanced"],["performance","performance"]][]
+    | . as [$name, $prof]
+    | ($m | map(select(.n == $name)) | first) as $hit
+    | select($hit != null) | "\($prof) \($hit.u)"' "$modes" 2>/dev/null)" ||
+    { echo "bass-root: cannot read $_CC_DIR/modes.json" >&2; exit 1; }
+  grep -q '^performance ' <<<"$map" ||
+    { echo "bass-root: no Mode named Performance in CoolerControl" >&2; exit 3; }
+  while read -r prof uid; do
+    [[ "$uid" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "bass-root: unexpected Mode id: $uid" >&2; exit 1; }
+  done <<<"$map"
+  if systemctl is-active --quiet coolercontrold.service 2>/dev/null; then
+    running=1
+    systemctl stop coolercontrold.service || exit 1
+  fi
+  mkdir -p "$dir" && { [[ -f "$conf" ]] || : >"$conf"; }
+  tmp="$(mktemp "$conf.XXXXXX")" || exit 1
+  {
+    # drop any old [power_profile_modes] table (up to the next table header)
+    awk '/^[[:space:]]*\[/ { skip = ($0 ~ /^[[:space:]]*\[power_profile_modes\][[:space:]]*$/) } !skip' "$conf"
+    printf '\n# Bass: Bass Boost / Show Mode set the "performance" power profile (bass fan link)\n[power_profile_modes]\n'
+    while read -r prof uid; do
+      printf '%s = "%s"\n' "$prof" "$uid"
+    done <<<"$map"
+  } >"$tmp"
+  if ! { chmod --reference="$conf" "$tmp" && mv -f "$tmp" "$conf"; }; then
+    rm -f "$tmp"
+    ((running)) && systemctl start coolercontrold.service
+    exit 1
+  fi
+  ((running)) && { systemctl start coolercontrold.service || exit 1; }
+  while read -r line; do note "linked ${line% *}"; done <<<"$map"
+  return 0
+}
+
 # --- cleanup (lib/clean.sh) ----------------------------------------------------
 # Only ever run after the user said yes to that item (bass clean run).
 
@@ -523,6 +577,7 @@ case "$action" in
   limine-rehash) do_limine_rehash; exit $? ;;
   fan-on) do_fan_on; exit $? ;;
   fan-off) do_fan_off; exit $? ;;
+  fan-link) do_fan_link; exit $? ;;
   clean-pkgcache) do_clean_pkgcache; exit $? ;;
   clean-orphans) do_clean_orphans; exit $? ;;
   clean-journal) do_clean_journal; exit $? ;;

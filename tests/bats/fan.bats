@@ -78,3 +78,77 @@ teardown() {
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/fan.sh"
 }
+
+# --- Bass Boost switches the fan curve (bass fan link) ------------------------
+
+cc_modes() {
+  mkdir -p "$BASS_ROOT/etc/coolercontrol"
+  cat >"$BASS_ROOT/etc/coolercontrol/modes.json" <<'JSON'
+{"modes":[{"uid":"aaa-111","name":"Quiet","all_device_settings":{}},
+          {"uid":"bbb-222","name":"balanced","all_device_settings":{}},
+          {"uid":"ccc-333","name":"PERFORMANCE","all_device_settings":{}},
+          {"uid":"ddd-444","name":"Gaming","all_device_settings":{}}],
+ "order":["aaa-111","bbb-222","ccc-333","ddd-444"],"current_active_mode":null,"previous_active_mode":null}
+JSON
+  printf '[settings]\napply_on_boot = true\n\n[power_profile_modes]\nperformance = "old-uid"\n\n[devices]\nabc = "x"\n' \
+    >"$BASS_ROOT/etc/coolercontrol/config.toml"
+}
+
+@test "fan link maps Quiet/Balanced/Performance Modes to the power profiles Bass Boost uses" {
+  cc_modes
+  run "$BASS" fan link
+  [ "$status" -eq 0 ]
+  local c="$BASS_ROOT/etc/coolercontrol/config.toml"
+  python3 - "$c" <<'PY'
+import sys, tomllib
+d = tomllib.load(open(sys.argv[1], "rb"))
+assert d["power_profile_modes"] == {"power-saver": "aaa-111", "balanced": "bbb-222", "performance": "ccc-333"}, d
+assert d["settings"]["apply_on_boot"] is True and d["devices"]["abc"] == "x"
+PY
+  ! grep -q old-uid "$c"
+  # the profile Bass Boost sets is the one linked to Performance
+  grep -q 'powerprofilesctl set performance' "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root"
+  run "$BASS" fan status --json
+  echo "$output" | jq -e '.boost_link == true'
+}
+
+@test "fan link stops and restarts the daemon only if it was running" {
+  cc_modes
+  run "$BASS" fan link
+  assert_called "systemctl stop coolercontrold.service"
+  assert_called "systemctl start coolercontrold.service"
+  : >"$BASS_TEST_LOG"
+  echo "3 is-active*" >"$FX/systemctl.rc"
+  run "$BASS" fan link
+  [ "$status" -eq 0 ]
+  ! grep -qE 'systemctl (stop|start) coolercontrold' "$BASS_TEST_LOG"
+}
+
+@test "fan link without a Performance Mode exits 3 and changes nothing" {
+  cc_modes
+  sed -i 's/"PERFORMANCE"/"Loud"/' "$BASS_ROOT/etc/coolercontrol/modes.json"
+  cp "$BASS_ROOT/etc/coolercontrol/config.toml" "$BASS_ROOT/before"
+  run "$BASS" fan link
+  [ "$status" -eq 3 ]
+  cmp "$BASS_ROOT/before" "$BASS_ROOT/etc/coolercontrol/config.toml"
+  rm -rf "$BASS_ROOT/etc/coolercontrol"
+  run "$BASS" fan link
+  [ "$status" -eq 3 ]
+}
+
+@test "fan link with no config.toml yet creates the table" {
+  cc_modes
+  rm "$BASS_ROOT/etc/coolercontrol/config.toml"
+  run "$BASS" fan link
+  [ "$status" -eq 0 ]
+  python3 -c 'import sys,tomllib; assert tomllib.load(open(sys.argv[1],"rb"))["power_profile_modes"]["performance"] == "ccc-333"' \
+    "$BASS_ROOT/etc/coolercontrol/config.toml"
+}
+
+@test "fan link refuses odd Mode ids" {
+  cc_modes
+  sed -i 's/"ccc-333"/"x\\"; rm -rf \/"/' "$BASS_ROOT/etc/coolercontrol/modes.json"
+  run "$BASS" fan link
+  [ "$status" -eq 1 ]
+  ! grep -q 'rm -rf' "$BASS_ROOT/etc/coolercontrol/config.toml"
+}

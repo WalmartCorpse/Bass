@@ -90,7 +90,11 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 - **Wallpaper Engine:** keep Wallpaper Engine installed in Steam (it only downloads your Workshop wallpapers). Run `bass wallpaper setup` once, then right-click the desktop, *Configure Desktop and Wallpaper*, Wallpaper type **Wallpaper Engine**, and pick one per monitor. It pauses in fullscreen games and while Bass Boost is on. If a wallpaper crashes the desktop, run `bass wallpaper reset` (from Yakuake/F12, or a TTY with Ctrl+Alt+F3).
 - **OBS:** open OBS: the **Bass** profile is ready (NVENC, 2560×1080, 60 fps). Recordings get six audio tracks: 1 stream mix, 2 game, 3 chat, 4 music, 5 system, 6 mic. If OBS was already set up, run `bass obs setup`.
-- **Fan control:** by default your BIOS fan curves run the fans. `bass fan on` turns on CoolerControl (and the driver for your board's fan chip); then open CoolerControl and make your curves. `bass fan off` hands the fans back to the BIOS.
+- **Fan control:** by default your BIOS fan curves run the fans. `bass fan on` turns on CoolerControl (and the driver for your board's fan chip). Then:
+  1. Open CoolerControl and make your fan curves.
+  2. On its **Modes** page, save three Modes named **Quiet**, **Balanced** and **Performance** (each with its own curves).
+  3. Run `bass fan link` (or the Control Center button). From then on **Bass Boost switches the fans to Performance** and back to Balanced when it's off (after 10 s, so the PC can cool down). Show Mode uses Performance too.
+  `bass fan off` hands the fans back to the BIOS.
 - **Boot sound and sound theme:** a short bass hit plays once after each boot. `bass sound boot off` silences it. To use your own sound: `bass sound set dialog-error ~/my-sound.ogg` (any event from `bass sound status`); `bass sound reset` undoes it.
 - **Webcam:** open **Cameractrls**, lock exposure, white balance, gain and focus, and pick the best resolution. To keep them after a reboot or replug: long-press preset **1** to save, then turn on *Start with Systemd*.
 - **Mic options:** two layers, both optional.

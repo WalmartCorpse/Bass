@@ -25,7 +25,7 @@ class FakeClient(BassClient):
     def boot_report(self): return BootReportStatus(previous_boot_failed=self.failed, code="BASS-1")
     def sound(self): return SoundStatus()
     def discord_rpc(self): return True
-    def fan(self): return FanStatus()
+    def fan(self): return FanStatus(control=True, boost_link=True)
     def startup(self): return [StartupApp("steam", "Steam", False), StartupApp("goxlr", "GoXLR Utility", True)]
 
 
@@ -104,5 +104,6 @@ def test_extras_page_shows_state_and_startup_apps(qapp):
     w.nav.setCurrentRow(i)
     page = w.pages[i]
     _wait(qapp, lambda: len(page.startup) == 2)
-    assert page.boot_sound.isChecked() and page.discord.isChecked() and not page.fan.isChecked()
+    assert page.boot_sound.isChecked() and page.discord.isChecked() and page.fan.isChecked()
+    assert "Performance curve" in page.fan_link.text()
     assert page.startup["goxlr"].isChecked() and not page.startup["steam"].isChecked()
