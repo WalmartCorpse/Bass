@@ -20,7 +20,9 @@ import subprocess
 import sys
 import time
 
-ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\r")
+# CSI and charset escapes, plus OSC strings (systemd >= 258 wraps every
+# command in OSC 3008 context markers, ended by ESC \ or BEL)
+ANSI = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\r")
 
 
 class Timeout(Exception):

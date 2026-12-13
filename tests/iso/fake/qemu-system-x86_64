@@ -2,6 +2,8 @@
 """Test double for qemu-system-x86_64 (tests/bats/iso.bats): pretends to be a
 VM on a serial console. Prints a login prompt, then runs each input line in
 bash with stand-ins for Bass commands, echoing input like a tty.
+Like systemd >= 258, it wraps each command's output in OSC 3008 context
+markers (ESC ] 3008;... ESC \\), which the driver must strip.
 Env: FAKE_OSREL (file shown as /etc/os-release), FAKE_BASS_VERSION."""
 import os, subprocess, sys
 out = sys.stdout.buffer
@@ -27,6 +29,8 @@ for raw in sys.stdin.buffer:
     r = subprocess.run(["bash", "-c", prelude + line], capture_output=True)
     if r.returncode == 99:
         sys.exit(0)
+    out.write(b"\x1b]3008;start=1f4b;type=command;user=root;hostname=bass\x1b\\")
     out.write(r.stdout.replace(b"\n", b"\r\n") + r.stderr.replace(b"\n", b"\r\n"))
+    out.write(b"\x1b]3008;end=1f4b;exit=success\x1b\\\x1b]3008;start=0a70;type=shell\x07")
     out.write(b"[root@bass ~]# ")
     out.flush()
