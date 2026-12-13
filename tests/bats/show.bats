@@ -187,3 +187,31 @@ alive() {
   [ "$status" -eq 0 ]
   ! grep -q powerprofilesctl "$BASS_TEST_LOG" || false
 }
+
+@test "stale root state with no holder (logout, no reboot): status off, on rebuilds, off cleans" {
+  mkdir -p "$BASS_ROOT/run/bass"; echo on >"$BASS_ROOT/run/bass/show"
+  run "$BASS" show status --json
+  [ "$output" = '{"show":false}' ]
+  run "$BASS" show on
+  [ "$status" -eq 0 ]
+  assert_called "pkexec-direct /usr/lib/bass/bass-root show-on"
+  alive "$(cat "$HOLDER")"
+  run "$BASS" show status --json
+  [ "$output" = '{"show":true}' ]
+  run "$BASS" show off
+  [ ! -e "$BASS_ROOT/run/bass/show" ]
+  # and off alone cleans stale root state
+  echo on >"$BASS_ROOT/run/bass/show"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" show off
+  assert_called "pkexec-direct /usr/lib/bass/bass-root show-off"
+  [ ! -e "$BASS_ROOT/run/bass/show" ]
+}
+
+@test "show on when already fully on makes no pkexec call" {
+  run "$BASS" show on
+  : >"$BASS_TEST_LOG"
+  run "$BASS" show on
+  [ "$status" -eq 0 ]
+  ! grep -q pkexec "$BASS_TEST_LOG" || false
+}

@@ -41,9 +41,14 @@
 #
 # Every mechanism is idempotent and skipped with a note if its tool is missing.
 
-# bass_show_is_on: exit 0 if Show Mode is on, 1 otherwise.
+# bass_show_is_on: exit 0 only if Show Mode is really on: the root state says on
+# AND this session's holder is alive. /run/bass/show survives a logout (only a
+# reboot clears it) while the holder lives in the user runtime dir, so state
+# without a holder is stale: nothing is inhibiting, so it counts as off.
+# `show on` then re-establishes the holder and `show off` cleans the root state.
 bass_show_is_on() {
-  [[ "$(bass_state_get show)" == "on" ]]
+  [[ "$(bass_state_get show)" == "on" ]] &&
+    _show_holder_alive "$(_show_rt)/show-holder"
 }
 
 _show_note() { echo "bass show: $*" >&2; }
@@ -111,6 +116,11 @@ _show_holder_off() {
 }
 
 _show_on() {
+  # Already fully on (root state and live holder): nothing to do, no pkexec.
+  if bass_show_is_on; then
+    echo "Show Mode: on"
+    return 0
+  fi
   # Privileged half first: if auth is refused nothing user-side is touched.
   bass_root show-on || bass_die 1 "could not enable Show Mode (privileged step failed)"
   _show_holder_on

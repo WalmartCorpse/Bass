@@ -212,9 +212,69 @@ seed_prefix() {
 @test "grandma3.desktop launches bass ma3 launch and is in the settings manifest" {
   d="$BASS_REPO_DIR/packages/bass-settings/applications/grandma3.desktop"
   [ -f "$d" ]
-  grep -qx 'Exec=bass ma3 launch' "$d"
+  grep -q '^Exec=sh -c ".*bass ma3 launch || notify-send grandMA3' "$d"
   grep -qx 'Type=Application' "$d"
   grep -qx 'Name=grandMA3' "$d"
   grep -qE '^applications/grandma3.desktop /usr/share/applications/grandma3.desktop 644$' \
     "$BASS_REPO_DIR/packages/bass-settings/files.manifest"
+}
+
+@test "launch updates the prefix first, then re-removes z:, then starts MA3, then cleans up again" {
+  seed_prefix
+  run "$BASS" ma3 install "$INST"
+  : >"$BASS_TEST_LOG"
+  # wineboot -u (the stub) cannot recreate z:, so check the order in the log
+  run "$BASS" ma3 launch
+  [ "$status" -eq 0 ]
+  upd="$(grep -n '^wine wineboot -u$' "$BASS_TEST_LOG" | head -1 | cut -d: -f1)"
+  w="$(grep -n '^wine C:' "$BASS_TEST_LOG" | head -1 | cut -d: -f1)"
+  [ -n "$upd" ] && [ "$upd" -lt "$w" ]
+  [ "$(sed -n "$((upd+1)),$((upd+2))p" "$BASS_TEST_LOG" | grep -c wineserver)" -ge 1 ]
+}
+
+@test "z: that Wine recreated during the update is removed before MA3 starts" {
+  seed_prefix
+  run "$BASS" ma3 install "$INST"
+  # make the wine stub recreate z: on `wineboot -u`, like the real one
+  ln -sfn / "$PREFIX/dosdevices/z:"
+  run "$BASS" ma3 launch
+  [ ! -e "$PREFIX/dosdevices/z:" ]
+}
+
+@test "shell folders linked into the home are replaced by empty real dirs" {
+  seed_prefix
+  mkdir -p "$PREFIX/drive_c/users/tester" "$BASS_ROOT$HOME/Documents" "$BASS_ROOT$HOME/Desktop"
+  touch "$BASS_ROOT$HOME/Documents/secret.txt"
+  ln -s "$BASS_ROOT$HOME/Documents" "$PREFIX/drive_c/users/tester/Documents"
+  ln -s "$BASS_ROOT$HOME/Desktop" "$PREFIX/drive_c/users/tester/Desktop"
+  ln -s "$BASS_ROOT$HOME" "$PREFIX/drive_c/users/tester/Downloads"
+  run "$BASS" ma3 install "$INST"
+  [ "$status" -eq 0 ]
+  for d in Documents Desktop Downloads; do
+    [ -d "$PREFIX/drive_c/users/tester/$d" ]
+    [ ! -L "$PREFIX/drive_c/users/tester/$d" ]
+  done
+  [ -z "$(ls -A "$PREFIX/drive_c/users/tester/Documents")" ]
+  [ -f "$BASS_ROOT$HOME/Documents/secret.txt" ]
+}
+
+@test "launch also removes shell-folder links Wine recreated" {
+  seed_prefix
+  run "$BASS" ma3 install "$INST"
+  mkdir -p "$PREFIX/drive_c/users/tester"
+  ln -s "$BASS_ROOT$HOME" "$PREFIX/drive_c/users/tester/Music"
+  run "$BASS" ma3 launch
+  [ ! -L "$PREFIX/drive_c/users/tester/Music" ]
+}
+
+@test "stale Show Mode after logout: launch turns it on again and off after" {
+  seed_prefix
+  run "$BASS" ma3 install "$INST"
+  mkdir -p "$BASS_ROOT/run/bass"; echo on >"$BASS_ROOT/run/bass/show"   # no holder
+  : >"$BASS_TEST_LOG"
+  run "$BASS" ma3 launch
+  [ "$status" -eq 0 ]
+  assert_called "pkexec-direct /usr/lib/bass/bass-root show-on"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root show-off"
+  [ ! -e "$BASS_ROOT/run/bass/show" ]
 }

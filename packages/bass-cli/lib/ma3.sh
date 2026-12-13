@@ -30,8 +30,15 @@ BASS_MA3_WINETRICKS=(win10 corefonts vcrun2022)
 # ---------------------------------------------------------------------------
 #
 # Isolation (spec "Wine/MA3 isolation"): Wine normally maps the whole
-# filesystem as Z:. The prefix here has no z: drive; the only host folder it
-# sees is ~/Shows, as S:. Sandboxing MA3 with bubblewrap is Bass 1.1 (see the
+# filesystem as Z: and links the Windows shell folders (Desktop, Documents,
+# Downloads, Music, Pictures, Videos under drive_c/users/<user>/) to the host
+# home. The prefix here has no z: drive and those folders are real, empty
+# directories; the only host folder it sees is ~/Shows, as S:. Wine recreates
+# z: and the links whenever it updates a prefix (wineboot -u), so launch runs
+# the update first, then _ma3_drives, then starts MA3 (and cleans up again
+# after MA3 exits). MA3 keeps its show data under ProgramData
+# (gma3_library), not Documents, so Documents is not pointed at ~/Shows;
+# save/import shows on S:. Sandboxing MA3 with bubblewrap is Bass 1.1 (see the
 # release plan); in 1.0 the removed z: drive is the isolation. Anything run
 # under Wine can still act as the user, so only install from official sources.
 #
@@ -69,14 +76,24 @@ _ma3_env() {
   WINEPREFIX="$(bass_path "$(_ma3_prefix)")"
 }
 
-# _ma3_drives: no z:, S: -> ~/Shows (created). Idempotent.
+# _ma3_drives: no z:, shell folders are real empty dirs (not links into
+# $HOME), S: -> ~/Shows (created). Idempotent.
 _ma3_drives() {
-  local dd shows
+  local dd shows u d
   dd="$WINEPREFIX/dosdevices"
   shows="$(bass_path "$HOME/Shows")"
   mkdir -p "$dd" "$shows" || return 1
   rm -f "$dd/z:" "$dd/z::"
   ln -sfn "$shows" "$dd/s:"
+  for u in "$WINEPREFIX"/drive_c/users/*/; do
+    [[ -d "$u" ]] || continue
+    for d in Desktop Documents Downloads Music Pictures Videos Templates \
+      "My Documents" "My Music" "My Pictures" "My Videos"; do
+      if [[ -L "${u}${d}" ]]; then
+        rm -f "${u}${d}" && mkdir -p "${u}${d}" || return 1
+      fi
+    done
+  done
 }
 
 # _ma3_find_exe: print the unix path of the installed grandMA3 program, if any.
@@ -150,6 +167,10 @@ _ma3_launch() {
   fi
   command -v wine >/dev/null 2>&1 || bass_die 3 "wine is not installed (package wine-staging)"
   _ma3_env
+  # Let Wine finish any prefix update first: it recreates z: and the shell
+  # folder links. Then undo that, then start MA3.
+  wine wineboot -u >/dev/null 2>&1
+  command -v wineserver >/dev/null 2>&1 && wineserver -w >/dev/null 2>&1
   _ma3_drives || bass_die 1 "could not set up the S: drive"
   rel="$(_ma3_state_get exe)"
   dos="C:\\${rel//\//\\}"
@@ -170,11 +191,13 @@ _ma3_launch() {
       (bass_show_main off >/dev/null) || echo "bass ma3: could not turn Show Mode off" >&2
     fi
   }
+  trap '_ma3_launch_done' EXIT
   trap '_ma3_launch_done; exit 130' INT TERM HUP
   (cd "$(dirname "$WINEPREFIX/drive_c/$rel")" && wine "$dos") || rc=$?
   command -v wineserver >/dev/null 2>&1 && wineserver -w
   _ma3_launch_done
-  trap - INT TERM HUP
+  _ma3_drives || true
+  trap - INT TERM HUP EXIT
   return "$rc"
 }
 
