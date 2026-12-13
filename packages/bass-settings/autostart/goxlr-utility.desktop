@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GoXLR Utility
+Comment=Start the GoXLR daemon at login and load the saved profile
+Exec=goxlr-daemon
+Icon=goxlr-utility
+Terminal=false
+X-KDE-autostart-after=panel

@@ -15,3 +15,8 @@ environment/bass-gaming.conf /usr/lib/environment.d/60-bass-gaming.conf 644
 mangohud/MangoHud.conf /etc/skel/.config/MangoHud/MangoHud.conf 644
 steam/steam-default-compat /usr/lib/bass-settings/steam-default-compat 755
 systemd/bass-steam-compat.service /usr/lib/systemd/user/bass-steam-compat.service 644
+pipewire/pipewire.conf.d/10-bass.conf /usr/share/pipewire/pipewire.conf.d/10-bass.conf 644
+wireplumber/wireplumber.conf.d/50-bass-goxlr-routing.conf /usr/share/wireplumber/wireplumber.conf.d/50-bass-goxlr-routing.conf 644
+autostart/goxlr-utility.desktop /etc/xdg/autostart/goxlr-utility.desktop 644
+easyeffects/input/Bass-Neutral.json /etc/skel/.local/share/easyeffects/input/Bass-Neutral.json 644
+easyeffects/output/Bass-Neutral.json /etc/skel/.local/share/easyeffects/output/Bass-Neutral.json 644
