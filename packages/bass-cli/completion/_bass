@@ -1,9 +1,9 @@
 #compdef bass
 # zsh completion for bass: module, then action. Extend the tables as modules land.
 local -a modules
-modules=(version security audio report)
+modules=(version security audio report rescue)
 local -A actions
-actions=(security "status secureboot-setup" audio "status buffers" report "collect show status payload rollback")
+actions=(security "status secureboot-setup" audio "status buffers" report "collect show status payload rollback" rescue "list set-default chroot report")
 
 if (( CURRENT == 2 )); then
   _describe -t modules 'bass module' modules

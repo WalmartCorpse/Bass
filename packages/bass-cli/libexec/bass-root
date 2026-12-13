@@ -33,6 +33,7 @@ BASS_ROOT_ACTIONS=(
   secureboot-setup
   kernel-lsm
   boot-ok
+  rescue
 )
 
 if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
@@ -382,6 +383,17 @@ do_boot_ok() {
   _report_boot_ok
 }
 
+# rescue <args>: live-USB repair of an installed system (see lib/rescue.sh).
+do_rescue() {
+  # shellcheck disable=SC1091
+  if [[ -n "${BASS_ROOT:-}" ]]; then
+    . "${BASS_LIB:?}/rescue.sh" || return 1
+  else
+    . /usr/lib/bass/rescue.sh || return 1
+  fi
+  _rescue_root "$@"
+}
+
 case "$action" in
   noop) exit 0 ;;
   boost-on) do_boost_on; exit 0 ;;
@@ -391,5 +403,6 @@ case "$action" in
   secureboot-setup) do_secureboot_setup; exit 0 ;;
   kernel-lsm) do_kernel_lsm; exit 0 ;;
   boot-ok) do_boot_ok; exit $? ;;
+  rescue) do_rescue "$@"; exit $? ;;
 esac
 exit 2
