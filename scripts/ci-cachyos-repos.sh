@@ -66,9 +66,12 @@ Include = /etc/pacman.d/cachyos-mirrorlist
 
 """
 t = open(p).read()
+# CachyOS v3 packages are tagged x86_64_v3; plain "auto" rejects them
+t = re.sub(r"^#?\s*Architecture\s*=.*$", "Architecture = x86_64 x86_64_v3", t, count=1, flags=re.M)
 t = re.sub(r"^\[core\]", lambda m: blk + "[core]", t, count=1, flags=re.M)
 open(p, "w").write(t)
 PY
 grep -q '^\[cachyos-v3\]' /etc/pacman.conf
+grep -q '^Architecture = x86_64 x86_64_v3$' /etc/pacman.conf
 pacman -Syu --noconfirm
 grep -n '^\[' /etc/pacman.conf
