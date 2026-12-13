@@ -47,9 +47,9 @@ def test_default_marker_is_xdg_aware(tmp_path, monkeypatch):
 def test_detect_outputs_parses_kscreen_and_never_raises():
     from bass_welcome.app import detect_outputs
     data = {"outputs": [{"name": "DP-1", "enabled": True, "currentModeId": "1",
-                         "modes": [{"id": "1", "size": {"width": 2560, "height": 1080}, "refreshRate": 143.9}]}]}
+                         "modes": [{"id": "1", "size": {"width": 2560, "height": 1080}, "refreshRate": 143.9}], "vrrPolicy": 2}]}
     ok = lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(data), "")
-    assert detect_outputs(ok) == ["DP-1: 2560x1080 @ 144 Hz"]
+    assert detect_outputs(ok) == ["DP-1: 2560x1080 @ 144 Hz, adaptive sync: automatic"]
 
     def boom(*a, **k):
         raise FileNotFoundError

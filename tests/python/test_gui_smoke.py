@@ -71,3 +71,21 @@ def test_welcome_window_walks_the_flow(qapp, tmp_path):
     assert [n for n, s in seen_skip if s] == ["backup", "ma3"]
     w.next_btn.click()
     assert flow.is_done
+
+
+def test_welcome_slow_probes_do_not_block_the_step(qapp, tmp_path):
+    import threading
+    from bass_welcome.steps import WelcomeFlow
+    from bass_welcome.window import WelcomeWindow
+    gate = threading.Event()
+
+    def slow():
+        gate.wait(5)
+        return ["DP-1: 2560x1080 @ 144 Hz"]
+    flow = WelcomeFlow(tmp_path / "done")
+    w = WelcomeWindow(flow, outputs=slow, audio=lambda: "GoXLR: x")
+    w.next_btn.click()  # display step: returns immediately
+    assert w.extra["display"].text() == "Checking..."
+    gate.set()
+    _wait(qapp, lambda: w.extra["display"].text() != "Checking...")
+    assert "DP-1" in w.extra["display"].text()

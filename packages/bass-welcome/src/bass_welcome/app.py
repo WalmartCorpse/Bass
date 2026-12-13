@@ -24,8 +24,10 @@ def detect_outputs(runner=subprocess.run) -> list[str]:
         mode = next((m for m in o.get("modes", []) if m.get("id") == cur), None)
         if mode:
             size = mode.get("size", {})
+            vrr = {0: "never", 1: "always", 2: "automatic"}.get(o.get("vrrPolicy"))
             lines.append(f"{o.get('name', '?')}: {size.get('width')}x{size.get('height')} "
-                         f"@ {round(mode.get('refreshRate', 0))} Hz")
+                         f"@ {round(mode.get('refreshRate', 0))} Hz"
+                         + (f", adaptive sync: {vrr}" if vrr else ""))
         else:
             lines.append(str(o.get("name", "?")))
     return lines

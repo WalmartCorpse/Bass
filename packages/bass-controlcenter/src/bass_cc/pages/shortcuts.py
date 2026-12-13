@@ -36,8 +36,9 @@ class ShortcutsPage(Page):
     def launch(self, argv):
         if argv is None:
             p = mangohud_conf()
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.touch(exist_ok=True)
-            argv = ["xdg-open", str(p)]
+            # Never create the file: open it if present, else its folder
+            # (or the config root if MangoHud has not made one yet).
+            target = p if p.exists() else p.parent if p.parent.exists() else p.parent.parent
+            argv = ["xdg-open", str(target)]
         if not start_detached(argv):
             self.say(f"Could not start {argv[0]}.")

@@ -4,6 +4,7 @@ from PySide6.QtCore import QProcess
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QMainWindow, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
+from .bg import call_async
 from .app import TEXT, audio_line, detect_outputs
 from .steps import WelcomeFlow
 
@@ -106,10 +107,21 @@ class WelcomeWindow(QMainWindow):
         self.skip_btn.setVisible(self.flow.can_skip())
         self.next_btn.setText("Finish" if name == "done" else "Next")
         if name == "display":
-            outs = self._outputs()
-            self.extra[name].setText("\n".join(outs) if outs else "Screens could not be detected here.")
+            self._fill(name, self._outputs, lambda outs: "\n".join(outs) if outs else "Screens could not be detected here.")
         elif name == "goxlr":
-            self.extra[name].setText(self._audio())
+            self._fill(name, self._audio, str)
+
+    def _fill(self, name, fn, fmt):
+        """Show a placeholder now; run the slow probe off the UI thread."""
+        label = self.extra[name]
+        label.setText("Checking...")
+
+        def done(res, err):
+            try:
+                label.setText("Status unavailable." if err else fmt(res))
+            except RuntimeError:  # window already closed
+                pass
+        call_async(fn, done, self)
 
     def closeEvent(self, e):
         # Closing early also ends the autostart nagging: the tour was seen.

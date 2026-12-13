@@ -47,7 +47,14 @@ def start_detached(argv: list[str]) -> bool:
 def run_process(argv: list[str], on_finished: Callable[[int, str], None], parent: QObject | None = None) -> QProcess:
     """Run argv in the background; on_finished(exit_code, stdout)."""
     p = QProcess(parent)
-    p.finished.connect(lambda code, _status: on_finished(code, bytes(p.readAllStandardOutput()).decode(errors="replace")))
-    p.errorOccurred.connect(lambda _e: on_finished(127, "") if p.state() == QProcess.NotRunning else None)
+    fired = []
+
+    def once(code: int, out: str):
+        if not fired:
+            fired.append(1)
+            on_finished(code, out)
+
+    p.finished.connect(lambda code, _status: once(code, bytes(p.readAllStandardOutput()).decode(errors="replace")))
+    p.errorOccurred.connect(lambda _e: once(127, "") if p.state() == QProcess.NotRunning else None)
     p.start(argv[0], argv[1:])
     return p
