@@ -155,6 +155,12 @@ assert yaml.safe_load(open(os.path.join(d, "displaymanager-bass.conf")))["displa
   grep -q "^archiso_image=\"/boot/initramfs-linux-cachyos.img\"" "$ISO/airootfs/etc/mkinitcpio.d/linux-cachyos.preset"
 }
 
+@test "boot entries: live overlay scales with RAM (a fixed 4G filled up on real hardware)" {
+  for e in "$ISO"/efiboot/loader/entries/*.conf; do
+    grep -q 'cow_spacesize=75%' "$e"
+  done
+}
+
 @test "live session: SDDM autologin into Plasma, NetworkManager on, installer icon" {
   grep -qx 'User=liveuser' "$ISO/airootfs/etc/sddm.conf.d/00-bass-live.conf"
   grep -qx 'Session=plasma.desktop' "$ISO/airootfs/etc/sddm.conf.d/00-bass-live.conf"
