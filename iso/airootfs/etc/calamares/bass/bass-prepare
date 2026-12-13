@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# bass-prepare - Calamares shellprocess@bass-prepare, runs inside the new
+# system (chroot) right after unpackfs copied the live image onto the disk and
+# before initcpio/users/bootloader. The live image IS the installed system, so
+# everything that only makes sense on the USB stick is undone here first:
+#  - passwordless sudo/polkit and SDDM autologin of the live user (security);
+#  - live-only units (tmpfs pacman keyring), volatile journal, no-suspend;
+#  - the archiso initramfs config, so mkinitcpio builds a normal initramfs;
+#  - the "Install Bass" launcher.
+# Then a fresh pacman keyring is made for this machine (the live one lived in
+# tmpfs and is never copied).
+# BASS_ROOT prefixes every path (tests only; empty in the installer).
+set -u
+R="${BASS_ROOT:-}"
+rc=0
+warn() { echo "bass-prepare: WARNING: $*" >&2; }
+
+live_only=(
+  /etc/sudoers.d/00-bass-live
+  /etc/polkit-1/rules.d/48-bass-live.rules
+  /etc/sddm.conf.d/00-bass-live.conf
+  /etc/systemd/system/multi-user.target.wants/pacman-init.service
+  /etc/systemd/system/pacman-init.service
+  /etc/systemd/system/etc-pacman.d-gnupg.mount
+  /etc/systemd/journald.conf.d/00-bass-live-volatile.conf
+  /etc/systemd/logind.conf.d/00-bass-live-nosuspend.conf
+  /etc/mkinitcpio.conf.d/archiso.conf
+  /usr/local/bin/bass-install
+  /usr/local/share/applications/bass-install.desktop
+  /usr/local/share/bass-live
+)
+for f in "${live_only[@]}"; do
+  if [[ -e "$R$f" || -L "$R$f" ]]; then
+    rm -rf -- "$R$f" || { warn "could not remove $f"; rc=1; }
+  fi
+done
+
+# Kernel presets: the live image's preset builds the archiso initramfs. Put
+# back mkinitcpio's normal one (what the kernel's pacman hook would create).
+for pb in "$R"/usr/lib/modules/*/pkgbase; do
+  [[ -f "$pb" ]] || continue
+  pkgbase="$(<"$pb")"
+  [[ "$pkgbase" =~ ^[A-Za-z0-9._+-]+$ ]] || continue
+  preset="$R/etc/mkinitcpio.d/$pkgbase.preset"
+  if [[ ! -f "$preset" ]] || grep -q archiso "$preset"; then
+    mkdir -p "${preset%/*}"
+    sed "s|%PKGBASE%|$pkgbase|g" "$R/usr/share/mkinitcpio/hook.preset" >"$preset" ||
+      { warn "could not write $preset"; rc=1; }
+  fi
+done
+
+# Fresh pacman keyring for this machine.
+if ! { pacman-key --init && pacman-key --populate archlinux cachyos; }; then
+  warn "pacman keyring setup failed; run 'sudo pacman-key --init && sudo pacman-key --populate' after booting"
+fi
+
+exit "$rc"

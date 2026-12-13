@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# bass-post - Calamares shellprocess@bass-post, runs inside the new system
+# (chroot) after the bootloader module wrote /boot/limine.conf and
+# /etc/default/limine and ran limine-install. Offline: everything it needs is
+# already on the disk (the live image was copied by unpackfs).
+# Modelled on CachyOS's bootloader-post-setup and btrfs-installation-snapshot
+# (github.com/CachyOS/cachyos-calamares, src/scripts), which do the same
+# online; see iso/README.md. Steps, in order:
+#   1. remove live-only packages (Calamares, archiso hooks);
+#   2. swap limine-entry-tool for limine-mkinitcpio-hook (kept as package files
+#      in /opt/bass-offline at ISO build time), so kernel updates refresh the
+#      Limine entries; add the sd-btrfs-overlayfs initramfs hook that booting
+#      read-only snapshots needs;
+#   3. snapper: nested @/.snapshots subvolume (CachyOS layout; what
+#      limine-snapper-sync and limine-snapper-restore expect) and register the
+#      "root" config that bass-settings ships;
+#   4. limine-snapper-sync: OS name "Bass", service + snapper cleanup on;
+#   5. Bass presets: `systemctl preset <units in Bass preset files>`. Not
+#      preset-all: Arch's 99-default.preset is "disable *", so preset-all
+#      would disable NetworkManager, the display manager and everything else
+#      a package enabled;
+#   6. kernel command line: keep `splash`, add the LSM list (bass-root
+#      kernel-lsm, Task 6), then limine-update;
+#   7. Zen Browser: installed at ISO build time; installed here only if it is
+#      missing and the network is up;
+#   8. installation snapshot (like CachyOS's "Fresh Installation"), last.
+# Exit 1 only if Limine could not be refreshed; everything else warns.
+# BASS_ROOT prefixes every path (tests only; empty in the installer).
+set -u
+R="${BASS_ROOT:-}"
+rc=0
+warn() { echo "bass-post: WARNING: $*" >&2; }
+
+live_packages=(cachyos-calamares mkinitcpio-archiso)
+
+# 1. live-only packages
+for p in "${live_packages[@]}"; do
+  if pacman -Q "$p" >/dev/null 2>&1; then
+    pacman -Rns --noconfirm "$p" || warn "could not remove $p"
+  fi
+done
+
+# 2. offline packages + initramfs hook for snapshot booting
+offline=("$R"/opt/bass-offline/*.pkg.tar.zst)
+if [[ -e "${offline[0]}" ]]; then
+  # --ask=4 answers "remove the conflicting package?" with yes (the hook
+  # package replaces limine-entry-tool, as on CachyOS).
+  pacman -U --noconfirm --ask=4 "${offline[@]}" || warn "could not install ${offline[*]##*/}"
+fi
+rm -rf "$R/opt/bass-offline"
+if [[ -e "$R/usr/lib/initcpio/install/sd-btrfs-overlayfs" && -f "$R/etc/limine-snapper-sync.conf" ]]; then
+  mkdir -p "$R/etc/mkinitcpio.conf.d"
+  cat >"$R/etc/mkinitcpio.conf.d/10-limine-snapper-sync.conf" <<'EOF'
+# Bass (as CachyOS): needed to boot Limine snapshot entries (read-only
+# snapshots get an overlay). Do not remove.
+HOOKS+=(sd-btrfs-overlayfs)
+EOF
+fi
+
+# 3. snapper
+snapper_ok=0
+fstype="$(findmnt -no FSTYPE / 2>/dev/null)"
+if [[ "$fstype" != btrfs ]]; then
+  warn "/ is not Btrfs (${fstype:-unknown}): snapshots and the undo button are off"
+elif [[ ! -f "$R/etc/snapper/configs/root" ]]; then
+  warn "/etc/snapper/configs/root is missing (bass-settings not installed?)"
+else
+  if [[ ! -d "$R/.snapshots" ]]; then
+    btrfs subvolume create "$R/.snapshots" || warn "could not create /.snapshots"
+  fi
+  if [[ -d "$R/.snapshots" ]]; then
+    chmod 750 "$R/.snapshots"
+    conf="$R/etc/conf.d/snapper"
+    mkdir -p "${conf%/*}"
+    if [[ -f "$conf" ]] && grep -q '^SNAPPER_CONFIGS=' "$conf"; then
+      sed -i 's/^SNAPPER_CONFIGS=.*/SNAPPER_CONFIGS="root"/' "$conf"
+    else
+      echo 'SNAPPER_CONFIGS="root"' >>"$conf"
+    fi
+    snapper_ok=1
+  fi
+fi
+
+# 4. limine-snapper-sync
+lss="$R/etc/limine-snapper-sync.conf"
+if [[ -f "$lss" ]]; then
+  if grep -q '^TARGET_OS_NAME=' "$lss"; then
+    sed -i 's/^TARGET_OS_NAME=.*/TARGET_OS_NAME="Bass"/' "$lss"
+  else
+    echo 'TARGET_OS_NAME="Bass"' >>"$lss"
+  fi
+fi
+# Calamares' Limine writer (CachyOS fork) hard-codes the CachyOS menu heading.
+for lc in "$R/boot/limine.conf" "$R/efi/limine.conf"; do
+  [[ -f "$lc" ]] && sed -i -e 's|^/+CachyOS$|/+Bass|' -e 's|^# CachyOS Limine theme$|# Limine theme|' "$lc"
+done
+if ((snapper_ok)); then
+  systemctl enable limine-snapper-sync.service snapper-cleanup.timer || warn "could not enable limine-snapper-sync"
+fi
+
+# 5. Bass presets (only the units Bass's preset files name)
+mapfile -t units < <(cat "$R"/usr/lib/systemd/system-preset/*bass*.preset 2>/dev/null | awk '$1 == "enable" { print $2 }' | awk '!seen[$0]++')
+if ((${#units[@]})); then
+  systemctl preset "${units[@]}" || warn "systemctl preset failed for: ${units[*]}"
+fi
+mapfile -t uunits < <(cat "$R"/usr/lib/systemd/user-preset/*bass*.preset 2>/dev/null | awk '$1 == "enable" { print $2 }' | awk '!seen[$0]++')
+if ((${#uunits[@]})); then
+  systemctl --global preset "${uunits[@]}" || warn "systemctl --global preset failed for: ${uunits[*]}"
+fi
+
+# 6. kernel command line, then Limine
+lim="$R/etc/default/limine"
+if [[ -f "$lim" ]] && grep -q '^KERNEL_CMDLINE\[default\]' "$lim"; then
+  if ! grep -E '^KERNEL_CMDLINE\[default\]' "$lim" | grep -qE '(^|[" ])splash([" ]|$)'; then
+    echo 'KERNEL_CMDLINE[default]+=" splash"' >>"$lim"
+  fi
+else
+  # Never add a lone KERNEL_CMDLINE: limine-entry-tool would then stop using
+  # the installer's parameters and the system would lose root=.
+  warn "/etc/default/limine has no KERNEL_CMDLINE[default]; not adding splash"
+fi
+"$R/usr/lib/bass/bass-root" kernel-lsm || warn "bass-root kernel-lsm failed: AppArmor will not be active until it is run again"
+if ! limine-update; then
+  echo "bass-post: limine-update failed; the boot menu may be incomplete" >&2
+  rc=1
+fi
+
+# 7. Zen Browser fallback
+if command -v flatpak >/dev/null 2>&1 && ! flatpak info --system app.zen_browser.zen >/dev/null 2>&1; then
+  if curl -fsS --max-time 15 -o /dev/null https://dl.flathub.org/repo/flathub.flatpakrepo; then
+    if ! { flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo &&
+      flatpak install -y --noninteractive --system flathub app.zen_browser.zen; }; then
+      warn "could not install Zen Browser; install it later: flatpak install flathub app.zen_browser.zen"
+    fi
+  else
+    warn "Zen Browser is not installed and there is no network; install it later: flatpak install flathub app.zen_browser.zen"
+  fi
+fi
+
+# installer files are not part of the installed system
+rm -rf "$R/etc/calamares"
+
+# 8. installation snapshot, last (no cleanup algorithm: kept until deleted)
+if ((snapper_ok)); then
+  snapper --no-dbus -c root create --description "Bass installed" --userdata important=yes ||
+    warn "could not create the installation snapshot"
+fi
+
+exit "$rc"
