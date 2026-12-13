@@ -1,0 +1,10 @@
+[Unit]
+Description=Bass boot marker: a graphical session started
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bass report boot-ok-session
+
+[Install]
+WantedBy=graphical-session.target

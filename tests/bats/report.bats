@@ -63,7 +63,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   [ -s "$BASS_ROOT/decoded" ]
   grep -q 'final-error-line' "$BASS_ROOT/decoded"
   for f in "$OUT" "$OUT.full" "$BASS_ROOT/decoded" "$BASS_ROOT/payload"; do
-    for s in hunter2 'password=x' 'token=abc' 'wpa key' 'psk=' 'passwd' 'secret' 'Authorization' 'Cookie' 'SuperSecretKey'; do
+    for s in hunter2 'password=x' 'token=abc' 'wpa key' 'psk=' 'passwd' 'secret' 'Authorization' 'Cookie' 'SuperSecretKey' 'LEAKME'; do
       if grep -qiF -- "$s" "$f"; then echo "leak of '$s' in $f"; return 1; fi
     done
   done
@@ -254,6 +254,7 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
     grep -qx '\[Service\]' "$f"
     grep -qx 'ExecStartPre=-/usr/lib/bass/bass-bootreport --mode emergency' "$f"
     ! grep -q '^ExecStart=' "$f"
+    grep -qx 'TimeoutStartSec=infinity' "$f"
   done
 }
 
@@ -275,9 +276,12 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   grep -q 'libexec/bass-bootreport' "$CLI/PKGBUILD"
   grep -q "'terminus-font'" "$CLI/PKGBUILD"
   grep -q "'libqrencode'\|'qrencode'" "$CLI/PKGBUILD"
-  grep -qx 'd /var/lib/bass/reports 0755 root root -' "$CLI/tmpfiles/bass.conf"
+  grep -qx 'd /var/lib/bass/reports 0750 root wheel -' "$CLI/tmpfiles/bass.conf"
   [ -x "$CLI/libexec/bass-bootreport" ]
-  for p in systemd/bass-boot-begin.service systemd/bass-boot-ok.service systemd/bass-boot-ok.timer \
+  grep -qx 'enable bass-boot-reached.service' "$SETTINGS/systemd/81-bass-settings.preset"
+  grep -qx 'enable bass-boot-session-ok.service' "$CLI/systemd/80-bass-user.preset"
+  grep -q 'user/bass-boot-session-ok.service' "$CLI/PKGBUILD"
+  for p in systemd/bass-boot-reached.service systemd/bass-boot-begin.service systemd/bass-boot-ok.service systemd/bass-boot-ok.timer \
     systemd/emergency.service.d/bass.conf systemd/rescue.service.d/bass.conf \
     systemd/display-manager.service.d/bass-onfailure.conf; do
     grep -q "^$p " "$SETTINGS/files.manifest"
@@ -287,4 +291,98 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
 @test "journald keeps the journal on disk so boot -1 can be read" {
   grep -qx 'Storage=persistent' "$SETTINGS/journald/bass-persistent.conf"
   grep -q '^journald/bass-persistent.conf /usr/lib/systemd/journald.conf.d/' "$SETTINGS/files.manifest"
+}
+
+@test "boot -1 report reads NVIDIA from that boot's journal; boot-begin never calls nvidia-smi" {
+  echo "00000000-old-boot-id" >"$BASS_ROOT/var/lib/bass/boot-in-progress"
+  run "$BASS" report boot-begin
+  [ "$status" -eq 0 ]
+  ! grep -q '^nvidia-smi' "$BASS_TEST_LOG"
+  grep -q 'NVIDIA 595.44.00$' "$(jq -r .report <<<"$("$BASS" report status)")"
+  grep -q '^timeout\|journalctl' "$BASS_TEST_LOG"
+}
+
+@test "report files are group wheel readable only (umask 027)" {
+  echo "old" >"$BASS_ROOT/var/lib/bass/boot-in-progress"
+  "$BASS" report boot-begin
+  rep="$(jq -r .report <<<"$("$BASS" report status)")"
+  [ "$(stat -c %a "$rep")" = 640 ]
+}
+
+@test "indented continuation lines are dropped" {
+  collect
+  ! grep -q 'api_value' "$OUT" "$OUT.full"
+}
+
+@test "failed unit names are not secret-filtered" {
+  printf '[ 1.0] host systemd[1]: wpa_supplicant.service: Failed with result '"'"'exit-code'"'"'.\n' >>"$FX/journalctl"
+  collect
+  grep -q '^Failed: .*wpa_supplicant.service' "$OUT"
+}
+
+@test "snapshot listing uses snapper --no-dbus when BASS_SNAPPER_NODBUS is set" {
+  export BASS_CMD="$BASS_REPO_DIR/tests/stubs/bass"
+  BASS_SNAPPER_NODBUS=1 run "$BASS" report rollback
+  [ "$status" -eq 0 ]
+  assert_called "snapper --no-dbus --jsonout -c root list"
+}
+
+@test "rollback explains itself when /var/log/pacman.log is missing" {
+  rm "$BASS_ROOT/var/log/pacman.log"
+  run "$BASS" report rollback
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"pacman.log"* ]]
+}
+
+@test "boot-shutdown clears the marker only while the system is stopping" {
+  echo id >"$BASS_ROOT/var/lib/bass/boot-in-progress"
+  run "$BASS" report boot-shutdown
+  [ -e "$BASS_ROOT/var/lib/bass/boot-in-progress" ]
+  mkdir -p "$BASS_ROOT/fx2"
+  echo stopping >"$BASS_ROOT/fx2/systemctl"
+  BASS_STUB_FIXTURES="$BASS_ROOT/fx2" run "$BASS" report boot-shutdown
+  [ "$status" -eq 0 ]
+  [ ! -e "$BASS_ROOT/var/lib/bass/boot-in-progress" ]
+  grep -q 'ExecStop=.*bass report boot-shutdown' "$SETTINGS/systemd/bass-boot-reached.service"
+  grep -qx 'WantedBy=graphical.target' "$SETTINGS/systemd/bass-boot-reached.service"
+}
+
+@test "boot-ok-session asks bass-root, which clears the marker for a graphical session" {
+  echo id >"$BASS_ROOT/var/lib/bass/boot-in-progress"
+  mkdir -p "$BASS_ROOT/run/systemd/sessions"
+  printf 'STATE=active\nCLASS=user\nTYPE=x11\n' >"$BASS_ROOT/run/systemd/sessions/3"
+  run "$BASS" report boot-ok-session
+  [ "$status" -eq 0 ]
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boot-ok"
+  [ ! -e "$BASS_ROOT/var/lib/bass/boot-in-progress" ]
+  grep -q 'ExecStart=.*bass report boot-ok-session' "$CLI/systemd/bass-boot-session-ok.service"
+  grep -qx 'WantedBy=graphical-session.target' "$CLI/systemd/bass-boot-session-ok.service"
+}
+
+@test "bootreport emergency: every read times out into the shell (more-log page, rollback prompt)" {
+  export BASS_LIB
+  run bash -c "(printf 4; sleep 5) | '$CLI/libexec/bass-bootreport' --mode emergency --timeout 1"
+  [ "$status" -eq 0 ]
+  run bash -c "(printf 1; sleep 5) | '$CLI/libexec/bass-bootreport' --mode emergency --timeout 1"
+  [ "$status" -eq 0 ]
+}
+
+@test "bootreport dm: retry resets failed state, restarts, and exits when the login screen is active" {
+  export BASS_LIB BASS_BOOTREPORT_WAIT=0
+  run bash -c "printf 2 | '$CLI/libexec/bass-bootreport' --mode dm"
+  [ "$status" -eq 0 ]
+  assert_called "systemctl reset-failed display-manager.service"
+  assert_called "systemctl restart display-manager.service"
+  assert_called "systemctl is-active --quiet display-manager.service"
+  assert_called "chvt 1"
+}
+
+@test "bootreport dm: retry that fails switches back to the report VT" {
+  export BASS_LIB BASS_BOOTREPORT_WAIT=0
+  mkdir -p "$BASS_ROOT/fx3"
+  echo "3 is-active*" >"$BASS_ROOT/fx3/systemctl.rc"
+  BASS_STUB_FIXTURES="$BASS_ROOT/fx3" run bash -c "printf 2 | '$CLI/libexec/bass-bootreport' --mode dm"
+  [ "$status" -eq 0 ]
+  assert_called "chvt 2"
+  ! grep -qx 'chvt 1' "$BASS_TEST_LOG"
 }

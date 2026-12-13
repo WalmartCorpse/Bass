@@ -28,3 +28,4 @@ systemd/emergency.service.d/bass.conf /usr/lib/systemd/system/emergency.service.
 systemd/rescue.service.d/bass.conf /usr/lib/systemd/system/rescue.service.d/bass.conf 644
 systemd/display-manager.service.d/bass-onfailure.conf /usr/lib/systemd/system/display-manager.service.d/bass-onfailure.conf 644
 journald/bass-persistent.conf /usr/lib/systemd/journald.conf.d/bass-persistent.conf 644
+systemd/bass-boot-reached.service /usr/lib/systemd/system/bass-boot-reached.service 644

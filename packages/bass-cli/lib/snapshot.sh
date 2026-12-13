@@ -37,7 +37,11 @@ _snapshot_need_snapper() {
 _snapshot_list_json() {
   local raw
   _snapshot_need_snapper
-  raw="$(snapper --jsonout -c root list)" || bass_die 1 "snapper list failed"
+  # BASS_SNAPPER_NODBUS=1 (set by bass-bootreport, which runs as root with no
+  # D-Bus in emergency mode) makes snapper talk to Btrfs directly.
+  local -a opts=()
+  [[ -n "${BASS_SNAPPER_NODBUS:-}" ]] && opts=(--no-dbus)
+  raw="$(snapper "${opts[@]}" --jsonout -c root list)" || bass_die 1 "snapper list failed"
   jq -c '{snapshots: [ (.root // [])[] | select(.number != 0)
     | {id: .number, date: (.date | sub(" "; "T")), description: (.description // "")} ]}' \
     <<<"$raw" || bass_die 1 "could not parse snapper output"

@@ -1,0 +1,13 @@
+[Unit]
+Description=Bass boot marker: graphical target reached, clean shutdown counts as a good boot
+# Wanted by graphical.target and so (implicitly) started before it completes. On
+# a clean shutdown it is stopped, and ExecStop clears the boot-in-progress
+# marker (only if the system is really stopping).
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=-/usr/bin/bass report boot-shutdown
+
+[Install]
+WantedBy=graphical.target

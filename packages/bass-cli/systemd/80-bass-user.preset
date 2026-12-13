@@ -1,1 +1,2 @@
 enable bass-boost-restore.service
+enable bass-boot-session-ok.service

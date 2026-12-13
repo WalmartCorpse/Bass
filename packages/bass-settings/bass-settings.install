@@ -5,7 +5,7 @@ post_install() {
   # first install (nothing runs on upgrade), so a later upgrade
   # never undoes a zone or service choice the owner made.
   firewall-offline-cmd --set-default-zone=bass >/dev/null 2>&1 || true
-  systemctl preset apparmor.service firewalld.service bass-boot-begin.service bass-boot-ok.timer >/dev/null 2>&1 || true
+  systemctl preset apparmor.service firewalld.service bass-boot-begin.service bass-boot-ok.timer bass-boot-reached.service >/dev/null 2>&1 || true
   systemctl --global preset bass-update-reminder.timer bass-steam-compat.service >/dev/null 2>&1 || true
   sysctl --system >/dev/null 2>&1 || true
 }

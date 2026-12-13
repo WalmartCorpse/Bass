@@ -44,15 +44,20 @@ _report_drop_secrets() {
   grep -viE -- "$BASS_REPORT_SECRET_RE" || true
 }
 
+# _report_mktemp: temp file, preferring /run (writable even when / is read-only).
+_report_mktemp() {
+  mktemp -p "$(bass_path /run)" 2>/dev/null || mktemp
+}
+
 _report_dir() { bass_path /var/lib/bass; }
 
 _report_boot_id() { tr -d '\n' </proc/sys/kernel/random/boot_id 2>/dev/null; }
 
 # _report_log <boot>: filtered, de-duplicated error lines (full width), oldest first.
 _report_log() {
-  journalctl -b "$1" -p err --no-pager -o short-monotonic 2>/dev/null |
+  timeout 15 journalctl -b "$1" -p err --no-pager -o short-monotonic 2>/dev/null |
+    { grep -vE '^(-- |[[:space:]])' || true; } | # headers and continuation lines (can carry multi-line secrets)
     _report_drop_secrets |
-    { grep -v '^-- ' || true; } |
     { grep -vE -- "$BASS_REPORT_NOISE_RE" || true; } |
     awk '{ k = $0; sub(/^\[ *[0-9.]+\] /, "", k); gsub(/\[[0-9]+\]/, "", k); if (!seen[k]++) print }'
 }
@@ -61,10 +66,10 @@ _report_log() {
 _report_failed() {
   {
     if [[ "$1" == 0 ]]; then
-      systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}'
+      timeout 10 systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}'
     fi
-    journalctl -b "$1" -p warning --no-pager -o cat -g 'Failed with result' 2>/dev/null |
-      _report_drop_secrets |
+    # Unit names cannot carry secrets, so this list is not secret-filtered.
+    timeout 15 journalctl -b "$1" -p warning --no-pager -o cat -g 'Failed with result' 2>/dev/null |
       grep -oE '[A-Za-z0-9:_.@\\-]+\.(service|mount|socket|target|timer|path|swap|automount): Failed with result' |
       sed 's/: Failed with result$//'
   } | awk 'NF && !seen[$0]++' | paste -sd, - | sed "s/,/, /g"
@@ -93,21 +98,30 @@ _report_last_update() {
 _report_kernel() {
   local k=""
   if [[ "$1" != 0 ]]; then
-    k="$(journalctl -b "$1" -k --no-pager -o cat -g '^Linux version ' 2>/dev/null | awk 'NR==1{print $3}')"
+    k="$(timeout 15 journalctl -b "$1" -k --no-pager -o cat -g '^Linux version ' 2>/dev/null | awk 'NR==1{print $3}')"
   fi
   printf '%s' "${k:-$(uname -r)}"
 }
 
+# _report_nvidia <boot>: driver version. For the running boot ask nvidia-smi
+# (with a timeout); for an earlier boot (and never from boot-begin, which runs
+# before sysinit and must not touch the GPU) read the "NVRM: ... Kernel Module
+# <version>" line of that boot's journal.
 _report_nvidia() {
-  local v
-  v="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)"
+  local v=""
+  if [[ "$1" == 0 ]]; then
+    v="$(timeout 5 nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)"
+  else
+    v="$(timeout 15 journalctl -b "$1" -k --no-pager -o cat -g 'NVRM: load' 2>/dev/null |
+      sed -nE 's/.*Kernel Module( for [^ ]+)? +([0-9]+(\.[0-9]+)+).*/\2/p' | head -1)"
+  fi
   printf '%s' "${v:-n/a (module not loaded)}"
 }
 
 _report_disks() {
   local p out="" line
   for p in / /boot /home; do
-    line="$(findmnt -no FSTYPE,USE% "$p" 2>/dev/null | head -1)"
+    line="$(timeout 5 findmnt -no FSTYPE,USE% "$p" 2>/dev/null | head -1)"
     out+="${out:+  }$p ${line:-not mounted}"
   done
   printf '%s' "$out"
@@ -131,7 +145,7 @@ _report_build() {
   _report_log "$boot" >"$out.full"
   errs="$(tail -n "$BASS_REPORT_MAXLINES" "$out.full" | cut -c1-"$BASS_REPORT_COLS")"
   body="Bass $ver build $build
-Kernel $(_report_kernel "$boot")  NVIDIA $(_report_nvidia)
+Kernel $(_report_kernel "$boot")  NVIDIA $(_report_nvidia "$boot")
 $lu
 Failed: ${failed:-none}
 Errors:
@@ -226,7 +240,7 @@ _report_show() {
       file="$(_report_latest)"
       [[ -n "$file" ]] || bass_die 3 "no saved boot report"
     else
-      tmp="$(mktemp)" || bass_die 1 "mktemp failed"
+      tmp="$(_report_mktemp)" || bass_die 1 "mktemp failed"
       _report_build 0 "$tmp" || bass_die 1 "could not build report"
       file="$tmp"
     fi
@@ -262,12 +276,15 @@ _report_status() {
 # rollback: newest snapshot older than the last update -> bass snapshot restore <id>.
 _report_rollback() {
   local lu ts snaps id
+  [[ -r "$(bass_path /var/log/pacman.log)" ]] ||
+    bass_die 3 "rollback is not available: /var/log/pacman.log is missing (is /var mounted?)"
   lu="$(_report_last_update)"
   [[ -n "$lu" ]] || bass_die 3 "no package update found in the pacman log"
   ts="${lu%%$'\t'*}"
   # shellcheck disable=SC1091
   . "${BASS_LIB:-/usr/lib/bass}/snapshot.sh"
-  snaps="$(_snapshot_list_json)" || return $?
+  snaps="$(_snapshot_list_json)" ||
+    bass_die 3 "rollback is not available: snapshots could not be read (is /.snapshots mounted?)"
   id="$(jq -r --arg ts "$ts" '[.snapshots[] | select(.date < $ts)] | max_by(.date) | .id // empty' <<<"$snaps")"
   [[ -n "$id" ]] || bass_die 3 "no snapshot older than the last update ($ts)"
   echo "Last working snapshot: $id (before the update at $ts)"
@@ -279,11 +296,14 @@ _report_boot_begin() {
   d="$(_report_dir)"
   marker="$d/boot-in-progress"
   id="$(_report_boot_id)"
+  umask 027
   mkdir -p "$d/reports" || bass_die 1 "cannot create $d"
   if [[ -f "$marker" ]]; then
     ts="$(date +%Y-%m-%dT%H-%M-%S)"
     rep="$d/reports/$ts.txt"
     if _report_build -1 "$rep"; then
+      # Readable by the wheel group only (the owner runs `bass report show --last`).
+      chgrp wheel "$rep" "$rep.full" 2>/dev/null || true
       printf '%s\n' "$rep" >"$d/previous-boot-failed"
     fi
   else
@@ -312,6 +332,19 @@ _report_boot_ok() {
   systemctl stop --no-block bass-boot-ok.timer >/dev/null 2>&1 || true
 }
 
+# boot-shutdown: ExecStop of bass-boot-reached.service. A clean shutdown after
+# graphical.target was reached counts as a good boot. Only while the system is
+# really stopping (not on a manual stop or isolate).
+_report_boot_shutdown() {
+  [[ "$(systemctl is-system-running 2>/dev/null)" == stopping ]] || return 0
+  rm -f "$(_report_dir)/boot-in-progress"
+}
+
+# boot-ok-session: user-side; asks the root helper to clear the marker.
+_report_boot_ok_session() {
+  bass_root boot-ok
+}
+
 bass_report_main() {
   local action="${1:-}"
   shift || true
@@ -334,6 +367,8 @@ bass_report_main() {
     rollback) _report_rollback ;;
     boot-begin) _report_boot_begin ;;
     boot-ok) _report_boot_ok ;;
+    boot-ok-session) _report_boot_ok_session ;;
+    boot-shutdown) _report_boot_shutdown ;;
     *)
       echo "Usage: bass report collect --boot <0|-1> --out <file> | show [--last] | status [--json] | payload --file <f> | rollback" >&2
       return 2

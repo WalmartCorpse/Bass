@@ -20,7 +20,7 @@ BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
 . "$BASS_LIB/common.sh" || exit 1
 BASS_CMD="${BASS_CMD:-bass}"
 
-mode="" tty="" timeout=""
+mode="" tty="" timeout="" key="" ans=""
 while (($#)); do
   case "$1" in
     --mode) mode="${2:-}"; shift 2 ;;
@@ -39,13 +39,18 @@ if [[ -z "$timeout" ]]; then
 fi
 
 if [[ -n "$tty" ]]; then
-  exec <"/dev/$tty" >"/dev/$tty" 2>&1 || exit 1
+  # shellcheck disable=SC2094
+  exec <"$(bass_path "/dev/$tty")" >"$(bass_path "/dev/$tty")" 2>&1 || exit 1
   chvt "${tty#tty}" 2>/dev/null || true
 fi
+# VT to come back to after a failed retry (OnFailure runs this on tty2).
+[[ -n "$tty" ]] || tty=tty2
 
 BIGFONT=ter-v32b
 SMALLFONT=ter-v16n
-work="$(mktemp -d)" || exit 1
+# /run stays writable when / is read-only (emergency mode).
+work="$(mktemp -d -p "$(bass_path /run)" 2>/dev/null || mktemp -d)" || exit 1
+export BASS_SNAPPER_NODBUS=1
 trap 'rm -rf "$work"' EXIT
 report="$work/report.txt"
 
@@ -55,7 +60,7 @@ paint() { printf '\033[0;97;40m\033[2J\033[H'; } # white on black, clear
 rows() { local r; r="$(stty size 2>/dev/null | cut -d' ' -f1)"; echo "${r:-24}"; }
 
 collect() {
-  if ! "$BASS_CMD" report collect --boot 0 --out "$report" 2>/dev/null; then
+  if ! timeout 60 "$BASS_CMD" report collect --boot 0 --out "$report" 2>/dev/null; then
     printf 'BASS BOOT REPORT  code ????????\nThe report could not be generated.\n[1] Roll back to last working snapshot  [2] Retry  [3] Terminal  [4] More log\n' >"$report"
     : >"$report.full"
   fi
@@ -75,18 +80,21 @@ main_screen() {
   fi
 }
 
-wait_key() { # sets $key; returns 1 on timeout
-  key=""
+# rd <var>: read one key. Every read in emergency mode has a timeout, and a
+# timeout or end of input leaves the UI (exit 0) so that systemd always goes on
+# to the root shell. dm mode waits without a timeout.
+rd() {
   if [[ "$timeout" -gt 0 ]]; then
-    IFS= read -rsn1 -t "$timeout" key
+    IFS= read -rsn1 -t "$timeout" "$1" || { printf '\nContinuing to the terminal.\n'; exit 0; }
   else
-    IFS= read -rsn1 key
+    IFS= read -rsn1 "$1" || exit 0
   fi
 }
 
 press_any() {
+  local _k
   printf '\n(press any key)'
-  IFS= read -rsn1 -t 600 _ || true
+  rd _k
 }
 
 more_log() {
@@ -104,7 +112,7 @@ more_log() {
     for ((i = start; i < start + per && i < total; i++)); do
       printf '%s\n' "${lines[i]:0:200}"
     done
-    IFS= read -rsn1 key || return 0
+    rd key
     [[ "$key" == q ]] && return 0
     page=$((page + 1))
   done
@@ -113,7 +121,7 @@ more_log() {
   paint
   "$BASS_CMD" report show --file "$report" --qr-rows "$(($(rows) - 2))" | sed -n '/^Disks:/,/^\[1\]/{/^Disks:/d;/^\[1\]/d;p}'
   printf 'QR of the compressed log (press any key)'
-  IFS= read -rsn1 _ || true
+  rd _
   use_font "$BIGFONT"
 }
 
@@ -121,17 +129,13 @@ use_font "$BIGFONT"
 collect
 while true; do
   main_screen
-  if ! wait_key; then
-    # Idle timeout (emergency mode only): hand over to the root shell.
-    printf '\nNo key pressed, continuing to the terminal.\n'
-    exit 0
-  fi
+  rd key
   case "$key" in
     1)
       printf '\n'
       "$BASS_CMD" report rollback
       printf '\nReboot into the boot menu now? [y/N] '
-      IFS= read -rsn1 ans || ans=n
+      rd ans
       if [[ "$ans" == y || "$ans" == Y ]]; then
         systemctl reboot --boot-loader-menu=60
       fi
@@ -142,9 +146,18 @@ while true; do
         systemctl --no-block default
         exit 0
       fi
-      systemctl restart --no-block display-manager.service
-      chvt 1 2>/dev/null || true
-      sleep 5
+      # reset-failed first: a start-limit-hit state would refuse the restart.
+      systemctl reset-failed display-manager.service
+      timeout 60 systemctl restart display-manager.service
+      sleep "${BASS_BOOTREPORT_WAIT:-4}"
+      if systemctl is-active --quiet display-manager.service; then
+        chvt 1 2>/dev/null || true
+        exit 0
+      fi
+      # Still down: never leave tty1 dead, come back to the report.
+      chvt "${tty#tty}" 2>/dev/null || true
+      printf '\nThe login screen did not start.\n'
+      sleep 2
       ;;
     3)
       if [[ "$mode" == emergency ]]; then

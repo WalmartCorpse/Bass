@@ -33,6 +33,8 @@ package() {
   install -Dm755 "$src/libexec/bass-bootreport" "$pkgdir/usr/lib/bass/bass-bootreport"
   install -Dm644 "$src/systemd/bass-bootreport@.service" \
     "$pkgdir/usr/lib/systemd/system/bass-bootreport@.service"
+  install -Dm644 "$src/systemd/bass-boot-session-ok.service" \
+    "$pkgdir/usr/lib/systemd/user/bass-boot-session-ok.service"
   install -Dm644 "$src/systemd/80-bass.preset" \
     "$pkgdir/usr/lib/systemd/system-preset/80-bass.preset"
   install -Dm644 "$src/systemd/80-bass-user.preset" \
