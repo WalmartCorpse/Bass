@@ -56,3 +56,5 @@ obs/recordEncoder.json /etc/skel/.config/obs-studio/basic/profiles/Bass/recordEn
 obs/streamEncoder.json /etc/skel/.config/obs-studio/basic/profiles/Bass/streamEncoder.json 644
 obs/Bass.json /etc/skel/.config/obs-studio/basic/scenes/Bass.json 644
 modprobe/bass-it87.conf /usr/lib/modprobe.d/bass-it87.conf 644
+systemd-user/bass-clean-reminder.service /usr/lib/systemd/user/bass-clean-reminder.service 644
+systemd-user/bass-clean-reminder.timer /usr/lib/systemd/user/bass-clean-reminder.timer 644

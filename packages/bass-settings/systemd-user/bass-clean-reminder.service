@@ -1,0 +1,8 @@
+[Unit]
+Description=Bass monthly cleanup check (only reports; deletes nothing)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bass clean check --notify
+Nice=19
+IOSchedulingClass=idle
