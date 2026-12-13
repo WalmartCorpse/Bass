@@ -28,9 +28,9 @@ depends=(
   # backups, apps, tools
   'restic' 'flatpak' 'paru'
   # controllers
-  'bluez' 'bluez-utils' 'joycond' 'steam-devices'
+  'bluez' 'bluez-utils' 'joycond-git' 'steam-devices'
   # boot report QR + GUIs
-  'qrencode' 'python-pyside6'
+  'qrencode' 'pyside6'
   # Bass packages
   'bass-cli' 'bass-settings' 'bass-branding' 'bass-controlcenter' 'bass-welcome'
 )
