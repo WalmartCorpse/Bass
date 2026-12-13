@@ -36,6 +36,7 @@ BASS_ROOT_ACTIONS=(
   kernel-lsm
   boot-ok
   rescue
+  limine-rehash
 )
 
 if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
@@ -300,14 +301,37 @@ _limine_efi_signed_check() {
   ((found && !bad))
 }
 
+# What limine-update runs after it saves limine.conf (as root, no pkexec).
+_LIMINE_AFTER_SAVE='"/usr/lib/bass/bass-root limine-rehash"'
+
+# limine-rehash: after limine-update rewrote limine.conf, put the BLAKE2 hash
+# back on the wallpaper, then enroll the config hash into the Limine EFI file.
+# The Secure Boot hash check would otherwise fail at the next boot.
+do_limine_rehash() {
+  local conf rc=0
+  if conf="$(_limine_conf)"; then
+    _limine_hash_check "$conf" || rc=$?
+    ((rc == 0 || rc == 10)) || return 1
+  fi
+  limine-enroll-config
+}
+
 # _limine_finish: the Limine half of setup (also the resume path).
 _limine_finish() {
-  local conf rc
+  local conf rc=0
   _limine_set ENABLE_ENROLL_LIMINE_CONFIG yes || _sb_fail "could not update /etc/default/limine"
   _limine_set COMMANDS_BEFORE_SAVE '"limine-reset-enroll"' strict ||
     _sb_fail "/etc/default/limine already has a different COMMANDS_BEFORE_SAVE; not overwriting it"
-  _limine_set COMMANDS_AFTER_SAVE '"limine-enroll-config"' strict ||
-    _sb_fail "/etc/default/limine already has a different COMMANDS_AFTER_SAVE; not overwriting it"
+  # limine-update regenerates limine.conf and drops the wallpaper hash, so the
+  # after-save command re-hashes it before enrolling (action limine-rehash).
+  # An older Bass wrote plain limine-enroll-config here; that is upgraded.
+  rc=0
+  _limine_set COMMANDS_AFTER_SAVE "$_LIMINE_AFTER_SAVE" strict || rc=$?
+  if ((rc == 2)) && grep -qx 'COMMANDS_AFTER_SAVE="limine-enroll-config"' "$(bass_path /etc/default/limine)"; then
+    rc=0
+    _limine_set COMMANDS_AFTER_SAVE "$_LIMINE_AFTER_SAVE" || rc=1
+  fi
+  ((rc == 0)) || _sb_fail "/etc/default/limine already has a different COMMANDS_AFTER_SAVE; not overwriting it"
   limine-enroll-config || _sb_fail "limine-enroll-config failed"
   limine-update || _sb_fail "limine-update failed"
   conf="$(_limine_conf)" || _sb_fail "limine.conf not found"
@@ -441,5 +465,6 @@ case "$action" in
   kernel-lsm) do_kernel_lsm; exit 0 ;;
   boot-ok) do_boot_ok; exit $? ;;
   rescue) do_rescue "$@"; exit $? ;;
+  limine-rehash) do_limine_rehash; exit $? ;;
 esac
 exit 2

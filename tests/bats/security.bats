@@ -250,7 +250,7 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   f="$BASS_ROOT/etc/default/limine"
   grep -qx 'ENABLE_ENROLL_LIMINE_CONFIG=yes' "$f"
   grep -qx 'COMMANDS_BEFORE_SAVE="limine-reset-enroll"' "$f"
-  grep -qx 'COMMANDS_AFTER_SAVE="limine-enroll-config"' "$f"
+  grep -qx 'COMMANDS_AFTER_SAVE="/usr/lib/bass/bass-root limine-rehash"' "$f"
   grep -qx 'KERNEL_CMDLINE\[default\]="root=UUID=x"' "$f"
   [ "$(grep -c '^ENABLE_ENROLL_LIMINE_CONFIG=' "$f")" -eq 1 ]
   [ "$(stat -c %a "$f")" = 640 ]
@@ -271,6 +271,40 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
   [[ "$output" == *"Do NOT turn Secure Boot on"* ]]
   grep -qx 'COMMANDS_AFTER_SAVE="my-own-thing"' "$BASS_ROOT/etc/default/limine"
   [ -z "$(ls "$BASS_ROOT/etc/default" | grep -v '^limine$')" ]
+  ! grep -qx 'limine-enroll-config' "$BASS_TEST_LOG" || false
+}
+
+@test "secureboot-setup upgrades the old plain limine-enroll-config after-save command" {
+  full_setup
+  mkdir -p "$BASS_ROOT/etc/default"
+  echo 'COMMANDS_AFTER_SAVE="limine-enroll-config"' >"$BASS_ROOT/etc/default/limine"
+  run "$BASS" security secureboot-setup
+  [ "$status" -eq 0 ]
+  grep -qx 'COMMANDS_AFTER_SAVE="/usr/lib/bass/bass-root limine-rehash"' "$BASS_ROOT/etc/default/limine"
+  [ "$(grep -c '^COMMANDS_AFTER_SAVE=' "$BASS_ROOT/etc/default/limine")" -eq 1 ]
+}
+
+@test "limine-rehash (run by limine-update after it regenerates limine.conf) restores the wallpaper hash and re-enrolls" {
+  full_setup
+  sed -i 's|^wallpaper: .*|wallpaper: boot():/limine-splash.png|' "$BASS_ROOT/boot/limine.conf"
+  want="$(b2sum "$BASS_ROOT/boot/limine-splash.png" | cut -d' ' -f1)"
+  : >"$BASS_TEST_LOG"
+  run "$ROOTHELPER" limine-rehash
+  [ "$status" -eq 0 ]
+  grep -qx "wallpaper: boot():/limine-splash.png#$want" "$BASS_ROOT/boot/limine.conf"
+  assert_called "limine-enroll-config"
+}
+
+@test "limine-rehash still enrolls when nothing needed hashing, and fails if a path has no hash" {
+  full_setup
+  : >"$BASS_TEST_LOG"
+  run "$ROOTHELPER" limine-rehash
+  [ "$status" -eq 0 ]
+  assert_called "limine-enroll-config"
+  sed -i 's|^\(    module_path: .*\)#.*$|\1|' "$BASS_ROOT/boot/limine.conf"
+  : >"$BASS_TEST_LOG"
+  run "$ROOTHELPER" limine-rehash
+  [ "$status" -eq 1 ]
   ! grep -qx 'limine-enroll-config' "$BASS_TEST_LOG" || false
 }
 
