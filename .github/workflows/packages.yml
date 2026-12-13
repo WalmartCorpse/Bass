@@ -54,11 +54,20 @@ jobs:
 
       # Build output goes to the sign job as an artifact. The build job (which
       # runs untrusted PKGBUILDs as a user with sudo) never sees any secret.
+      # Package file names can contain ':' (epoch, e.g. proton-ge-custom-bin-1:...),
+      # which upload-artifact refuses, so the packages travel as one tar.
+      # scripts/ci-iso-job.sh and the sign job unpack it.
+      - name: Pack built packages
+        run: |
+          cd out
+          tar -cf ../bass-packages.tar ./*.pkg.tar.zst
+          tar -tf ../bass-packages.tar
+
       - name: Upload built packages
         uses: actions/upload-artifact@v4
         with:
           name: bass-packages
-          path: out/*.pkg.tar.zst
+          path: bass-packages.tar
           if-no-files-found: error
 
   # Signs and publishes. Separate job = fresh container and fresh checkout, so
@@ -93,6 +102,10 @@ jobs:
           name: bass-packages
           path: out
 
+      - name: Unpack packages
+        if: env.HAS_SIGNING_KEY == 'true'
+        run: tar -C out -xf out/bass-packages.tar && rm out/bass-packages.tar
+
       - name: Sign packages and create repo database
         if: env.HAS_SIGNING_KEY == 'true'
         env:
@@ -110,6 +123,9 @@ jobs:
           gh release view repo >/dev/null 2>&1 || gh release create repo --title "Bass package repo" --notes "Signed pacman repo. Do not edit."
           # packages and their signatures first, database last, so the db never
           # points at a package that is not uploaded yet
+          # Known gap: GitHub renames ':' in asset names (epoch packages such as
+          # proton-ge-custom-bin-1:...), so those need a rename + repo-add
+          # before the release repo is switched on.
           gh release upload repo --clobber ./*.pkg.tar.zst ./*.pkg.tar.zst.sig
           gh release upload repo --clobber \
             bass.db bass.db.tar.zst bass.db.tar.zst.sig bass.db.sig \

@@ -302,3 +302,19 @@ fake_vm() {
   grep -q "iso_version=\"$v\"" "$BASS_REPO_DIR/iso/profiledef.sh"
   grep -q "BASS_VERSION=\"$v\"" "$BASS_REPO_DIR/packages/bass-cli/lib/common.sh"
 }
+
+@test "workflow: packages travel as one tar (epoch ':' in file names breaks upload-artifact)" {
+  run py '
+import sys, yaml
+w = yaml.safe_load(open(sys.argv[1]))
+b = w["jobs"]["build"]["steps"]
+up = [s for s in b if s.get("uses", "").startswith("actions/upload-artifact")][0]
+assert up["with"]["path"] == "bass-packages.tar", up
+pack = [s for s in b if "tar -cf ../bass-packages.tar" in s.get("run", "")]
+assert pack and b.index(pack[0]) < b.index(up)
+sp = w["jobs"]["sign-publish"]["steps"]
+assert any("tar -C out -xf out/bass-packages.tar" in s.get("run", "") for s in sp)
+' "$WF"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -q 'tar -C "$pkgs" -xf "$pkgs/bass-packages.tar"' "$BASS_REPO_DIR/scripts/ci-iso-job.sh"
+}

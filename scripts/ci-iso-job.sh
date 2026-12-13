@@ -4,9 +4,11 @@
 # container (mkarchiso chroots and mounts), from the repo root:
 #   CI:    the `iso` job in .github/workflows/packages.yml (docker)
 #   local: build-iso.sh (podman)
-# <packages-dir> holds the Bass *.pkg.tar.zst files from the packages build
-# (the `bass-packages` artifact of the same run). They become the local
-# build-time repo [bass] at file:///srv/bass-repo (see iso/pacman.conf).
+# <packages-dir> holds the Bass *.pkg.tar.zst files from the packages build,
+# or bass-packages.tar (the `bass-packages` artifact of the same run: package
+# file names can contain ':' (an epoch, e.g. proton-ge-custom-bin-1:...),
+# which upload-artifact refuses, so CI ships them in one tar). They become the
+# local build-time repo [bass] at file:///srv/bass-repo (see iso/pacman.conf).
 # Output: <out-dir>/bass-1.1-x86_64.iso and bass-1.1-x86_64.iso.sha256.
 set -euo pipefail
 
@@ -14,6 +16,11 @@ pkgs="${1:?usage: ci-iso-job.sh <packages-dir> <out-dir> [work-dir]}"
 out="${2:?usage: ci-iso-job.sh <packages-dir> <out-dir> [work-dir]}"
 work="${3:-/tmp/bass-iso-work}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+if [[ -f "$pkgs/bass-packages.tar" ]]; then
+  tar -C "$pkgs" -xf "$pkgs/bass-packages.tar"
+  rm -f "$pkgs/bass-packages.tar"
+fi
 
 shopt -s nullglob
 files=("$pkgs"/*.pkg.tar.zst)

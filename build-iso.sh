@@ -4,7 +4,8 @@
 # same way CI does:
 #   1. packages: scripts/ci-build-job.sh in an archlinux container (tests +
 #      every PKGBUILD) -> out/*.pkg.tar.zst. Skipped with --packages DIR
-#      (e.g. the unzipped `bass-packages` artifact from GitHub Actions).
+#      (e.g. the unzipped `bass-packages` artifact from GitHub Actions; its
+#      bass-packages.tar is unpacked automatically).
 #   2. ISO: scripts/ci-iso-job.sh in a PRIVILEGED archlinux container
 #      (mkarchiso needs chroot and mounts).
 # Runs as root (re-runs itself with sudo). Works on a copy of the git-tracked
