@@ -1,11 +1,13 @@
 name: packages
 
-# Builds every package dir (packages/aur/* and packages/bass-*), runs the tests,
-# and publishes the signed pacman repo "bass" to the `repo` release:
+# Builds every package dir (packages/aur/* and packages/bass-*) and runs the
+# tests in the `build` job, which never sees a secret. The separate
+# `sign-publish` job (fresh container, fresh checkout, push to main only) signs
+# and publishes the pacman repo "bass" to the `repo` release:
 #   https://github.com/WalmartCorpse/bass/releases/download/repo/
-# Publishing only happens on push to main, and only when the BASS_SIGNING_KEY secret exists. Without it the
-# packages are uploaded as a workflow artifact and nothing is published, so no
-# unsigned package is ever released.
+# It only publishes when the BASS_SIGNING_KEY secret exists; otherwise the
+# unsigned packages stay as the build job's workflow artifact and nothing is
+# released, so no unsigned package is ever published.
 
 on:
   push:
@@ -14,7 +16,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 # One global group: only one run at a time, so release uploads never interleave.
 concurrency:
@@ -26,8 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: archlinux:latest
-    env:
-      HAS_SIGNING_KEY: ${{ secrets.BASS_SIGNING_KEY != '' }}
+    permissions:
+      contents: read
     steps:
       - name: Base tools
         run: |
@@ -99,24 +101,53 @@ jobs:
       - name: Build packages
         run: scripts/ci-build.sh "$GITHUB_WORKSPACE/out"
 
+      # Build output goes to the sign job as an artifact. The build job (which
+      # runs untrusted PKGBUILDs as a user with sudo) never sees any secret.
+      - name: Upload built packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: bass-packages
+          path: out/*.pkg.tar.zst
+          if-no-files-found: error
+
+  # Signs and publishes. Separate job = fresh container and fresh checkout, so
+  # nothing the build job did to its filesystem can run here. Only this job
+  # gets the signing secret. Runs only on push to main (never PRs or bass-1.0),
+  # and only publishes when BASS_SIGNING_KEY exists: otherwise the unsigned
+  # packages stay as the build job's artifact and nothing is released.
+  sign-publish:
+    needs: build
+    permissions:
+      contents: write
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    env:
+      HAS_SIGNING_KEY: ${{ secrets.BASS_SIGNING_KEY != '' }}
+    steps:
+      - name: Tools
+        if: env.HAS_SIGNING_KEY == 'true'
+        run: pacman -Syu --noconfirm --needed git gnupg github-cli
+
+      - uses: actions/checkout@v4
+        if: env.HAS_SIGNING_KEY == 'true'
+
+      - uses: actions/download-artifact@v4
+        if: env.HAS_SIGNING_KEY == 'true'
+        with:
+          name: bass-packages
+          path: out
+
       - name: Sign packages and create repo database
-        # Runs after all build code is done; the key never exists while
-        # makepkg runs.
         if: env.HAS_SIGNING_KEY == 'true'
         env:
           BASS_SIGNING_KEY: ${{ secrets.BASS_SIGNING_KEY }}
           BASS_SIGNING_KEY_ID: ${{ secrets.BASS_SIGNING_KEY_ID }}
         run: scripts/ci-sign.sh "$GITHUB_WORKSPACE/out"
 
-      - name: Upload packages as artifact (unsigned builds are never published)
-        if: env.HAS_SIGNING_KEY != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: bass-packages-unsigned
-          path: out/*.pkg.tar.zst
-
       - name: Publish to the repo release
-        if: env.HAS_SIGNING_KEY == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: env.HAS_SIGNING_KEY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
