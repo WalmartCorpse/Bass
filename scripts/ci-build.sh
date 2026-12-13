@@ -32,6 +32,11 @@ cleanup_after_build() {
   df -h /
 }
 
+# Packages whose failure is only a warning (upstream checksum churn, etc.).
+# curseforge-bin: upstream serves an unversioned download, so the mirrored
+# sha256 goes stale; bass-meta lists it as optdepends until that is fixed.
+allow_fail=(curseforge-bin)
+
 local_repo_ready=0
 shopt -s nullglob
 pending=()
@@ -77,9 +82,24 @@ while [ ${#pending[@]} -gt 0 ]; do
     fi
   done
   if [ ${#failed[@]} -gt 0 ] && [ "$built_any" -eq 0 ]; then
-    echo "no progress; these packages could not be built:" >&2
-    printf '  %s\n' "${failed[@]}" >&2
-    exit 1
+    # No progress. Packages on the allow-to-fail list only produce a warning;
+    # any other failure is fatal.
+    fatal=()
+    for d in "${failed[@]}"; do
+      name=$(basename "$d")
+      if [[ " ${allow_fail[*]} " == *" $name "* ]]; then
+        echo "WARNING: $name could not be built and is on the allow-to-fail list; continuing without it" >&2
+        echo "::warning::$name could not be built (allowed to fail)"
+      else
+        fatal+=("$d")
+      fi
+    done
+    if [ ${#fatal[@]} -gt 0 ]; then
+      echo "no progress; these packages could not be built:" >&2
+      printf '  %s\n' "${fatal[@]}" >&2
+      exit 1
+    fi
+    break
   fi
   pending=("${failed[@]}")
 done

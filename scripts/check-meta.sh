@@ -9,11 +9,12 @@ required=(
   cachyos-settings   linux-cachyos linux-cachyos-nvidia-open nvidia-utils lib32-nvidia-utils
   plasma-meta sddm konsole yakuake zsh steam vesktop wine-staging winetricks
   proton-ge-custom protonup-qt mangohud gamemode gamescope easyeffects
-  goxlr-utility goxlr-utility-ui curseforge-bin grimoire-bin snapper snap-pac
+  goxlr-utility goxlr-utility-ui grimoire-bin snapper snap-pac
   limine limine-snapper-sync sbctl firewalld apparmor restic flatpak paru
   linux-firmware bluez bluez-utils joycond-git steam-devices qrencode pyside6
   bass-cli bass-settings bass-branding
 )
+# curseforge-bin is an optdepends of bass-meta until upstream checksums are fixed.
 # TODO(Task 14): add bass-controlcenter bass-welcome back to required (they are
 # optdepends of bass-meta until their packages exist).
 banned_exact=(sober overwolf yabridge)

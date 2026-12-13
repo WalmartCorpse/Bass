@@ -37,3 +37,9 @@ setup() {
   [[ "$deps" != *bass-welcome* ]]
   grep -q 'TODO(Task 14)' "$META"
 }
+
+@test "curseforge-bin is optional until upstream checksums are fixed" {
+  grep -qE "^  'curseforge-bin: " "$META"
+  deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
+  [[ "$deps" != *curseforge-bin* ]]
+}
