@@ -84,8 +84,9 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   [ "$status" -eq 2 ]
 }
 
-@test "bass-root pins PATH and umask" {
-  grep -q '^PATH=/usr/bin:/usr/sbin' "$ROOTHELPER"
+@test "bass-root pins PATH (only when BASS_ROOT is unset) and umask" {
+  grep -q '^  PATH=/usr/bin:/usr/sbin' "$ROOTHELPER"
+  grep -q '^if \[\[ -z "${BASS_ROOT:-}" \]\]' "$ROOTHELPER"
   grep -q '^umask 022' "$ROOTHELPER"
 }
 

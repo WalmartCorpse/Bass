@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# bass boost on|off|status [--json] - Bass Boost, one toggle for max gaming perf.
+# shellcheck shell=bash
+#
+# Design (spec: "Bass Boost"). Work is split by who can reach what:
+#
+#  Root half (bass-root boost-on / boost-off, via pkexec):
+#   - Power profile: powerprofilesctl set performance / balanced. This is what
+#     moves the CPU governor to performance on CachyOS (power-profiles-daemon).
+#   - NVIDIA "prefer maximum performance": nvidia-settings' PowerMizer
+#     attribute needs an X server and does not work on Wayland, so we do not
+#     use it. Instead we lock the GPU graphics clock to its highest supported
+#     value with `nvidia-smi -lgc max,max` (needs root, no display server) and
+#     undo it with `nvidia-smi -rgc`. Only undone if we locked it.
+#   - State: /run/bass/boost (tmpfs, so a reboot or crash comes back "off").
+#
+#  User half (this file, runs in the user's session; root can't reach it):
+#   - GameMode "system hold": `gamemoded -r` registers only the calling process
+#     and drops when that process exits, so it cannot hold GameMode on. We run
+#     a holder instead: `gamemoderun sleep infinity` (gamemoderun execs sleep
+#     with libgamemodeauto preloaded, which registers it with gamemoded). Its
+#     PID is kept in $XDG_RUNTIME_DIR/bass/boost-gamemode.pid and killed on
+#     off, only if /proc says that PID is still a `sleep`.
+#   - Paused units: user units in BOOST_PAUSE (default bass-backup.timer) are
+#     stopped with `systemctl --user stop` if active. Those actually stopped
+#     are recorded in $XDG_RUNTIME_DIR/bass/boost-paused; off restarts only
+#     those, so off with no record is a clean no-op restore.
+#   - KDE effect reduction: set AnimationDurationFactor=0 in kdeglobals
+#     (instant animations; works on Wayland) and tell KWin to reconfigure via
+#     qdbus6. The previous value is saved in boost-kde-prev and restored (or
+#     the key deleted if it was unset).
+#
+# Every mechanism is idempotent and skipped with a note if its tool is
+# missing. bass_boost_is_on is safe to call from other modules that source
+# this file.
+
+# bass_boost_is_on: exit 0 if Bass Boost is on, 1 otherwise.
+bass_boost_is_on() {
+  [[ "$(bass_state_get boost)" == "on" ]]
+}
+
+_boost_note() { echo "bass boost: $*" >&2; }
+
+# _boost_rt: user runtime dir for boost files.
+_boost_rt() {
+  bass_path "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bass"
+}
+
+_boost_pause_list() {
+  local l="${BASS_BOOST_PAUSE:-}"
+  [[ -n "$l" ]] || l="$(bass_conf_get BOOST_PAUSE)"
+  printf '%s\n' "${l:-bass-backup.timer}"
+}
+
+_boost_pause_on() {
+  local rt u list
+  rt="$(_boost_rt)"
+  mkdir -p "$rt"
+  if ! command -v systemctl >/dev/null 2>&1; then
+    _boost_note "systemctl not found, skipping paused units"
+    return 0
+  fi
+  read -r -a list <<<"$(_boost_pause_list)"
+  for u in "${list[@]}"; do
+    [[ "$u" =~ ^[A-Za-z0-9@:._-]+$ ]] || continue
+    if systemctl --user is-active --quiet "$u"; then
+      systemctl --user stop "$u" || continue
+      grep -qxF -- "$u" "$rt/boost-paused" 2>/dev/null ||
+        printf '%s\n' "$u" >>"$rt/boost-paused"
+    fi
+  done
+}
+
+_boost_pause_off() {
+  local rt u
+  rt="$(_boost_rt)"
+  [[ -f "$rt/boost-paused" ]] || return 0
+  while IFS= read -r u; do
+    [[ "$u" =~ ^[A-Za-z0-9@:._-]+$ ]] || continue
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user start "$u" || _boost_note "could not restart $u"
+    fi
+  done <"$rt/boost-paused"
+  rm -f "$rt/boost-paused"
+}
+
+# _boost_holder_alive <pidfile>: 0 if it names a live `sleep` process.
+_boost_holder_alive() {
+  local pid
+  [[ -f "$1" ]] || return 1
+  pid="$(cat "$1")"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  [[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == "sleep" ]]
+}
+
+_boost_gamemode_on() {
+  local rt pf
+  rt="$(_boost_rt)"
+  pf="$rt/boost-gamemode.pid"
+  if ! command -v gamemoderun >/dev/null 2>&1; then
+    _boost_note "gamemoderun not found, skipping GameMode"
+    return 0
+  fi
+  _boost_holder_alive "$pf" && return 0
+  mkdir -p "$rt"
+  nohup gamemoderun sleep infinity >/dev/null 2>&1 &
+  printf '%s\n' "$!" >"$pf"
+  disown 2>/dev/null || true
+}
+
+_boost_gamemode_off() {
+  local pf
+  pf="$(_boost_rt)/boost-gamemode.pid"
+  if _boost_holder_alive "$pf"; then
+    kill "$(cat "$pf")" 2>/dev/null || true
+  fi
+  rm -f "$pf"
+}
+
+_boost_kde_on() {
+  local rt prev
+  rt="$(_boost_rt)"
+  if ! command -v kwriteconfig6 >/dev/null 2>&1; then
+    _boost_note "kwriteconfig6 not found, skipping KDE effects"
+    return 0
+  fi
+  mkdir -p "$rt"
+  if [[ ! -f "$rt/boost-kde-prev" ]]; then
+    prev=""
+    if command -v kreadconfig6 >/dev/null 2>&1; then
+      prev="$(kreadconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor)"
+    fi
+    printf '%s\n' "${prev:-unset}" >"$rt/boost-kde-prev"
+  fi
+  kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor 0
+  _boost_kde_reload
+}
+
+_boost_kde_off() {
+  local rt prev
+  rt="$(_boost_rt)"
+  [[ -f "$rt/boost-kde-prev" ]] || return 0
+  prev="$(cat "$rt/boost-kde-prev")"
+  if command -v kwriteconfig6 >/dev/null 2>&1; then
+    if [[ "$prev" == "unset" ]]; then
+      kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --delete
+    else
+      kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor "$prev"
+    fi
+    _boost_kde_reload
+  fi
+  rm -f "$rt/boost-kde-prev"
+}
+
+_boost_kde_reload() {
+  if command -v qdbus6 >/dev/null 2>&1; then
+    qdbus6 org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+  fi
+}
+
+_boost_on() {
+  # Privileged half first: if auth is refused nothing user-side is touched.
+  bass_root boost-on || bass_die 1 "could not enable Bass Boost (privileged step failed)"
+  _boost_pause_on
+  _boost_gamemode_on
+  _boost_kde_on
+  echo "Bass Boost: on"
+}
+
+_boost_off() {
+  local rc=0
+  bass_root boost-off || rc=1
+  _boost_kde_off
+  _boost_gamemode_off
+  _boost_pause_off
+  if ((rc)); then
+    bass_die 1 "privileged part of Bass Boost off failed"
+  fi
+  echo "Bass Boost: off"
+}
+
+bass_boost_main() {
+  local action="" json=0 a
+  for a in "$@"; do
+    case "$a" in
+      --json) json=1 ;;
+      *) [[ -z "$action" ]] && action="$a" ;;
+    esac
+  done
+  case "$action" in
+    on) _boost_on ;;
+    off) _boost_off ;;
+    status)
+      if bass_boost_is_on; then
+        ((json)) && bass_json boost true || echo "Bass Boost: on"
+      else
+        ((json)) && bass_json boost false || echo "Bass Boost: off"
+      fi
+      ;;
+    *)
+      echo "Usage: bass boost on|off|status [--json]" >&2
+      return 2
+      ;;
+  esac
+}

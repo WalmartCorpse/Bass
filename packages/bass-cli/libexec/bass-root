@@ -8,11 +8,26 @@
 # it is never set, and pkexec strips the caller's environment anyway.
 set -u
 umask 022
-PATH=/usr/bin:/usr/sbin
+# Pin PATH in production. The test harness (BASS_ROOT set) keeps its stub PATH.
+if [[ -z "${BASS_ROOT:-}" ]]; then
+  PATH=/usr/bin:/usr/sbin
+fi
 export PATH
+
+# Shared helpers (bass_state_set, bass_path). BASS_LIB is honoured only under
+# the test harness; pkexec strips the environment in production anyway.
+if [[ -n "${BASS_ROOT:-}" ]]; then
+  # shellcheck disable=SC1091
+  . "${BASS_LIB:?}/common.sh" || exit 1
+else
+  # shellcheck disable=SC1091
+  . /usr/lib/bass/common.sh || exit 1
+fi
 
 BASS_ROOT_ACTIONS=(
   noop
+  boost-on
+  boost-off
 )
 
 if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
@@ -39,7 +54,49 @@ if ((!allowed)); then
   exit 2
 fi
 
+# note <msg>: tell the caller something was skipped (never an error).
+note() { echo "bass-root: $*" >&2; }
+
+# boost-on: system-wide half of Bass Boost (see lib/boost.sh for the design).
+do_boost_on() {
+  local max
+  if command -v powerprofilesctl >/dev/null 2>&1; then
+    powerprofilesctl set performance || note "could not set performance profile"
+  else
+    note "powerprofilesctl not found, skipping power profile"
+  fi
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    max="$(nvidia-smi --query-supported-clocks=gr --format=csv,noheader,nounits 2>/dev/null |
+      grep -E '^[0-9]+$' | sort -n | tail -n 1)"
+    if [[ -n "$max" ]] && nvidia-smi -lgc "$max,$max" >/dev/null 2>&1; then
+      bass_state_set boost-nvidia 1
+    else
+      note "could not lock NVIDIA clocks, skipping"
+    fi
+  else
+    note "nvidia-smi not found, skipping NVIDIA clocks"
+  fi
+  bass_state_set boost on
+}
+
+# boost-off: idempotent; safe with no state at all.
+do_boost_off() {
+  local d
+  if command -v powerprofilesctl >/dev/null 2>&1; then
+    powerprofilesctl set balanced || note "could not set balanced profile"
+  else
+    note "powerprofilesctl not found, skipping power profile"
+  fi
+  if [[ -n "$(bass_state_get boost-nvidia)" ]]; then
+    nvidia-smi -rgc >/dev/null 2>&1 || note "could not reset NVIDIA clocks"
+  fi
+  d="$(bass_path /run/bass)"
+  rm -f "$d/boost" "$d/boost-nvidia"
+}
+
 case "$action" in
   noop) exit 0 ;;
+  boost-on) do_boost_on; exit 0 ;;
+  boost-off) do_boost_off; exit 0 ;;
 esac
 exit 2

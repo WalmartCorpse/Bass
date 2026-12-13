@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Test stand-in for pkexec (set BASS_PKEXEC to this): runs the repo's
+# bass-root directly instead of /usr/lib/bass/bass-root. Logs the call.
+here="$(dirname "$(readlink -f "$0")")"
+printf 'pkexec-direct %s\n' "$*" >>"${BASS_TEST_LOG:-/dev/null}"
+shift # drop the /usr/lib/bass/bass-root path
+exec "$here/../../packages/bass-cli/libexec/bass-root" "$@"

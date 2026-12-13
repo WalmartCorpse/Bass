@@ -8,4 +8,15 @@ spaces, e.g. `systemctl status x`. `assert_called "<cmd> <args>"` matches that
 line exactly (whole line, fixed string).
 
 If `fixtures/<name>` exists (or `$BASS_STUB_FIXTURES/<name>`), its contents are
-printed on stdout. Stubs always exit 0.
+printed on stdout. Stubs exit 0 unless an `.rc` fixture says otherwise.
+
+Exit codes (optional): `fixtures/<name>.rc` makes the stub exit non-zero. One
+rule per line, `<rc> [glob]`; the first rule whose glob matches the call's
+arguments joined by spaces wins; no glob matches any call; no match = exit 0.
+Example: `3 --user is-active*` makes `systemctl --user is-active ...` exit 3.
+Point `BASS_STUB_FIXTURES` at a per-test dir to use this (it replaces the
+default fixtures dir, stdout fixtures included).
+
+`pkexec-direct` is a stand-in for pkexec (`BASS_PKEXEC=.../pkexec-direct`): it
+runs the repo's `libexec/bass-root` directly so user-side and root-side halves
+of a command both run under bats.
