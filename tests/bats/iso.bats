@@ -357,3 +357,11 @@ assert any("tar -C out -xf out/bass-packages.tar" in s.get("run", "") for s in s
   [ "$(tail -n 1 "$c")" = 'touch /etc/.updated /var/.updated' ]
   grep -q 'default=900' "$BASS_REPO_DIR/tests/iso/qemu_serial.py"
 }
+
+@test "systemd-firstboot is masked: its console prompt would stop the boot (live and installed)" {
+  local m="$BASS_REPO_DIR/iso/airootfs/etc/systemd/system/systemd-firstboot.service"
+  [ -L "$m" ]
+  [ "$(readlink "$m")" = /dev/null ]
+  # bass-prepare/bass-post must not unmask it on the installed system
+  ! grep -q 'systemd-firstboot' "$BASS_REPO_DIR/iso/airootfs/etc/calamares/bass/bass-prepare" "$BASS_REPO_DIR/iso/airootfs/etc/calamares/bass/bass-post"
+}
