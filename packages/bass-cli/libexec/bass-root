@@ -129,10 +129,24 @@ do_snapshot_create() {
 
 # --- security set -----------------------------------------------------------
 
-# _limine_set <KEY> <value>: make /etc/default/limine contain exactly one
-# active `KEY=value` line (replace in place, else append). The file is created
-# if absent; that is safe for these keys (it is only KERNEL_CMDLINE that must
-# never be set alone, see do_kernel_lsm).
+# _limine_commit <tmp>: atomically replace /etc/default/limine with <tmp>
+# (same directory, same mode as the old file), or remove <tmp> and fail.
+_limine_commit() {
+  local f
+  f="$(bass_path /etc/default/limine)"
+  if [[ -f "$f" ]]; then
+    chmod --reference="$f" "$1" || { rm -f "$1"; return 1; }
+  else
+    chmod 644 "$1" || { rm -f "$1"; return 1; }
+  fi
+  mv -f "$1" "$f" || { rm -f "$1"; return 1; }
+}
+
+# _limine_set <KEY> <value> [strict]: make /etc/default/limine contain exactly
+# one active `KEY=value` line (replace in place, else append). With "strict",
+# an existing active line with a different value is not replaced: return 2.
+# The file is created if absent; that is safe for these keys (it is only
+# KERNEL_CMDLINE that must never be set alone, see do_kernel_lsm).
 _limine_set() {
   local f tmp line found=0
   f="$(bass_path /etc/default/limine)"
@@ -141,6 +155,10 @@ _limine_set() {
   tmp="$(mktemp "${f}.XXXXXX")" || return 1
   while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "$line" == "$1="* ]]; then
+      if [[ "${3:-}" == strict && "$line" != "$1=$2" ]]; then
+        rm -f "$tmp"
+        return 2
+      fi
       ((found)) || printf '%s=%s\n' "$1" "$2" >>"$tmp"
       found=1
     else
@@ -148,7 +166,122 @@ _limine_set() {
     fi
   done <"$f"
   ((found)) || printf '%s=%s\n' "$1" "$2" >>"$tmp"
-  cat "$tmp" >"$f" && rm -f "$tmp"
+  _limine_commit "$tmp"
+}
+
+# _sb_fail <msg>: setup stopped part-way; Secure Boot must stay off.
+_sb_fail() {
+  echo "bass-root: $*" >&2
+  echo "bass-root: Secure Boot setup did not finish. Do NOT turn Secure Boot on yet. Run 'bass security secureboot-setup' again after fixing the problem above." >&2
+  exit 1
+}
+
+# _limine_conf: print the path of limine.conf (first that exists), else fail.
+_limine_conf() {
+  local p
+  for p in /boot/limine.conf /boot/efi/limine.conf /efi/limine.conf \
+    /boot/limine/limine.conf /boot/EFI/limine/limine.conf /efi/EFI/limine/limine.conf; do
+    if [[ -f "$(bass_path "$p")" ]]; then
+      bass_path "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# _limine_hash_check <conf>: every path:/module_path:/wallpaper: value needs a
+# #<128 hex> BLAKE2 suffix (Limine >= 11.2 with Secure Boot). A wallpaper
+# without one is hashed here (b2sum of the file next to limine.conf); returns 10
+# if it edited the file, 0 if all fine, 1 on a problem (message printed).
+_limine_hash_check() {
+  local conf="$1" dir tmp line pre key val file h edited=0 bad=0
+  dir="${conf%/*}"
+  tmp="$(mktemp "${conf}.XXXXXX")" || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^([[:space:]]*(path|module_path|wallpaper)[[:space:]]*:[[:space:]]*)(.*)$ ]]; then
+      pre="${BASH_REMATCH[1]}"
+      key="${BASH_REMATCH[2]}"
+      val="${BASH_REMATCH[3]}"
+      if [[ ! "$val" =~ \#[0-9a-fA-F]{128}$ ]]; then
+        if [[ "$key" == wallpaper && "$val" == *'boot():/'* ]]; then
+          file="$dir/${val#*boot\(\):/}"
+          if [[ -f "$file" ]] && h="$(b2sum "$file" | awk '{print $1}')" && [[ -n "$h" ]]; then
+            line="$pre$val#$h"
+            edited=1
+          else
+            echo "bass-root: cannot hash the wallpaper file for limine.conf: $val" >&2
+            bad=1
+          fi
+        else
+          echo "bass-root: limine.conf has no BLAKE2 hash on: $key: $val" >&2
+          bad=1
+        fi
+      fi
+    fi
+    printf '%s\n' "$line" >>"$tmp"
+  done <"$conf"
+  if ((bad)); then
+    rm -f "$tmp"
+    return 1
+  fi
+  if ((edited)); then
+    if ! { chmod --reference="$conf" "$tmp" && mv -f "$tmp" "$conf"; }; then
+      rm -f "$tmp"
+      return 1
+    fi
+    return 10
+  fi
+  rm -f "$tmp"
+  return 0
+}
+
+# _limine_efi_signed_check: every Limine EFI binary on the ESP (the Limine
+# directory and the EFI/BOOT/BOOTX64.EFI fallback) must be listed signed by
+# `sbctl verify`. Kernels are deliberately not looked at.
+_limine_efi_signed_check() {
+  local verify files=() esp f real found=0 bad=0
+  for esp in /boot /boot/efi /efi; do
+    while IFS= read -r f; do
+      files+=("$f")
+    done < <(find "$(bass_path "$esp")/EFI" -type f -iname '*.efi' 2>/dev/null |
+      grep -iE '/EFI/(limine[^/]*/|BOOT/BOOTX64\.EFI$)' || true)
+  done
+  if ((${#files[@]} == 0)); then
+    echo "bass-root: no Limine EFI file found on the boot partition" >&2
+    return 1
+  fi
+  verify="$(sbctl verify 2>/dev/null)" || true
+  for f in "${files[@]}"; do
+    real="${f#"${BASS_ROOT:-}"}"
+    if grep -qF -- "$real is signed" <<<"$verify"; then
+      found=1
+    else
+      echo "bass-root: not signed: $real" >&2
+      bad=1
+    fi
+  done
+  ((found && !bad))
+}
+
+# _limine_finish: the Limine half of setup (also the resume path).
+_limine_finish() {
+  local conf rc
+  _limine_set ENABLE_ENROLL_LIMINE_CONFIG yes || _sb_fail "could not update /etc/default/limine"
+  _limine_set COMMANDS_BEFORE_SAVE '"limine-reset-enroll"' strict ||
+    _sb_fail "/etc/default/limine already has a different COMMANDS_BEFORE_SAVE; not overwriting it"
+  _limine_set COMMANDS_AFTER_SAVE '"limine-enroll-config"' strict ||
+    _sb_fail "/etc/default/limine already has a different COMMANDS_AFTER_SAVE; not overwriting it"
+  limine-enroll-config || _sb_fail "limine-enroll-config failed"
+  limine-update || _sb_fail "limine-update failed"
+  conf="$(_limine_conf)" || _sb_fail "limine.conf not found"
+  rc=0
+  _limine_hash_check "$conf" || rc=$?
+  if ((rc == 10)); then
+    limine-enroll-config || _sb_fail "limine-enroll-config failed after hashing the wallpaper"
+  elif ((rc != 0)); then
+    _sb_fail "limine.conf is not ready for Secure Boot"
+  fi
+  _limine_efi_signed_check || _sb_fail "a Limine boot file is not signed"
 }
 
 # secureboot-setup: Secure Boot on Limine.
@@ -167,22 +300,27 @@ _limine_set() {
 #    every config change. limine-snapper-sync rewrites limine.conf for each
 #    snapshot, so it must reset and re-enroll around its save:
 #    COMMANDS_BEFORE_SAVE=limine-reset-enroll, COMMANDS_AFTER_SAVE=limine-enroll-config.
+# Recovery: enrolling the keys takes the firmware out of Setup Mode. If a later
+# Limine step fails, running again resumes at the Limine steps (keys-enrolled
+# marker) instead of being refused. Success is only reported after the Limine
+# EFI files verify as signed and limine.conf paths carry hashes.
 do_secureboot_setup() {
-  local st
-  st="$(sbctl status --json 2>/dev/null)" || st=""
-  if ! jq -e '.setup_mode == true' <<<"$st" >/dev/null 2>&1; then
+  local setup marker
+  marker="$(bass_path /var/lib/bass)/secureboot-keys-enrolled"
+  setup="$(bass_efivar_flag SetupMode)"
+  if [[ "$setup" == 1 ]]; then
+    if ! sbctl status --json 2>/dev/null | jq -e '.installed == true' >/dev/null 2>&1; then
+      sbctl create-keys || exit 1
+    fi
+    sbctl enroll-keys -m || exit 1
+    mkdir -p "${marker%/*}" && : >"$marker" || exit 1
+  elif [[ -f "$marker" ]]; then
+    note "keys are already enrolled; continuing with the Limine steps"
+  else
     echo "bass-root: the firmware is not in Setup Mode; clear the Secure Boot keys in the firmware settings first" >&2
     exit 3
   fi
-  if ! jq -e '.installed == true' <<<"$st" >/dev/null 2>&1; then
-    sbctl create-keys || exit 1
-  fi
-  sbctl enroll-keys -m || exit 1
-  _limine_set ENABLE_ENROLL_LIMINE_CONFIG yes || exit 1
-  _limine_set COMMANDS_BEFORE_SAVE '"limine-reset-enroll"' || exit 1
-  _limine_set COMMANDS_AFTER_SAVE '"limine-enroll-config"' || exit 1
-  limine-enroll-config || exit 1
-  limine-update || exit 1
+  _limine_finish
 }
 
 # kernel-lsm: add lsm=landlock,lockdown,yama,integrity,apparmor,bpf to the
@@ -194,33 +332,39 @@ do_secureboot_setup() {
 # append only after an existing KERNEL_CMDLINE[default] assignment; if there is
 # none, seed one from /etc/kernel/cmdline; if neither exists, refuse (exit 3).
 do_kernel_lsm() {
-  local f snip cmdline ck="" line
+  local f snip cmdline ck="" line tmp
   f="$(bass_path /etc/default/limine)"
   snip="$(bass_path /usr/share/bass/limine/bass-lsm.conf)"
   [[ -f "$snip" ]] || { echo "bass-root: $snip is missing" >&2; exit 1; }
   if [[ -f "$f" ]] && grep -q 'lsm=landlock,lockdown,yama,integrity,apparmor,bpf' "$f"; then
     return 0
   fi
+  tmp="$(mktemp "${f}.XXXXXX" 2>/dev/null)" || {
+    mkdir -p "${f%/*}" && tmp="$(mktemp "${f}.XXXXXX")" || exit 1
+  }
+  [[ -f "$f" ]] && cat "$f" >"$tmp"
   if [[ ! -f "$f" ]] || ! grep -q '^KERNEL_CMDLINE\[default\]' "$f"; then
     ck="$(bass_path /etc/kernel/cmdline)"
     if [[ ! -s "$ck" ]]; then
+      rm -f "$tmp"
       echo "bass-root: no kernel command line is set in /etc/default/limine or /etc/kernel/cmdline; refusing to create one that would replace the running parameters" >&2
       exit 3
     fi
     IFS= read -r cmdline <"$ck"
-    if [[ "$cmdline" == *[\"\$\`]* ]]; then
+    if [[ "$cmdline" == *[\"\$\`\\]* ]]; then
+      rm -f "$tmp"
       echo "bass-root: /etc/kernel/cmdline has characters I will not copy" >&2
       exit 1
     fi
-    mkdir -p "${f%/*}"
-    printf 'KERNEL_CMDLINE[default]="%s"\n' "$cmdline" >>"$f"
+    printf 'KERNEL_CMDLINE[default]="%s"\n' "$cmdline" >>"$tmp"
   fi
   {
     echo "# Bass: LSM list (AppArmor active)"
     while IFS= read -r line; do
       [[ -z "$line" || "$line" == \#* ]] || printf '%s\n' "$line"
     done <"$snip"
-  } >>"$f"
+  } >>"$tmp"
+  _limine_commit "$tmp" || exit 1
   limine-update || exit 1
 }
 

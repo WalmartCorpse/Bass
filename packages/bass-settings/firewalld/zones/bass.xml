@@ -6,6 +6,7 @@
   Steam ports (from firewalld's own service definitions): streaming
   27031-27036/udp and 27036-27037/tcp, LAN transfer 27040/tcp. The services
   are referenced by name so firewalld keeps the port lists current.
+  dhcpv6-client lets IPv6 address assignment work.
   Discord needs no inbound ports. Show Mode (MA3 networking) opens its own
   ports at runtime, not here.
 -->
@@ -14,4 +15,5 @@
   <description>Drops all incoming connections except Steam Remote Play and Steam LAN game transfer.</description>
   <service name="steam-streaming"/>
   <service name="steam-lan-transfer"/>
+  <service name="dhcpv6-client"/>
 </zone>

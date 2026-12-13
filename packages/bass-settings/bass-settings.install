@@ -1,14 +1,11 @@
+# shellcheck shell=bash
 post_install() {
   # firewalld.conf belongs to the firewalld package, so the default zone is set
   # with firewalld's own tool instead of shipping a competing file. Only on
-  # first install, so a later upgrade never undoes a zone the owner chose.
+  # first install (nothing runs on upgrade), so a later upgrade
+  # never undoes a zone or service choice the owner made.
   firewall-offline-cmd --set-default-zone=bass >/dev/null 2>&1 || true
   systemctl preset apparmor.service firewalld.service >/dev/null 2>&1 || true
   systemctl --global preset bass-update-reminder.timer >/dev/null 2>&1 || true
   sysctl --system >/dev/null 2>&1 || true
-}
-
-post_upgrade() {
-  systemctl preset apparmor.service firewalld.service >/dev/null 2>&1 || true
-  systemctl --global preset bass-update-reminder.timer >/dev/null 2>&1 || true
 }

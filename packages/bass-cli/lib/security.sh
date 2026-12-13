@@ -5,30 +5,15 @@
 # status: read-only, runs as the user. Every check degrades to false when its
 # tool is missing; status never fails (exit 0).
 #   firewall    firewall-cmd --state prints "running"
-#   secureboot  sbctl status --json: .secure_boot
-#   setup_mode  sbctl status --json: .setup_mode
-#   encryption  lsblk shows a LUKS ("crypt") device mounted at /
+#   secureboot  EFI variable SecureBoot (efivars, last byte; no tools needed)
+#   setup_mode  EFI variable SetupMode
+#   encryption  the device under / (findmnt) has a LUKS "crypt" layer (lsblk -s)
 #   apparmor    /sys/module/apparmor/parameters/enabled is Y
 #
 # secureboot-setup (Secure Boot on Limine; sources in bass-root):
 #  user side: checks only (sbctl present, booted with UEFI, firmware in Setup
 #  Mode) so the owner gets a plain message before any password prompt; the
 #  privileged steps run in bass-root, which re-checks Setup Mode itself.
-
-# _security_sbctl_json: print `sbctl status --json`, empty if unavailable.
-_security_sbctl_json() {
-  command -v sbctl >/dev/null 2>&1 || return 0
-  command -v jq >/dev/null 2>&1 || return 0
-  sbctl status --json 2>/dev/null || true
-}
-
-# _security_sb_field <json> <field>: print true/false (false when unknown).
-_security_sb_field() {
-  local v
-  [[ -n "$1" ]] || { echo false; return 0; }
-  v="$(jq -r --arg f "$2" '.[$f] // false | tostring' <<<"$1" 2>/dev/null)" || v=false
-  [[ "$v" == true ]] && echo true || echo false
-}
 
 _security_firewall() {
   local out
@@ -41,10 +26,16 @@ _security_firewall() {
 }
 
 _security_encryption() {
-  command -v lsblk >/dev/null 2>&1 || { echo false; return 0; }
-  # lines: "<type> <mountpoint> [<mountpoint>...]"; any crypt device with / mounted
-  if lsblk -rno TYPE,MOUNTPOINTS 2>/dev/null |
-    awk '$1 == "crypt" { for (i = 2; i <= NF; i++) if ($i == "/") found = 1 } END { exit !found }'; then
+  local src
+  if ! command -v findmnt >/dev/null 2>&1 || ! command -v lsblk >/dev/null 2>&1; then
+    echo false
+    return 0
+  fi
+  src="$(findmnt -nvo SOURCE / 2>/dev/null)" || { echo false; return 0; }
+  src="${src%%\[*}" # btrfs reports /dev/mapper/x[/@]
+  [[ -n "$src" ]] || { echo false; return 0; }
+  # lsblk -s lists the device and everything beneath it (LVM on LUKS too)
+  if lsblk -nso TYPE "$src" 2>/dev/null | grep -qx crypt; then
     echo true
   else
     echo false
@@ -57,12 +48,15 @@ _security_apparmor() {
   if [[ -r "$f" && "$(<"$f")" == Y ]]; then echo true; else echo false; fi
 }
 
+_security_flag_bool() {
+  [[ "$(bass_efivar_flag "$1")" == 1 ]] && echo true || echo false
+}
+
 _security_status() {
-  local json="$1" sb fw se sm enc aa
-  sb="$(_security_sbctl_json)"
+  local json="$1" fw se sm enc aa
   fw="$(_security_firewall)"
-  se="$(_security_sb_field "$sb" secure_boot)"
-  sm="$(_security_sb_field "$sb" setup_mode)"
+  se="$(_security_flag_bool SecureBoot)"
+  sm="$(_security_flag_bool SetupMode)"
   enc="$(_security_encryption)"
   aa="$(_security_apparmor)"
   if ((json)); then
@@ -74,16 +68,23 @@ _security_status() {
 }
 
 _security_secureboot_setup() {
-  local sb
+  local rc=0
   command -v sbctl >/dev/null 2>&1 || bass_die 3 "sbctl is not installed"
-  command -v jq >/dev/null 2>&1 || bass_die 3 "jq is not installed"
   [[ -d "$(bass_path /sys/firmware/efi)" ]] ||
     bass_die 3 "this computer did not start in UEFI mode, so Secure Boot cannot be set up"
-  sb="$(_security_sbctl_json)"
-  [[ "$(_security_sb_field "$sb" setup_mode)" == true ]] ||
+  # Setup Mode is off once the keys are enrolled; a marker from an earlier,
+  # unfinished run lets the owner resume without clearing the keys again.
+  if [[ "$(bass_efivar_flag SetupMode)" != 1 &&
+    ! -f "$(bass_path /var/lib/bass/secureboot-keys-enrolled)" ]]; then
     bass_die 3 "the firmware is not in Setup Mode. Restart into the firmware settings, clear the Secure Boot keys (Custom mode), start Bass again, then retry."
-  bass_root secureboot-setup || bass_die 1 "Secure Boot setup failed"
-  echo "Secure Boot keys are enrolled. Restart into the firmware settings and turn Secure Boot on."
+  fi
+  bass_root secureboot-setup || rc=$?
+  case "$rc" in
+    0) ;;
+    3) bass_die 3 "the firmware is not in Setup Mode. Restart into the firmware settings, clear the Secure Boot keys (Custom mode), start Bass again, then retry." ;;
+    *) bass_die 1 "Secure Boot setup did not finish. Do NOT turn Secure Boot on yet. Run this command again after fixing the problem above." ;;
+  esac
+  echo "Secure Boot is ready: the keys are enrolled and the boot files are signed. Restart into the firmware settings and turn Secure Boot on."
 }
 
 bass_security_main() {

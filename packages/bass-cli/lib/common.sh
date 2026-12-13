@@ -105,3 +105,16 @@ bass_conf_get() {
   done <"$f"
   return 0
 }
+
+# bass_efivar_flag <Name>: print 1 or 0 for a one-byte EFI global variable
+# (SecureBoot, SetupMode), read from efivars (4 attribute bytes + 1 data byte);
+# prints nothing if the variable is missing or unreadable. Needs no tools or
+# privileges, unlike `sbctl status`.
+bass_efivar_flag() {
+  local f b
+  f="$(bass_path "/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c")"
+  [[ -r "$f" && "$(stat -c %s "$f" 2>/dev/null)" == 5 ]] || return 0
+  b="$(tail -c1 "$f" | od -An -tu1 | tr -d ' ')"
+  [[ "$b" == 0 || "$b" == 1 ]] && printf '%s\n' "$b"
+  return 0
+}
