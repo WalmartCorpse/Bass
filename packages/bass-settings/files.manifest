@@ -20,3 +20,4 @@ wireplumber/wireplumber.conf.d/50-bass-goxlr-routing.conf /usr/share/wireplumber
 autostart/goxlr-utility.desktop /etc/xdg/autostart/goxlr-utility.desktop 644
 easyeffects/input/Bass-Neutral.json /etc/skel/.local/share/easyeffects/input/Bass-Neutral.json 644
 easyeffects/output/Bass-Neutral.json /etc/skel/.local/share/easyeffects/output/Bass-Neutral.json 644
+pipewire/pipewire-pulse.conf.d/50-bass-goxlr-routing.conf /usr/share/pipewire/pipewire-pulse.conf.d/50-bass-goxlr-routing.conf 644

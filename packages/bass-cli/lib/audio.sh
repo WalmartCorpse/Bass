@@ -26,7 +26,7 @@ _audio_goxlr_connected() {
 _audio_setting() {
   command -v pw-metadata >/dev/null 2>&1 || return 0
   pw-metadata -n settings 2>/dev/null |
-    sed -n "s/.*key:'$1' value:'\\([^']*\\)'.*/\\1/p" | tail -n1
+    sed -n "s/.*key:'${1//./[.]}' value:'\\([^']*\\)'.*/\\1/p" | tail -n1
   return 0
 }
 
