@@ -37,3 +37,4 @@ backup/excludes.txt /usr/share/bass/backup-excludes.txt 644
 systemd-user/bass-backup.service /usr/lib/systemd/user/bass-backup.service 644
 systemd-user/bass-backup.timer /usr/lib/systemd/user/bass-backup.timer 644
 applications/grandma3.desktop /usr/share/applications/grandma3.desktop 644
+networkmanager/conf.d/60-bass-dns.conf /usr/lib/NetworkManager/conf.d/60-bass-dns.conf 644

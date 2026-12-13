@@ -67,7 +67,7 @@ _net_status() {
   [[ "$speed" =~ ^[0-9]+$ ]] && ((speed >= _NET_MIN_MBPS)) && ok=true
   eee="$(_net_eee "$iface")"
   dns_line="$(_net_global dns)"
-  [[ "$(_net_global dnsovertls)" == yes ]] && dot=true
+  case "$(_net_global dnsovertls)" in yes | opportunistic) dot=true ;; esac
   if ((json)); then
     for s in $dns_line; do
       dns_json+="${dns_json:+,}$(_bass_json_str "$s")"

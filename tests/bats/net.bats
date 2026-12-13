@@ -26,7 +26,7 @@ nic() {
 link() { printf 'Settings for enp6s0:\n\tSpeed: %sMb/s\n\tDuplex: Full\n\tLink detected: yes\n' "$1" >"$FX/ethtool"; }
 dns_ok() {
   printf 'Global: 1.1.1.1#cloudflare-dns.com 9.9.9.9#dns.quad9.net\nLink 2 (enp6s0): 192.168.1.1\n' >"$FX/resolvectl.dns"
-  printf 'Global: yes\nLink 2 (enp6s0): no\n' >"$FX/resolvectl.dnsovertls"
+  printf 'Global: opportunistic\nLink 2 (enp6s0): no\n' >"$FX/resolvectl.dnsovertls"
 }
 manifest_dest() { awk -v s="$1" '$1==s {print $2}' "$SETTINGS/files.manifest"; }
 
@@ -162,6 +162,26 @@ manifest_dest() { awk -v s="$1" '$1==s {print $2}' "$SETTINGS/files.manifest"; }
   [ "$output" = '{"iface":"enp6s0","speed_mbps":1000,"speed_ok":true,"eee":false,"dns":["1.1.1.1#cloudflare-dns.com","9.9.9.9#dns.quad9.net"],"dot":true}' ]
   assert_called "ethtool enp6s0"
   assert_called "ethtool --show-eee enp6s0"
+}
+
+@test "DoT status treats strict yes as on too" {
+  nic enp6s0 1
+  link 1000
+  printf 'EEE settings for enp6s0:\n\tEEE status: disabled\n' >"$FX/ethtool.eee"
+  dns_ok
+  printf 'Global: yes\nLink 2 (enp6s0): no\n' >"$FX/resolvectl.dnsovertls"
+  run "$BASS" net status --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"dot":true}' ]]
+}
+
+@test "NetworkManager ignores DHCP/RA DNS so only the DoT resolvers are used, without duplicating CachyOS" {
+  f="$SETTINGS/networkmanager/conf.d/60-bass-dns.conf"
+  grep -qx '\[connection\]' "$f"
+  grep -qx 'ipv4.ignore-auto-dns=true' "$f"
+  grep -qx 'ipv6.ignore-auto-dns=true' "$f"
+  [ "$(manifest_dest networkmanager/conf.d/60-bass-dns.conf)" = /usr/lib/NetworkManager/conf.d/60-bass-dns.conf ]
+  ! grep -q 'ignore-auto-dns' "$FIXD/cachyos-settings-nm-dns.conf" || false
 }
 
 @test "speed 2500 is ok and eee enabled is reported" {
