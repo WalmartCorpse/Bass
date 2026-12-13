@@ -11,7 +11,7 @@ out.write(b"\x1b[2J\x1b[01;01HBdsDxe: loading Boot0001\r\n[  1.0] Linux version\
 out.flush()
 prelude = r'''
 cat() { if [ "$1" = /etc/os-release ]; then command cat "$FAKE_OSREL"; else command cat "$@"; fi; }
-bass() { echo "${FAKE_BASS_VERSION:-Bass 1.0}"; }
+bass() { echo "${FAKE_BASS_VERSION:-Bass 1.1}"; }
 systemctl() { [ "$1" = poweroff ] && exit 99; return 0; }
 dmesg() { :; }; stty() { :; }; flatpak() { :; }; lsmod() { :; }; uname() { echo 6.18-cachyos; }
 '''

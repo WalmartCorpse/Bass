@@ -15,8 +15,8 @@ strings:
     shortProductName:    Bass
     version:             1.0
     shortVersion:        1.0
-    versionedName:       Bass 1.0
-    shortVersionedName:  Bass 1.0
+    versionedName:       Bass 1.1
+    shortVersionedName:  Bass 1.1
     bootloaderEntryName: Bass
     productUrl:          https://github.com/WalmartCorpse/bass
     supportUrl:          https://github.com/WalmartCorpse/bass/issues

@@ -1,6 +1,6 @@
 # Maintainer: Bass <https://github.com/WalmartCorpse/bass>
 pkgname=bass-branding
-pkgver=1.0
+pkgver=1.1
 pkgrel=1
 pkgdesc='Bass branding: os-release hook, wallpapers, boot splash, login screen, panel layout, terminal, fastfetch'
 arch=('any')

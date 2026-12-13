@@ -1,6 +1,6 @@
 # Maintainer: Bass <https://github.com/WalmartCorpse/bass>
 pkgname=bass-cli
-pkgver=1.0
+pkgver=1.1
 pkgrel=1
 pkgdesc='Bass command-line tool, root helper and polkit policy'
 arch=('any')

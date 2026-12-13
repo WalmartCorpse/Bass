@@ -2,7 +2,7 @@
 # Bass CLI shared helpers. Sourced by bin/bass and by every module.
 # shellcheck shell=bash
 
-export BASS_VERSION="1.0"
+export BASS_VERSION="1.1"
 
 # bass_path <abs-path>: prefix with $BASS_ROOT (empty in production).
 bass_path() {
