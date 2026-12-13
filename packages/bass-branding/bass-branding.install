@@ -1,0 +1,19 @@
+# shellcheck shell=bash
+# Notes for the installer (Task 15):
+#  * Default login shell for new users is zsh. /etc/default/useradd belongs to
+#    `shadow`, so Bass does not edit it; Calamares' users module sets it
+#    (userShell: /usr/bin/zsh in users.conf).
+#  * Plymouth only shows if the initramfs has the `plymouth` hook and the kernel
+#    command line has `splash`.
+
+post_install() {
+  /usr/share/libalpm/scripts/bass-branding os-release || true
+  # Only on first install, so a later upgrade never undoes a theme the owner picked.
+  # plymouth-set-default-theme rewrites /etc/plymouth/plymouthd.conf (Plymouth has
+  # no drop-in directory); the initramfs is rebuilt by the installer / next kernel update.
+  plymouth-set-default-theme bass >/dev/null 2>&1 || true
+}
+
+post_upgrade() {
+  /usr/share/libalpm/scripts/bass-branding os-release || true
+}

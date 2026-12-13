@@ -1,0 +1,40 @@
+# Bass default zsh configuration (copied to new users from /etc/skel).
+# Edit freely: this is your file.
+
+# --- history -------------------------------------------------------------
+HISTFILE=~/.zsh_history
+HISTSIZE=10000
+SAVEHIST=10000
+setopt SHARE_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE
+
+# --- completion (includes the `bass` command's tab-completion) -----------
+autoload -Uz compinit && compinit
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'
+
+# --- keys ----------------------------------------------------------------
+bindkey -e
+bindkey '^[[H' beginning-of-line
+bindkey '^[[F' end-of-line
+bindkey '^[[3~' delete-char
+bindkey '^[[1;5C' forward-word
+bindkey '^[[1;5D' backward-word
+
+# --- prompt: folder + git branch -----------------------------------------
+autoload -Uz vcs_info
+precmd() { vcs_info }
+setopt PROMPT_SUBST
+zstyle ':vcs_info:git:*' formats ' (%b)'
+zstyle ':vcs_info:*' enable git
+PROMPT='%F{magenta}%~%f%F{cyan}${vcs_info_msg_0_}%f %(?.%F{green}.%F{red})%#%f '
+
+# --- niceties ------------------------------------------------------------
+alias ls='ls --color=auto'
+alias grep='grep --color=auto'
+alias ll='ls -lah'
+
+# --- plugins (syntax highlighting must be sourced last) ------------------
+[[ -r /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh ]] && \
+  source /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
+[[ -r /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && \
+  source /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh

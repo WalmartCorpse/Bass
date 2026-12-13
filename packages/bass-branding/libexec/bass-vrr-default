@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# bass-vrr-default: set adaptive sync (VRR) to "automatic" on every enabled
+# output, once, on the first Plasma login.
+#
+# Plasma 6 keeps VRR per output (vrrPolicy in ~/.config/kwinoutputconfig.json,
+# keyed by monitor), not in kwinrc, and KWin has no system-wide default for it,
+# so it is applied per user with kscreen-doctor. A marker file makes this run
+# once; later changes in System Settings are never overwritten.
+# Outputs that do not support VRR ignore the setting.
+set -u
+
+state="${XDG_STATE_HOME:-$HOME/.local/state}/bass"
+marker="$state/vrr-default-done"
+retries="${BASS_VRR_RETRIES:-20}"
+delay="${BASS_VRR_DELAY:-2}"
+
+[[ -e "$marker" ]] && exit 0
+
+outputs=""
+for ((i = 0; i < retries; i++)); do
+  if json="$(kscreen-doctor -j 2>/dev/null)" && [[ -n "$json" ]]; then
+    outputs="$(python3 -c '
+import json, sys
+for o in json.load(sys.stdin).get("outputs", []):
+    if o.get("enabled") and o.get("name"):
+        print(o["name"])
+' <<<"$json" 2>/dev/null)" && [[ -n "$outputs" ]] && break
+  fi
+  sleep "$delay"
+done
+
+# Screens were not ready: try again at the next login.
+[[ -n "$outputs" ]] || exit 0
+
+while IFS= read -r name; do
+  kscreen-doctor "output.${name}.vrrpolicy.automatic" >/dev/null 2>&1 || true
+done <<<"$outputs"
+
+mkdir -p "$state"
+: >"$marker"
+exit 0

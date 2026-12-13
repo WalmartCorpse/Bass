@@ -1,0 +1,12 @@
+[kdeglobals][General]
+ColorScheme=BreezeDark
+
+[kdeglobals][KDE]
+widgetStyle=Breeze
+
+[plasmarc][Theme]
+name=breeze-dark
+
+[kscreenlockerrc][Greeter][Wallpaper][org.kde.image][General]
+Image=file:///usr/share/wallpapers/Bass
+PreviewImage=file:///usr/share/wallpapers/Bass

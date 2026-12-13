@@ -1,0 +1,10 @@
+[Desktop Entry]
+DefaultProfile=Bass.profile
+
+[Shortcuts]
+toggle-window-state=F12
+
+[Window]
+Width=100
+Height=45
+KeepOpen=false

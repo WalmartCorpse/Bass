@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# bass-branding os-release
+#
+# /usr/lib/os-release (and the /etc/os-release symlink) belong to Arch's
+# `filesystem` package, so bass-branding cannot ship them without a file
+# conflict, and anything written there is replaced on the next filesystem
+# upgrade. CachyOS (cachyos-hooks) and EndeavourOS (eos-hooks) solve this the
+# same way: a PostTransaction pacman hook on `filesystem` that rewrites the file.
+# Bass keeps its copy in /usr/share/bass/os-release.
+#
+# BASS_BRANDING_ROOT is a test hook (empty in production).
+set -euo pipefail
+
+root="${BASS_BRANDING_ROOT:-}"
+
+apply_os_release() {
+  local src="$root/usr/share/bass/os-release"
+  local dst="$root/usr/lib/os-release"
+  local tmp
+  if [[ ! -r "$src" ]]; then
+    echo "bass-branding: $src not found" >&2
+    return 1
+  fi
+  tmp="$(mktemp "$dst.XXXXXX")"
+  # shellcheck disable=SC2064
+  trap "rm -f '$tmp'" EXIT
+  install -m644 "$src" "$tmp"
+  mv -f "$tmp" "$dst"
+  trap - EXIT
+  # /etc/os-release must stay a symlink to the real file
+  if [[ "$(readlink "$root/etc/os-release" 2>/dev/null || true)" != ../usr/lib/os-release ]]; then
+    ln -sfn ../usr/lib/os-release "$root/etc/os-release"
+  fi
+}
+
+case "${1:-}" in
+  os-release) apply_os_release ;;
+  *)
+    echo "usage: bass-branding os-release" >&2
+    exit 2
+    ;;
+esac

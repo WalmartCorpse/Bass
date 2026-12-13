@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = filesystem
+
+[Action]
+Description = Applying Bass os-release branding...
+When = PostTransaction
+Exec = /usr/share/libalpm/scripts/bass-branding os-release
+Depends = bass-branding

@@ -1,0 +1,39 @@
+# Bass Plymouth theme: dark background, centered logo that gently pulses.
+
+Window.SetBackgroundTopColor(0.027, 0.031, 0.055);
+Window.SetBackgroundBottomColor(0.051, 0.047, 0.094);
+
+# Logo, scaled to a fifth of the screen height (works on 21:9 and 16:9).
+logo_image = Image("logo.png");
+logo_size = Window.GetHeight() / 5;
+logo_image = logo_image.Scale(logo_size, logo_size);
+logo_sprite = Sprite(logo_image);
+logo_sprite.SetPosition(Window.GetX() + Window.GetWidth() / 2 - logo_size / 2,
+                        Window.GetY() + Window.GetHeight() / 2 - logo_size / 2,
+                        10);
+
+frame = 0;
+fun refresh_callback() {
+  frame++;
+  logo_sprite.SetOpacity(0.78 + 0.22 * Math.Sin(frame / 18.0));
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+# Disk-encryption password prompt (only shown if the system asks for one).
+prompt_sprite = Sprite();
+fun display_password_callback(prompt, bullets) {
+  text = prompt + ": ";
+  for (i = 0; i < bullets; i++)
+    text = text + "*";
+  prompt_image = Image.Text(text, 0.9, 0.9, 1.0);
+  prompt_sprite.SetImage(prompt_image);
+  prompt_sprite.SetPosition(Window.GetX() + Window.GetWidth() / 2 - prompt_image.GetWidth() / 2,
+                            Window.GetY() + Window.GetHeight() * 0.75,
+                            20);
+  prompt_sprite.SetOpacity(1);
+}
+fun display_normal_callback() {
+  prompt_sprite.SetOpacity(0);
+}
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+Plymouth.SetDisplayNormalFunction(display_normal_callback);

@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "Wallpaper/Images",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Bass"
+            }
+        ],
+        "Id": "Bass",
+        "License": "GPL-3.0-or-later",
+        "Name": "Bass"
+    }
+}

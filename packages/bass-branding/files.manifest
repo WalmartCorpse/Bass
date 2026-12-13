@@ -1,0 +1,32 @@
+# <source-relative-path> <install-absolute-path> <mode>
+# Every file under bass-branding (except PKGBUILD, bass-branding.install, this
+# manifest and tools/) must be listed; tests/bats/branding.bats checks it.
+# os-release is installed to /usr/share/bass and copied over /usr/lib/os-release
+# by the pacman hook, because Arch's filesystem package owns the real file.
+os-release /usr/share/bass/os-release 644
+libalpm/scripts/bass-branding /usr/share/libalpm/scripts/bass-branding 755
+libalpm/hooks/90-bass-os-release.hook /usr/share/libalpm/hooks/90-bass-os-release.hook 644
+logo/bass.svg /usr/share/icons/hicolor/scalable/apps/bass.svg 644
+wallpapers/metadata.json /usr/share/wallpapers/Bass/metadata.json 644
+wallpapers/bass-preview.png /usr/share/wallpapers/Bass/contents/screenshot.png 644
+wallpapers/bass-2560x1080.png /usr/share/wallpapers/Bass/contents/images/2560x1080.png 644
+wallpapers/bass-3440x1440.png /usr/share/wallpapers/Bass/contents/images/3440x1440.png 644
+wallpapers/bass-1920x1080.png /usr/share/wallpapers/Bass/contents/images/1920x1080.png 644
+plymouth/bass/bass.plymouth /usr/share/plymouth/themes/bass/bass.plymouth 644
+plymouth/bass/bass.script /usr/share/plymouth/themes/bass/bass.script 644
+plymouth/bass/logo.png /usr/share/plymouth/themes/bass/logo.png 644
+sddm/10-bass.conf /usr/lib/sddm/sddm.conf.d/10-bass.conf 644
+sddm/theme.conf.user /usr/share/sddm/themes/breeze/theme.conf.user 644
+look-and-feel/org.bass.desktop/metadata.json /usr/share/plasma/look-and-feel/org.bass.desktop/metadata.json 644
+look-and-feel/org.bass.desktop/contents/defaults /usr/share/plasma/look-and-feel/org.bass.desktop/contents/defaults 644
+look-and-feel/org.bass.desktop/contents/layouts/org.kde.plasma.desktop-layout.js /usr/share/plasma/look-and-feel/org.bass.desktop/contents/layouts/org.kde.plasma.desktop-layout.js 644
+xdg/kdeglobals /etc/xdg/kdeglobals 644
+xdg/konsolerc /etc/xdg/konsolerc 644
+konsole/Bass.colorscheme /usr/share/konsole/Bass.colorscheme 644
+konsole/Bass.profile /usr/share/konsole/Bass.profile 644
+yakuake/yakuakerc /etc/xdg/yakuakerc 644
+zsh/zshrc /etc/skel/.zshrc 644
+fastfetch/config.jsonc /etc/xdg/fastfetch/config.jsonc 644
+fastfetch/logo.txt /usr/share/bass/fastfetch/logo.txt 644
+libexec/bass-vrr-default /usr/lib/bass-branding/bass-vrr-default 755
+autostart/bass-vrr-default.desktop /etc/xdg/autostart/bass-vrr-default.desktop 644

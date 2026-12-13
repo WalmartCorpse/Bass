@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Bass"
+            }
+        ],
+        "Description": "Bass desktop: dark Breeze with a bottom panel for gaming",
+        "Id": "org.bass.desktop",
+        "License": "GPL-3.0-or-later",
+        "Name": "Bass",
+        "Version": "1.0",
+        "Website": "https://github.com/WalmartCorpse/bass"
+    }
+}

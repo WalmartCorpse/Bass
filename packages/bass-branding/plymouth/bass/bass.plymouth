@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Bass
+Description=Bass boot splash: speaker-cone logo on a dark background
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/bass
+ScriptFile=/usr/share/plymouth/themes/bass/bass.script

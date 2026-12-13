@@ -1,0 +1,381 @@
+load helpers
+
+setup() {
+  setup_bass_env
+  BR="$BASS_REPO_DIR/packages/bass-branding"
+  SETTINGS="$BASS_REPO_DIR/packages/bass-settings"
+  MAN="$BR/files.manifest"
+  LAYOUT="$BR/look-and-feel/org.bass.desktop/contents/layouts/org.kde.plasma.desktop-layout.js"
+  HARNESS="$BASS_REPO_DIR/tests/branding/layout-harness.js"
+}
+teardown() { teardown_bass_env; }
+
+manifest_dest() { awk -v s="$1" '$1==s {print $2}' "$MAN"; }
+manifest_src() { awk -v d="$1" '$2==d {print $1}' "$MAN"; }
+
+# ---- manifest ----------------------------------------------------------------
+
+@test "every manifest source exists and every branding file is listed" {
+  [ -f "$MAN" ]
+  listed="$(awk '!/^#/ && NF' "$MAN" | while read -r src dst mode; do
+    [ -n "$src" ] && [ -n "$dst" ] && [ -n "$mode" ] || { echo "bad line: $src $dst $mode" >&2; exit 1; }
+    [[ "$dst" == /* ]] || { echo "dst not absolute: $dst" >&2; exit 1; }
+    [[ "$mode" =~ ^[0-7]{3,4}$ ]] || { echo "bad mode: $mode" >&2; exit 1; }
+    [ -f "$BR/$src" ] || { echo "missing source: $src" >&2; exit 1; }
+    echo "$src"
+  done | LC_ALL=C sort)"
+  actual="$(cd "$BR" && find . -type f ! -name PKGBUILD ! -name files.manifest ! -name bass-branding.install ! -path './tools/*' | sed 's|^\./||' | LC_ALL=C sort)"
+  [ "$listed" = "$actual" ]
+}
+
+@test "manifest has no duplicate destinations" {
+  dup="$(awk '!/^#/ && NF {print $2}' "$MAN" | sort | uniq -d)"
+  [ -z "$dup" ]
+}
+
+@test "branding never ships files owned by Arch packages (os-release, useradd)" {
+  ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -qE '^(/etc/os-release|/usr/lib/os-release|/etc/default/useradd)$'
+}
+
+@test "PKGBUILD is arch=any, uses the manifest and depends on what the zshrc and hooks need" {
+  grep -q "^arch=('any')" "$BR/PKGBUILD"
+  grep -q 'files.manifest' "$BR/PKGBUILD"
+  for d in zsh zsh-autosuggestions zsh-syntax-highlighting plymouth fastfetch; do
+    grep -E "^depends=" "$BR/PKGBUILD" | grep -q "'$d'"
+  done
+}
+
+# ---- os-release --------------------------------------------------------------
+
+@test "os-release values match Global Constraints" {
+  f="$BR/os-release"
+  run bash -c 'set -a; . "$1"; echo "$NAME|$ID|$ID_LIKE|$PRETTY_NAME|$VERSION_ID|$HOME_URL|$LOGO"' _ "$f"
+  [ "$status" -eq 0 ]
+  [ "$output" = 'Bass|bass|cachyos arch|Bass 1.0|1.0|https://github.com/WalmartCorpse/bass|bass' ]
+  grep -qx 'NAME="Bass"' "$f"
+  grep -qx 'ID=bass' "$f"
+  grep -qx 'ID_LIKE="cachyos arch"' "$f"
+  grep -qx 'PRETTY_NAME="Bass 1.0"' "$f"
+  grep -qx 'VERSION_ID=1.0' "$f"
+}
+
+@test "os-release installs to /usr/share/bass and the hook script is wired" {
+  [ "$(manifest_dest os-release)" = /usr/share/bass/os-release ]
+  [ "$(manifest_dest libalpm/scripts/bass-branding)" = /usr/share/libalpm/scripts/bass-branding ]
+  [ "$(manifest_dest libalpm/hooks/90-bass-os-release.hook)" = /usr/share/libalpm/hooks/90-bass-os-release.hook ]
+}
+
+@test "pacman hook re-runs the script after filesystem installs and upgrades" {
+  h="$BR/libalpm/hooks/90-bass-os-release.hook"
+  grep -qx '\[Trigger\]' "$h"
+  grep -qx 'Operation = Install' "$h"
+  grep -qx 'Operation = Upgrade' "$h"
+  grep -qx 'Type = Package' "$h"
+  grep -qx 'Target = filesystem' "$h"
+  grep -qx 'When = PostTransaction' "$h"
+  grep -qx 'Exec = /usr/share/libalpm/scripts/bass-branding os-release' "$h"
+}
+
+make_arch_root() { # a fake root as Arch's filesystem package leaves it
+  mkdir -p "$BASS_ROOT/usr/lib" "$BASS_ROOT/usr/share/bass" "$BASS_ROOT/etc"
+  printf 'NAME="Arch Linux"\nID=arch\n' >"$BASS_ROOT/usr/lib/os-release"
+  ln -s ../usr/lib/os-release "$BASS_ROOT/etc/os-release"
+  cp "$BR/os-release" "$BASS_ROOT/usr/share/bass/os-release"
+}
+
+@test "branding script rewrites os-release after a filesystem upgrade" {
+  make_arch_root
+  run env BASS_BRANDING_ROOT="$BASS_ROOT" "$BR/libalpm/scripts/bass-branding" os-release
+  [ "$status" -eq 0 ]
+  cmp "$BR/os-release" "$BASS_ROOT/usr/lib/os-release"
+  [ -L "$BASS_ROOT/etc/os-release" ]
+  [ "$(readlink "$BASS_ROOT/etc/os-release")" = ../usr/lib/os-release ]
+  grep -qx 'ID=bass' "$BASS_ROOT/etc/os-release"
+  # filesystem upgrade puts Arch back; the hook fixes it again
+  printf 'NAME="Arch Linux"\nID=arch\n' >"$BASS_ROOT/usr/lib/os-release"
+  run env BASS_BRANDING_ROOT="$BASS_ROOT" "$BR/libalpm/scripts/bass-branding" os-release
+  [ "$status" -eq 0 ]
+  cmp "$BR/os-release" "$BASS_ROOT/usr/lib/os-release"
+  # no temp files left behind
+  [ "$(ls "$BASS_ROOT/usr/lib")" = os-release ]
+}
+
+@test "branding script replaces a regular /etc/os-release with the symlink" {
+  make_arch_root
+  rm "$BASS_ROOT/etc/os-release"
+  printf 'ID=arch\n' >"$BASS_ROOT/etc/os-release"
+  run env BASS_BRANDING_ROOT="$BASS_ROOT" "$BR/libalpm/scripts/bass-branding" os-release
+  [ "$status" -eq 0 ]
+  [ -L "$BASS_ROOT/etc/os-release" ]
+  grep -qx 'ID=bass' "$BASS_ROOT/etc/os-release"
+}
+
+@test "branding script fails clearly on missing source and bad usage" {
+  run env BASS_BRANDING_ROOT="$BASS_ROOT" "$BR/libalpm/scripts/bass-branding" os-release
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"os-release"* ]]
+  run env BASS_BRANDING_ROOT="$BASS_ROOT" "$BR/libalpm/scripts/bass-branding" nonsense
+  [ "$status" -eq 2 ]
+}
+
+@test "install script applies os-release and the Plymouth theme on first install" {
+  inst="$BR/bass-branding.install"
+  grep -q 'bass-branding os-release' "$inst"
+  run bash -c '
+    . "$1"
+    post_install
+    post_upgrade
+  ' _ "$inst"
+  # post_install/post_upgrade must not blow up when tools are missing
+  [ "$status" -eq 0 ]
+}
+
+@test "post_install sets the Plymouth theme, post_upgrade does not" {
+  inst="$BR/bass-branding.install"
+  mkdir -p "$BASS_ROOT/bin"
+  cp "$BASS_REPO_DIR/tests/stubs/systemctl" "$BASS_ROOT/bin/plymouth-set-default-theme"
+  run env PATH="$BASS_ROOT/bin:$PATH" bash -c '. "$1"; post_install' _ "$inst"
+  [ "$status" -eq 0 ]
+  assert_called "plymouth-set-default-theme bass"
+  : >"$BASS_TEST_LOG"
+  run env PATH="$BASS_ROOT/bin:$PATH" bash -c '. "$1"; post_upgrade' _ "$inst"
+  [ "$status" -eq 0 ]
+  ! grep -q plymouth-set-default-theme "$BASS_TEST_LOG"
+}
+
+# ---- wallpapers ----------------------------------------------------------------
+
+@test "wallpapers exist at exact sizes" {
+  [ "$(identify -format '%wx%h' "$BR/wallpapers/bass-2560x1080.png")" = 2560x1080 ]
+  [ "$(identify -format '%wx%h' "$BR/wallpapers/bass-3440x1440.png")" = 3440x1440 ]
+  [ "$(identify -format '%wx%h' "$BR/wallpapers/bass-1920x1080.png")" = 1920x1080 ]
+  [ "$(identify -format '%m' "$BR/wallpapers/bass-1920x1080.png")" = PNG ]
+}
+
+@test "wallpapers install as a KDE wallpaper package named by size" {
+  for s in 2560x1080 3440x1440 1920x1080; do
+    [ "$(manifest_dest wallpapers/bass-$s.png)" = "/usr/share/wallpapers/Bass/contents/images/$s.png" ]
+  done
+  [ "$(manifest_dest wallpapers/metadata.json)" = /usr/share/wallpapers/Bass/metadata.json ]
+  [ "$(manifest_dest wallpapers/bass-preview.png)" = /usr/share/wallpapers/Bass/contents/screenshot.png ]
+  run jq -e '.KPlugin.Id == "Bass" and .KPackageStructure == "Wallpaper/Images" and (.KPlugin.Name | length > 0)' "$BR/wallpapers/metadata.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "wallpapers are dark (generator keeps a dark background)" {
+  mean="$(identify -format '%[fx:mean*100]' "$BR/wallpapers/bass-1920x1080.png")"
+  awk -v m="$mean" 'BEGIN { exit !(m < 25) }'
+}
+
+@test "wallpaper generator exists and is deterministic" {
+  [ -f "$BR/tools/gen-art.py" ]
+  python3 -I "$BR/tools/gen-art.py" --check "$BR" >/dev/null
+}
+
+# ---- panel layout ----------------------------------------------------------------
+
+EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.desktop,applications:vesktop.desktop,applications:org.kde.dolphin.desktop,applications:org.bass.controlcenter.desktop,applications:org.kde.konsole.desktop,applications:curseforge.desktop,applications:grimoire.desktop'
+
+@test "panel layout pins the eight apps in order" {
+  command -v node >/dev/null || skip "node not installed"
+  run node "$HARNESS" "$LAYOUT" 2
+  [ "$status" -eq 0 ]
+  pins="$(jq -r '.panels[0].widgets[] | select(.plugin=="org.kde.plasma.icontasks") | .config["General/launchers"]' <<<"$output")"
+  [ "$pins" = "$EXPECTED_PINS" ]
+}
+
+@test "primary panel: bottom, screen 0, launcher then tasks then tray then clock" {
+  command -v node >/dev/null || skip "node not installed"
+  run node "$HARNESS" "$LAYOUT" 2
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '.panels[0].location' <<<"$output")" = bottom ]
+  [ "$(jq -r '.panels[0].screen' <<<"$output")" = 0 ]
+  [ "$(jq -r '[.panels[0].widgets[].plugin] | join(",")' <<<"$output")" = org.kde.plasma.kickoff,org.kde.plasma.icontasks,org.kde.plasma.systemtray,org.kde.plasma.digitalclock ]
+  # the primary panel shows windows from every screen
+  [ "$(jq -r '.panels[0].widgets[1].config["General/showOnlyCurrentScreen"]' <<<"$output")" != true ]
+}
+
+@test "secondary panel: slim, other screen, task manager with only its own windows" {
+  command -v node >/dev/null || skip "node not installed"
+  run node "$HARNESS" "$LAYOUT" 2
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '.panels | length' <<<"$output")" = 2 ]
+  [ "$(jq -r '.panels[1].location' <<<"$output")" = bottom ]
+  [ "$(jq -r '.panels[1].screen' <<<"$output")" = 1 ]
+  [ "$(jq -r '[.panels[1].widgets[].plugin] | join(",")' <<<"$output")" = org.kde.plasma.icontasks ]
+  [ "$(jq -r '.panels[1].widgets[0].config["General/showOnlyCurrentScreen"]' <<<"$output")" = true ]
+  # slimmer than the main panel
+  jq -e '.panels[1].height < .panels[0].height' <<<"$output"
+}
+
+@test "single-monitor layout makes only the main panel" {
+  command -v node >/dev/null || skip "node not installed"
+  run node "$HARNESS" "$LAYOUT" 1
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '.panels | length' <<<"$output")" = 1 ]
+}
+
+@test "layout sets the Bass wallpaper on every desktop" {
+  command -v node >/dev/null || skip "node not installed"
+  run node "$HARNESS" "$LAYOUT" 2
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '[.desktops[] | .config["Wallpaper/org.kde.image/General/Image"]] | unique | join(",")' <<<"$output")" = file:///usr/share/wallpapers/Bass ]
+  [ "$(jq -r '[.desktops[].wallpaperPlugin] | unique | join(",")' <<<"$output")" = org.kde.image ]
+}
+
+@test "look-and-feel package is org.bass.desktop and is the default" {
+  lf="$BR/look-and-feel/org.bass.desktop"
+  run jq -e '.KPlugin.Id == "org.bass.desktop" and .KPackageStructure == "Plasma/LookAndFeel"' "$lf/metadata.json"
+  [ "$status" -eq 0 ]
+  [ "$(manifest_dest look-and-feel/org.bass.desktop/metadata.json)" = /usr/share/plasma/look-and-feel/org.bass.desktop/metadata.json ]
+  [ "$(manifest_dest look-and-feel/org.bass.desktop/contents/layouts/org.kde.plasma.desktop-layout.js)" = /usr/share/plasma/look-and-feel/org.bass.desktop/contents/layouts/org.kde.plasma.desktop-layout.js ]
+  [ "$(manifest_dest look-and-feel/org.bass.desktop/contents/defaults)" = /usr/share/plasma/look-and-feel/org.bass.desktop/contents/defaults ]
+  kg="$(manifest_src /etc/xdg/kdeglobals)"
+  [ -n "$kg" ]
+  awk '/^\[KDE\]/{g=1;next} /^\[/{g=0} g && /^LookAndFeelPackage=org.bass.desktop$/{f=1} END{exit !f}' "$BR/$kg"
+}
+
+@test "look-and-feel defaults set the Bass lock screen wallpaper" {
+  grep -qx '\[kscreenlockerrc\]\[Greeter\]\[Wallpaper\]\[org.kde.image\]\[General\]' "$BR/look-and-feel/org.bass.desktop/contents/defaults"
+  grep -qx 'Image=file:///usr/share/wallpapers/Bass' "$BR/look-and-feel/org.bass.desktop/contents/defaults"
+}
+
+# ---- SDDM, Plymouth ------------------------------------------------------------------
+
+@test "SDDM uses Breeze with the Bass wallpaper as background (no fork)" {
+  [ "$(manifest_dest sddm/10-bass.conf)" = /usr/lib/sddm/sddm.conf.d/10-bass.conf ]
+  [ "$(manifest_dest sddm/theme.conf.user)" = /usr/share/sddm/themes/breeze/theme.conf.user ]
+  awk '/^\[Theme\]/{g=1;next} /^\[/{g=0} g && /^Current=breeze$/{f=1} END{exit !f}' "$BR/sddm/10-bass.conf"
+  grep -qx 'background=/usr/share/wallpapers/Bass/contents/images/3440x1440.png' "$BR/sddm/theme.conf.user"
+  grep -qx 'type=image' "$BR/sddm/theme.conf.user"
+  ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -q 'sddm/themes/bass'
+}
+
+@test "Plymouth theme: script module with logo, installed under themes/bass" {
+  p="$BR/plymouth/bass"
+  grep -qx 'ModuleName=script' "$p/bass.plymouth"
+  grep -qx 'ImageDir=/usr/share/plymouth/themes/bass' "$p/bass.plymouth"
+  grep -qx 'ScriptFile=/usr/share/plymouth/themes/bass/bass.script' "$p/bass.plymouth"
+  [ "$(manifest_dest plymouth/bass/bass.script)" = /usr/share/plymouth/themes/bass/bass.script ]
+  [ "$(manifest_dest plymouth/bass/bass.plymouth)" = /usr/share/plymouth/themes/bass/bass.plymouth ]
+  [ "$(manifest_dest plymouth/bass/logo.png)" = /usr/share/plymouth/themes/bass/logo.png ]
+  [ -s "$p/logo.png" ]
+  grep -q 'Image("logo.png")' "$p/bass.script"
+  # every Image("...") the script loads must ship
+  for img in $(grep -o 'Image("[^"]*")' "$p/bass.script" | sed 's/Image("\(.*\)")/\1/' | sort -u); do
+    [ -f "$p/$img" ]
+  done
+}
+
+# ---- terminal ----------------------------------------------------------------------
+
+@test "Konsole: Bass colorscheme and default profile" {
+  [ "$(manifest_dest konsole/Bass.colorscheme)" = /usr/share/konsole/Bass.colorscheme ]
+  [ "$(manifest_dest konsole/Bass.profile)" = /usr/share/konsole/Bass.profile ]
+  grep -q '^\[Background\]' "$BR/konsole/Bass.colorscheme"
+  grep -q '^\[Foreground\]' "$BR/konsole/Bass.colorscheme"
+  grep -qx 'Description=Bass' "$BR/konsole/Bass.colorscheme"
+  grep -qx 'ColorScheme=Bass' "$BR/konsole/Bass.profile"
+  kr="$(manifest_src /etc/xdg/konsolerc)"
+  [ -n "$kr" ]
+  awk '/^\[Desktop Entry\]/{g=1;next} /^\[/{g=0} g && /^DefaultProfile=Bass.profile$/{f=1} END{exit !f}' "$BR/$kr"
+}
+
+@test "yakuake toggles on F12 and uses the Bass profile" {
+  [ "$(manifest_dest yakuake/yakuakerc)" = /etc/xdg/yakuakerc ]
+  awk '/^\[Shortcuts\]/{g=1;next} /^\[/{g=0} g && /^toggle-window-state=F12$/{f=1} END{exit !f}' "$BR/yakuake/yakuakerc"
+  awk '/^\[Desktop Entry\]/{g=1;next} /^\[/{g=0} g && /^DefaultProfile=Bass.profile$/{f=1} END{exit !f}' "$BR/yakuake/yakuakerc"
+}
+
+@test "default shell is zsh for new users: skel zshrc, and no clash with shadow's useradd" {
+  [ "$(manifest_dest zsh/zshrc)" = /etc/skel/.zshrc ]
+  z="$BR/zsh/zshrc"
+  grep -q 'compinit' "$z"
+  grep -q 'vcs_info' "$z"
+  grep -q "%~" "$z"
+  grep -q 'zsh-autosuggestions.zsh' "$z"
+  grep -q 'zsh-syntax-highlighting.zsh' "$z"
+  # syntax highlighting must be sourced last, after autosuggestions
+  a="$(grep -n 'source .*zsh-autosuggestions.zsh' "$z" | head -1 | cut -d: -f1)"
+  h="$(grep -n 'source .*zsh-syntax-highlighting.zsh' "$z" | head -1 | cut -d: -f1)"
+  [ -n "$a" ] && [ -n "$h" ] && [ "$h" -gt "$a" ]
+  # shell is chosen by the installer (Calamares users module), documented in the install script notes
+  grep -q 'userShell' "$BR/README.md" 2>/dev/null || grep -rq 'userShell' "$BR/bass-branding.install"
+}
+
+@test "fastfetch config is valid JSON with a Bass logo file" {
+  [ "$(manifest_dest fastfetch/config.jsonc)" = /etc/xdg/fastfetch/config.jsonc ]
+  [ "$(manifest_dest fastfetch/logo.txt)" = /usr/share/bass/fastfetch/logo.txt ]
+  # strip // comment lines, then parse
+  run bash -c 'grep -v "^[[:space:]]*//" "$1" | jq -e ".logo.source == \"/usr/share/bass/fastfetch/logo.txt\" and (.modules | length > 3)"' _ "$BR/fastfetch/config.jsonc"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$BR/fastfetch/logo.txt")" -ge 8 ]
+}
+
+# ---- controllers + Bluetooth (presets live in bass-settings) ------------------------------
+
+@test "bluetooth and joycond are enabled by the bass-settings system preset" {
+  p="$SETTINGS/systemd/81-bass-settings.preset"
+  grep -qx 'enable bluetooth.service' "$p"
+  grep -qx 'enable joycond.service' "$p"
+  # presets are applied by bass-settings' install script, and its deps order the units first
+  grep -q 'preset .*bluetooth.service' "$SETTINGS/bass-settings.install"
+  grep -q 'joycond.service' "$SETTINGS/bass-settings.install"
+  grep -E '^depends=' "$SETTINGS/PKGBUILD" | grep -q "'bluez'"
+  grep -E '^depends=' "$SETTINGS/PKGBUILD" | grep -q "'joycond-git'"
+  # no second preset file for the same units
+  [ ! -e "$BR/systemd" ]
+  ! grep -rq 'joycond' "$BR/files.manifest"
+}
+
+# ---- ultrawide: VRR -----------------------------------------------------------------------
+
+@test "no kwinrc VRR key is shipped (VRR is per-output in Plasma 6)" {
+  ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -q 'kwinrc'
+}
+
+@test "VRR first-login script sets automatic on enabled outputs once" {
+  s="$BR/libexec/bass-vrr-default"
+  [ "$(manifest_dest libexec/bass-vrr-default)" = /usr/lib/bass-branding/bass-vrr-default ]
+  [ "$(manifest_dest autostart/bass-vrr-default.desktop)" = /etc/xdg/autostart/bass-vrr-default.desktop ]
+  grep -qx 'Exec=/usr/lib/bass-branding/bass-vrr-default' "$BR/autostart/bass-vrr-default.desktop"
+  mkdir -p "$BASS_ROOT/bin" "$BASS_ROOT/state"
+  cp "$BASS_REPO_DIR/tests/stubs/systemctl" "$BASS_ROOT/bin/kscreen-doctor"
+  cat >"$BASS_ROOT/bin/kscreen-doctor" <<'STUB'
+#!/usr/bin/env bash
+printf 'kscreen-doctor %s\n' "$*" >>"$BASS_TEST_LOG"
+if [ "$1" = "-j" ]; then
+  echo '{"outputs":[{"name":"DP-1","enabled":true},{"name":"HDMI-A-1","enabled":true},{"name":"DP-2","enabled":false}]}'
+fi
+STUB
+  chmod +x "$BASS_ROOT/bin/kscreen-doctor"
+  export PATH="$BASS_ROOT/bin:$PATH"
+  run env XDG_STATE_HOME="$BASS_ROOT/state" BASS_VRR_RETRIES=1 "$s"
+  [ "$status" -eq 0 ]
+  assert_called "kscreen-doctor output.DP-1.vrrpolicy.automatic"
+  assert_called "kscreen-doctor output.HDMI-A-1.vrrpolicy.automatic"
+  ! grep -q 'DP-2' <(grep vrrpolicy "$BASS_TEST_LOG")
+  [ -e "$BASS_ROOT/state/bass/vrr-default-done" ]
+  # second login: the owner's later choice is left alone
+  : >"$BASS_TEST_LOG"
+  run env XDG_STATE_HOME="$BASS_ROOT/state" BASS_VRR_RETRIES=1 "$s"
+  [ "$status" -eq 0 ]
+  [ ! -s "$BASS_TEST_LOG" ]
+}
+
+@test "VRR script exits 0 and does not mark done when kscreen-doctor is unavailable" {
+  s="$BR/libexec/bass-vrr-default"
+  mkdir -p "$BASS_ROOT/bin" "$BASS_ROOT/state"
+  printf '#!/bin/sh\nexit 1\n' >"$BASS_ROOT/bin/kscreen-doctor"
+  chmod +x "$BASS_ROOT/bin/kscreen-doctor"
+  run env PATH="$BASS_ROOT/bin:$PATH" XDG_STATE_HOME="$BASS_ROOT/state" BASS_VRR_RETRIES=1 BASS_VRR_DELAY=0 "$s"
+  [ "$status" -eq 0 ]
+  [ ! -e "$BASS_ROOT/state/bass/vrr-default-done" ]
+}
+
+# ---- scripts lint ---------------------------------------------------------------------------
+
+@test "branding shell scripts pass shellcheck" {
+  command -v shellcheck >/dev/null || skip "shellcheck not installed"
+  shellcheck -x "$BR/libalpm/scripts/bass-branding" "$BR/libexec/bass-vrr-default" "$BR/bass-branding.install"
+}
