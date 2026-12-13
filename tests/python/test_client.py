@@ -100,3 +100,8 @@ def test_runner_is_argv_never_shell():
     run = fake({})
     BassClient(run).set_boost(True)
     assert all(isinstance(a, list) for a in run.calls)
+
+
+def test_update_command_uses_repos_only():
+    from bass_cc.pages.updates import UPDATE_CMD
+    assert UPDATE_CMD[:2] == ("paru", "-Syu") and "--repo" in UPDATE_CMD

@@ -6,6 +6,11 @@ from ..bg import start_detached
 from .base import Page
 
 
+# Official repos only (Arch + CachyOS + Bass). AUR packages are rebuilt into the
+# Bass repo by CI, so an update must never rebuild AUR mirrors locally.
+UPDATE_CMD = ("paru", "-Syu", "--repo")
+
+
 class UpdatesPage(Page):
     title = "Updates"
 
@@ -15,7 +20,7 @@ class UpdatesPage(Page):
                       "so you can always go back.")
         note.setWordWrap(True)
         btn = QPushButton("Update now")
-        btn.clicked.connect(lambda: start_detached(self.client.terminal_argv("paru", "-Syu")))
+        btn.clicked.connect(lambda: start_detached(self.client.terminal_argv(*UPDATE_CMD)))
         self.lay.addWidget(note)
         self.lay.addWidget(btn)
         self.finish_layout()

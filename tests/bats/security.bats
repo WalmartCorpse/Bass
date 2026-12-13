@@ -457,3 +457,11 @@ lsm_env() {
   run "$ROOTHELPER" frobnicate
   [ "$status" -eq 2 ]
 }
+
+@test "paru does not rebuild devel packages; update reminder points at Control Center" {
+  ! grep -qE '^[[:space:]]*(Devel|DevelSuffixes)\b' "$SETTINGS/paru/paru.conf" || false
+  s="$SETTINGS/systemd/bass-update-reminder.service"
+  grep -q 'Bass Control Center' "$s"
+  ! grep -qi 'discover' "$s" || false
+  ! grep -qE 'paru' "$s" || false
+}
