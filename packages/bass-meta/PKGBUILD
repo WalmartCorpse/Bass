@@ -25,6 +25,9 @@ depends=(
   'obs-studio'
   # Wallpaper Engine on the KDE desktop (bass wallpaper setup|reset)
   'wallpaper-engine-kde-plugin-git'
+  # fan control (off by default; bass fan on): CoolerControl + it87 for the
+  # IT8688E (DKMS, needs the matching kernel headers), sensors
+  'coolercontrol' 'coolercontrold' 'it87-dkms-git' 'dkms' 'linux-cachyos-headers' 'lm_sensors'
   # audio + GoXLR
   'easyeffects' 'goxlr-utility' 'goxlr-utility-ui'
   # games / mods (curseforge-bin is an optdepends, see below)

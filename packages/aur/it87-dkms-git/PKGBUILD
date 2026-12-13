@@ -1,0 +1,42 @@
+# Mirrored from AUR it87-dkms-git 301.8dd7f65-1 on 2026-12-13
+# Bass: pinned to upstream commit 894c410 (2026-12-11; IT8688E support with
+# MMIO, needed for the Gigabyte B550I AORUS PRO AX), pkgver() removed so the
+# version is fixed. The mainline it87 driver does not know the IT8688E.
+# Maintainer: Daniel Hillenbrand <codeworkx at bbqlinux dot org>
+
+_pkgbase=it87
+pkgname=it87-dkms-git
+pkgver=380.894c410
+pkgrel=1
+pkgdesc="Linux Driver for ITE LPC chips"
+arch=('x86_64' 'i686')
+url="https://github.com/frankcrawford/it87"
+license=('GPL')
+depends=('dkms')
+makedepends=('git')
+provides=('it87')
+conflicts=('it87-frankcrawford-dkms-git')
+
+_commit=894c4107d329563d8871cbab5709bc9b267e7711
+source=("$_pkgbase::git+https://github.com/frankcrawford/it87.git#commit=${_commit}"
+        "dkms.conf"
+        "it87.conf")
+
+sha256sums=('SKIP'
+            '82bf96ce547768a84807f611eb103d943ce80e4c57d24590123e721b7bced793'
+            'acdc488d1505e891ed6259b29428d4b27d26d18e3ea170f017b930390d6420e7')
+
+package() {
+  cd "$srcdir/$_pkgbase"
+
+  install -d "${pkgdir}"/usr/src/${_pkgbase}-${pkgver}/
+  cp -r ${srcdir}/${_pkgbase}/* "${pkgdir}"/usr/src/${_pkgbase}-${pkgver}/
+
+  install -Dm644 ${srcdir}/dkms.conf "${pkgdir}"/usr/src/${_pkgbase}-${pkgver}/dkms.conf
+
+  sed -e "s/@_PKGBASE@/${_pkgbase}/" \
+    -e "s/@PKGVER@/${pkgver}/" \
+    -i "${pkgdir}"/usr/src/${_pkgbase}-${pkgver}/dkms.conf
+
+  install -Dm644 ${srcdir}/it87.conf "${pkgdir}"/usr/lib/depmod.d/it87.conf
+}

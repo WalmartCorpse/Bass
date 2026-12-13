@@ -12,6 +12,7 @@ required=(
   goxlr-utility goxlr-utility-ui grimoire-bin snapper snap-pac wallpaper-engine-kde-plugin-git
   limine limine-snapper-sync sbctl firewalld apparmor restic flatpak paru
   linux-firmware bluez bluez-utils joycond-git steam-devices qrencode pyside6
+  coolercontrol coolercontrold it87-dkms-git dkms linux-cachyos-headers lm_sensors
   bass-cli bass-settings bass-branding bass-controlcenter bass-welcome
 )
 # curseforge-bin is an optdepends of bass-meta until upstream checksums are fixed.

@@ -55,3 +55,4 @@ obs/basic.ini /etc/skel/.config/obs-studio/basic/profiles/Bass/basic.ini 644
 obs/recordEncoder.json /etc/skel/.config/obs-studio/basic/profiles/Bass/recordEncoder.json 644
 obs/streamEncoder.json /etc/skel/.config/obs-studio/basic/profiles/Bass/streamEncoder.json 644
 obs/Bass.json /etc/skel/.config/obs-studio/basic/scenes/Bass.json 644
+modprobe/bass-it87.conf /usr/lib/modprobe.d/bass-it87.conf 644
