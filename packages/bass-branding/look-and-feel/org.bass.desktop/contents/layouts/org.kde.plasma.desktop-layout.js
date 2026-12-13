@@ -13,7 +13,6 @@ var pinned = [
     "applications:org.kde.dolphin.desktop",
     "applications:org.bass.controlcenter.desktop",
     "applications:org.kde.konsole.desktop",
-    "applications:curseforge.desktop",
     "applications:grimoire.desktop"
 ];
 

@@ -38,3 +38,4 @@ systemd-user/bass-backup.service /usr/lib/systemd/user/bass-backup.service 644
 systemd-user/bass-backup.timer /usr/lib/systemd/user/bass-backup.timer 644
 applications/grandma3.desktop /usr/share/applications/grandma3.desktop 644
 networkmanager/conf.d/60-bass-dns.conf /usr/lib/NetworkManager/conf.d/60-bass-dns.conf 644
+autostart/org.kde.plasma-welcome.desktop /etc/skel/.config/autostart/org.kde.plasma-welcome.desktop 644

@@ -171,7 +171,7 @@ make_arch_root() { # a fake root as Arch's filesystem package leaves it
 
 # ---- panel layout ----------------------------------------------------------------
 
-EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.desktop,applications:vesktop.desktop,applications:org.kde.dolphin.desktop,applications:org.bass.controlcenter.desktop,applications:org.kde.konsole.desktop,applications:curseforge.desktop,applications:grimoire.desktop'
+EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.desktop,applications:vesktop.desktop,applications:org.kde.dolphin.desktop,applications:org.bass.controlcenter.desktop,applications:org.kde.konsole.desktop,applications:grimoire.desktop'
 
 @test "panel layout pins the eight apps in order" {
   command -v node >/dev/null || skip "node not installed"
@@ -512,4 +512,12 @@ run_conflicts() { run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci
   c="$(grep -n 'ci-check-conflicts.sh' "$j" | head -1 | cut -d: -f1)"
   [ -n "$c" ] && [ "$c" -gt "$b" ]
   shellcheck -x "$BASS_REPO_DIR/scripts/ci-check-conflicts.sh"
+}
+
+@test "KDE's plasma-welcome is hidden at first login (Bass has its own Welcome app)" {
+  f="$SETTINGS/autostart/org.kde.plasma-welcome.desktop"
+  grep -qx 'Hidden=true' "$f"
+  # a per-user override: /etc/xdg/autostart/org.kde.plasma-welcome.desktop belongs to the plasma-welcome package
+  d="$(awk -v s=autostart/org.kde.plasma-welcome.desktop '$1==s {print $2}' "$SETTINGS/files.manifest")"
+  [ "$d" = /etc/skel/.config/autostart/org.kde.plasma-welcome.desktop ]
 }
