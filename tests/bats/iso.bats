@@ -234,7 +234,7 @@ assert inst and inst[0].get("continue-on-error") is True
 up = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact") and s["with"]["name"] == "bass-iso"]
 assert up and up[0]["with"]["retention-days"] == 14
 assert ".sha256" in up[0]["with"]["path"] and ".iso" in up[0]["with"]["path"]
-assert steps.index(live[0]) < steps.index(up[0])
+assert steps.index(up[0]) < steps.index(live[0])  # ISO is downloadable even if the boot test fails
 assert "release" not in runs
 ' "$WF"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
