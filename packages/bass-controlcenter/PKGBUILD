@@ -13,7 +13,7 @@ package() {
   local src="$startdir" site
   site="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
   install -d "$pkgdir$site"
-  cp -r "$src/src/bass_cc" "$pkgdir$site/"
+  cp -r "$src/pysrc/bass_cc" "$pkgdir$site/"
   find "$pkgdir$site" -name __pycache__ -prune -exec rm -rf {} +
   install -Dm755 "$src/bass-controlcenter" "$pkgdir/usr/bin/bass-controlcenter"
   install -Dm644 "$src/org.bass.controlcenter.desktop" \

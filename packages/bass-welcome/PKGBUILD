@@ -13,7 +13,7 @@ package() {
   local src="$startdir" site
   site="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
   install -d "$pkgdir$site"
-  cp -r "$src/src/bass_welcome" "$pkgdir$site/"
+  cp -r "$src/pysrc/bass_welcome" "$pkgdir$site/"
   find "$pkgdir$site" -name __pycache__ -prune -exec rm -rf {} +
   install -Dm755 "$src/bass-welcome" "$pkgdir/usr/bin/bass-welcome"
   install -Dm644 "$src/org.bass.welcome.desktop" \

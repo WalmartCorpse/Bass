@@ -58,3 +58,13 @@ setup() {
   [[ "$deps" == *"'protonup-qt'"* ]]
   grep -q 'limine-snapper-sync' "$CHECK"
 }
+
+@test "no package keeps files in src/ or pkg/ (makepkg deletes those before package())" {
+  local d bad=""
+  for d in "$BASS_REPO_DIR"/packages/bass-* "$BASS_REPO_DIR"/packages/aur/*; do
+    [ -e "$d/src" ] && bad="$bad $d/src"
+    [ -e "$d/pkg" ] && bad="$bad $d/pkg"
+  done
+  [ -z "$bad" ] || { echo "makepkg wipes these:$bad" >&2; return 1; }
+  ! grep -n '\$startdir/src\|"\$src/src/' "$BASS_REPO_DIR"/packages/bass-*/PKGBUILD
+}
