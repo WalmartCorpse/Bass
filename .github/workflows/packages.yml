@@ -25,49 +25,32 @@ concurrency:
 
 jobs:
   build:
+    # Runs on the host (not `container:`) so the big preinstalled toolchains can
+    # be deleted first; the build itself runs in an archlinux container below.
     runs-on: ubuntu-latest
-    container:
-      image: archlinux:latest
     permissions:
       contents: read
     steps:
-      - name: Base tools
-        run: |
-          # steam and lib32-* live in [multilib]
-          sed -i '/^#\[multilib\]/{s/^#//;n;s/^#//}' /etc/pacman.conf
-          # the image's pacman.conf may not have the commented block: append it
-          grep -q '^\[multilib\]' /etc/pacman.conf || \
-            printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf
-          grep -A1 '^\[multilib\]' /etc/pacman.conf
-          pacman -Syu --noconfirm --needed base-devel git sudo github-cli gnupg \
-            bats python python-pytest python-yaml shellcheck
-
       - uses: actions/checkout@v4
 
-      - name: Add CachyOS x86-64-v3 repos
-        # Method from the CachyOS wiki, "Adding CachyOS Repository" (manual install
-        # for x86-64-v3): https://wiki.cachyos.org/cachyos_repositories/how_to_add_cachyos_repo/
-        # Package names are resolved from the mirror index at run time (the pinned
-        # names on the wiki go stale); see scripts/ci-cachyos-repos.sh.
-        run: scripts/ci-cachyos-repos.sh
-
-      - name: Create build user
+      - name: Free host disk space
         run: |
-          useradd -m builder
-          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
-          chown -R builder: "$GITHUB_WORKSPACE"
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force
+          df -h /
 
-      - name: Tests
+      - name: Build in an archlinux container
+        # scripts/ci-build-job.sh does the repo setup, tests, dependency check
+        # and package build (see the script for the CachyOS repo method).
         run: |
-          shellcheck scripts/*.sh
-          make test
+          mkdir -p out
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work \
+            -e GITHUB_WORKSPACE=/work archlinux:latest scripts/ci-build-job.sh
 
-      - name: Check bass-meta dependencies exist, kernel and NVIDIA module match
-        run: su builder -c "cd '$GITHUB_WORKSPACE' && scripts/ci-check-repos.sh"
-
-      - name: Build packages
-        run: scripts/ci-build.sh "$GITHUB_WORKSPACE/out"
+      - name: Give the workspace back to the runner user
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
 
       # Build output goes to the sign job as an artifact. The build job (which
       # runs untrusted PKGBUILDs as a user with sudo) never sees any secret.

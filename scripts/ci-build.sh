@@ -12,6 +12,7 @@ src=$(pwd)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 chown builder: "$out"
+df -h /
 
 # Builds are always unsigned: build code (including mirrored AUR PKGBUILDs) must
 # never run with the signing key present. scripts/ci-sign.sh signs afterwards.
@@ -19,6 +20,17 @@ chown builder: "$out"
 # Let builder write only to its own build copy and the output dir.
 work=$(mktemp -d)
 chown builder: "$work"
+
+# Free disk between packages: build tree (src/ pkg/), package copy, pacman cache,
+# and the build user's tool caches (cargo, npm, pnpm, go, ...).
+cleanup_after_build() {
+  rm -rf "${work:?}/$1" "${work:?}/dest-$1"
+  pacman -Scc --noconfirm >/dev/null
+  rm -rf /home/builder/.cache /home/builder/.cargo/registry /home/builder/.cargo/git \
+    /home/builder/.npm /home/builder/.local/share/pnpm /home/builder/go /home/builder/.gradle
+  echo "disk after $1:"
+  df -h /
+}
 
 local_repo_ready=0
 shopt -s nullglob
@@ -44,7 +56,7 @@ while [ ${#pending[@]} -gt 0 ]; do
     chown -R builder: "$work/$name" "$work/dest-$name"
     # bass-meta is a dependency list only: do not install its dependencies to
     # build an empty package (they may not exist yet).
-    flags=(--syncdeps --noconfirm --needed --cleanbuild)
+    flags=(--syncdeps --rmdeps --noconfirm --needed --cleanbuild)
     [ "$name" = bass-meta ] && flags=(--nodeps --noconfirm --cleanbuild)
     if su builder -c "cd '$work/$name' && PKGDEST='$work/dest-$name' makepkg ${flags[*]}"; then
       echo "::endgroup::"
@@ -57,6 +69,7 @@ while [ ${#pending[@]} -gt 0 ]; do
         local_repo_ready=1
       fi
       pacman -Sy --noconfirm
+      cleanup_after_build "$name"
     else
       echo "::endgroup::"
       echo "build of $name failed; will retry after the other packages" >&2
