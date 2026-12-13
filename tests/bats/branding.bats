@@ -428,6 +428,10 @@ conflict_env() { # fake pacman: --config must not contain [bass-local]; -Fy make
 if grep -q 'bass-local' "$2"; then echo "bass-local still in config" >&2; exit 9; fi
 shift 2
 if [ "$1" = "-Fy" ]; then [ -e "$BASS_ROOT/no-files-db" ] || : >"$BASS_ROOT/sync/core.files"; exit 0; fi
+if [ "$1" = "-Sp" ]; then # resolved install set: $BASS_ROOT/installset, else every owner
+  if [ -e "$BASS_ROOT/installset" ]; then cat "$BASS_ROOT/installset"; else awk '{print $2}' "$BASS_ROOT/owners"; fi
+  exit 0
+fi
 [ -e "$BASS_ROOT/pacman-fail" ] && { echo "boom" >&2; exit 2; }
 shift 3   # -F --machinereadable --
 n=0
@@ -440,6 +444,8 @@ done
 STUB
   chmod +x "$BASS_ROOT/bin/pacman"
   : >"$BASS_ROOT/owners"
+  printf 'plasma-meta\n' >"$BASS_ROOT/install.list"
+  export BASS_INSTALL_LIST="$BASS_ROOT/install.list"
 }
 
 run_conflicts() { run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci-check-conflicts.sh" "$BASS_ROOT/pkgs"; }
@@ -458,6 +464,15 @@ run_conflicts() { run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci
   run_conflicts
   [ "$status" -eq 1 ]
   [[ "$output" == *"file conflict: /etc/skel/.zshrc in bass-branding is owned by some-other-pkg"* ]]
+}
+
+@test "conflict check ignores owners a Bass install never pulls in" {
+  conflict_env
+  make_pkg bass-branding etc/skel/.zshrc
+  echo '/etc/skel/.zshrc grml-zsh-config' >"$BASS_ROOT/owners"
+  printf 'plasma-meta\nzsh\n' >"$BASS_ROOT/installset"
+  run_conflicts
+  [ "$status" -eq 0 ]
 }
 
 @test "conflict check allows files owned by another package built here" {

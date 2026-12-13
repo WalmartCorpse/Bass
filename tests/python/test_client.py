@@ -103,5 +103,6 @@ def test_runner_is_argv_never_shell():
 
 
 def test_update_command_uses_repos_only():
+    pytest.importorskip("PySide6")
     from bass_cc.pages.updates import UPDATE_CMD
     assert UPDATE_CMD[:2] == ("paru", "-Syu") and "--repo" in UPDATE_CMD

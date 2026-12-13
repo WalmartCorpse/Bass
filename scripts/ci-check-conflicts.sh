@@ -36,6 +36,28 @@ pkgname_of() { "$tarcmd" -xOf "$1" .PKGINFO | awk -F' = ' '$1=="pkgname" {print 
 own=" "
 for p in "${pkgs[@]}"; do own+="$(pkgname_of "$p") "; done
 
+# Only packages that a Bass install actually pulls in can conflict: the ISO
+# package list plus the depends of everything built here, resolved with all
+# their dependencies. Packages that merely exist in a repo (e.g. a different
+# zsh config) are irrelevant.
+list="${BASS_INSTALL_LIST:-$(dirname "$0")/../iso/packages.x86_64}"
+want=()
+if [ -f "$list" ]; then
+  while read -r n; do want+=("$n"); done < <(sed -e 's/#.*//' -e 's/[[:space:]]//g' "$list" | grep -v '^$')
+fi
+for p in "${pkgs[@]}"; do
+  while read -r n; do want+=("$n"); done < <("$tarcmd" -xOf "$p" .PKGINFO | awk -F' = ' '$1=="depend" {print $2}' | sed 's/[<>=].*//')
+done
+targets=()
+for n in "${want[@]}"; do [[ "$own" == *" $n "* ]] || targets+=("$n"); done
+installed=" "
+if [ ${#targets[@]} -gt 0 ]; then
+  mapfile -t targets < <(printf '%s\n' "${targets[@]}" | sort -u)
+  resolved="$(pacman_ -Sp --print-format '%n' -- "${targets[@]}")" \
+    || { echo "could not resolve the install set with pacman -Sp" >&2; exit 1; }
+  installed+="$(tr '\n' ' ' <<<"$resolved") "
+fi
+
 # Collect every file of each bass-* package: absolute path -> our package.
 declare -A origin=()
 for p in "${pkgs[@]}"; do
@@ -68,7 +90,7 @@ while IFS=$'\t' read -r _ owner _ path; do
   [ -n "$owner" ] || continue
   [[ "$path" == /* ]] || path="/$path"
   [[ -n "${origin[$path]:-}" ]] || continue
-  if [[ "$own" != *" $owner "* ]]; then
+  if [[ "$own" != *" $owner "* && "$installed" == *" $owner "* ]]; then
     echo "file conflict: $path in ${origin[$path]} is owned by $owner"
     bad=1
   fi
