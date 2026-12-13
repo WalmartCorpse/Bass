@@ -5,7 +5,8 @@
 # Design (spec: "Undo button"):
 #  - snap-pac takes a pre and post snapshot around every pacman transaction;
 #    limine-snapper-sync turns each snapshot into a boot-menu entry together
-#    with its own kernel; bass-settings' zz-bass-sbctl-sign.hook re-signs.
+#    with its own kernel. Kernels are hash-verified by Limine (BLAKE2 in
+#    limine.conf), not sbctl-signed, so no re-sign hook is involved.
 #  - list: read-only, runs as the user (snapper config root allows group
 #    wheel via ALLOW_GROUPS). `snapper --jsonout -c root list` prints
 #    {"root":[{"number":N,"date":"YYYY-MM-DD HH:MM:SS","description":...},...]}.

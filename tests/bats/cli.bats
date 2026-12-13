@@ -50,6 +50,18 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   [ "$v" = "True False None 42 007 'a\"b\\\\c\nd\te' ''" ]
 }
 
+@test "bass_json key:str forces a string for number-like codes and versions" {
+  run bash -c '. "$BASS_LIB/common.sh"; bass_json code:str 12345678 other:str 1234E567 t:str true n 12345678'
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"code":"12345678","other":"1234E567","t":"true","n":12345678}' ]
+  echo "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["code"]=="12345678" and d["other"]=="1234E567"'
+}
+
+@test "report code and ma3 version are emitted as JSON strings" {
+  grep -q 'code:str "\$code"' "$BASS_LIB/report.sh"
+  grep -q 'version:str "\$ver"' "$BASS_LIB/ma3.sh"
+}
+
 @test "bass_json with no args prints {}" {
   run bash -c '. "$BASS_LIB/common.sh"; bass_json'
   [ "$output" = "{}" ]
@@ -178,5 +190,7 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
 @test "zsh completion and polkit policy are well formed" {
   python3 -c 'import xml.dom.minidom as m; m.parse("'"$BASS_REPO_DIR"'/packages/bass-cli/polkit/org.bass.root.policy")'
   head -1 "$BASS_REPO_DIR/packages/bass-cli/completion/_bass" | grep -q '^#compdef bass'
+  grep -qE '^modules=\(.*\bsnapshot\b' "$BASS_REPO_DIR/packages/bass-cli/completion/_bass"
+  grep -qE 'snapshot "list create restore"' "$BASS_REPO_DIR/packages/bass-cli/completion/_bass"
   if command -v zsh >/dev/null; then zsh -n "$BASS_REPO_DIR/packages/bass-cli/completion/_bass"; fi
 }

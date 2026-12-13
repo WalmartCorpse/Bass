@@ -267,8 +267,10 @@ _report_status() {
   rep="$(_report_latest)"
   [[ -n "$rep" ]] && code="$(head -1 "$rep" 2>/dev/null | awk '{print $NF}')"
   [[ -n "$code" ]] || code=null
-  if [[ -n "$rep" ]]; then
-    bass_json previous_boot_failed "$failed" report "$rep" code "$code"
+  if [[ -n "$rep" && "$code" != null ]]; then
+    bass_json previous_boot_failed "$failed" report "$rep" code:str "$code"
+  elif [[ -n "$rep" ]]; then
+    bass_json previous_boot_failed "$failed" report "$rep" code null
   else
     bass_json previous_boot_failed "$failed" report null code null
   fi

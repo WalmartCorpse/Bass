@@ -209,7 +209,11 @@ _ma3_status() {
     ver="$(_ma3_state_get version)"
   fi
   if ((json)); then
-    bass_json installed "$inst" version "${ver:-null}" prefix "$p"
+    if [[ -n "$ver" ]]; then
+      bass_json installed "$inst" version:str "$ver" prefix "$p"
+    else
+      bass_json installed "$inst" version null prefix "$p"
+    fi
   elif [[ "$inst" == true ]]; then
     echo "grandMA3: installed${ver:+ (version $ver)}"
     echo "Prefix: $p"

@@ -41,8 +41,11 @@ _bass_json_str() {
 
 # bass_json <key> <value> ...: print one JSON object. true/false/null and
 # JSON numbers are emitted raw; everything else is a quoted, escaped string.
+# A key ending in ":str" (for example "code:str") forces its value to be a
+# quoted string, even if it looks like a number or true/false/null; use it for
+# identifiers such as hex codes and version strings.
 bass_json() {
-  local out="{" first=1 k v
+  local out="{" first=1 k v force
   if (($# % 2)); then
     bass_die 2 "bass_json: odd number of arguments"
   fi
@@ -50,11 +53,16 @@ bass_json() {
     k="$1"
     v="$2"
     shift 2
+    force=0
+    if [[ "$k" == *:str ]]; then
+      force=1
+      k="${k%:str}"
+    fi
     ((first)) || out+=","
     first=0
     out+="$(_bass_json_str "$k"):"
-    if [[ "$v" =~ ^(true|false|null)$ ]] ||
-      [[ "$v" =~ ^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then
+    if ((!force)) && { [[ "$v" =~ ^(true|false|null)$ ]] ||
+      [[ "$v" =~ ^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]]; }; then
       out+="$v"
     else
       out+="$(_bass_json_str "$v")"

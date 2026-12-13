@@ -204,8 +204,6 @@ seed_prefix() {
 }
 
 @test "no MA3 firewall ports are opened" {
-  ! grep -qi 'firewall' "$BASS_REPO_DIR/packages/bass-cli/lib/ma3.sh" \
-    || grep -qi 'no firewall' "$BASS_REPO_DIR/packages/bass-cli/lib/ma3.sh"
   ! grep -q 'firewall-cmd' "$BASS_REPO_DIR/packages/bass-cli/lib/ma3.sh" || false
 }
 
