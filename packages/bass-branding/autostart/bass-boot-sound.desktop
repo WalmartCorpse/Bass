@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Bass boot sound
+Comment=Plays the Bass sound once per boot when the desktop is ready (bass sound boot off to silence)
+Exec=bass sound play-boot
+NoDisplay=true
+X-KDE-autostart-phase=2

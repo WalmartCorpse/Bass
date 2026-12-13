@@ -1,2 +1,5 @@
 [KDE]
 LookAndFeelPackage=org.bass.desktop
+
+[Sounds]
+Theme=Bass

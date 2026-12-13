@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Bass
+Comment=Bass system sounds (original; made by scripts/make-sounds.py)
+Inherits=ocean,freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo
