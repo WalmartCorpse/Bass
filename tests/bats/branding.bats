@@ -408,6 +408,8 @@ make_pkg() { # make_pkg <name> <file...>: a fake package tarball in $BASS_ROOT/p
   local name="$1"; shift
   local d f top; d="$(mktemp -d)"
   printf 'pkgname = %s\n' "$name" >"$d/.PKGINFO"
+  local pv; for pv in ${PROVIDES:-}; do printf 'provides = %s\n' "$pv" >>"$d/.PKGINFO"; done
+  local dep; for dep in ${DEPENDS:-}; do printf 'depend = %s\n' "$dep" >>"$d/.PKGINFO"; done
   echo mtree >"$d/.MTREE"
   for f in "$@"; do mkdir -p "$d/$(dirname "$f")"; echo x >"$d/$f"; done
   mkdir -p "$BASS_ROOT/pkgs"
@@ -429,6 +431,7 @@ if grep -q 'bass-local' "$2"; then echo "bass-local still in config" >&2; exit 9
 shift 2
 if [ "$1" = "-Fy" ]; then [ -e "$BASS_ROOT/no-files-db" ] || : >"$BASS_ROOT/sync/core.files"; exit 0; fi
 if [ "$1" = "-Sp" ]; then # resolved install set: $BASS_ROOT/installset, else every owner
+  for a in "$@"; do [ -e "$BASS_ROOT/unknown-$a" ] && { echo "error: target not found: $a" >&2; exit 1; }; done
   if [ -e "$BASS_ROOT/installset" ]; then cat "$BASS_ROOT/installset"; else awk '{print $2}' "$BASS_ROOT/owners"; fi
   exit 0
 fi
@@ -519,6 +522,15 @@ run_conflicts() { run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci
   run_conflicts
   [ "$status" -eq 1 ]
   [[ "$output" == *"pacman -F failed"* ]]
+}
+
+@test "conflict check does not ask the repos for names provided by packages built here" {
+  conflict_env
+  PROVIDES="proton-ge-custom=1:GE_Proton11_18" make_pkg proton-ge-custom-bin usr/share/steam/x
+  DEPENDS="proton-ge-custom plasma-meta" make_pkg bass-meta etc/bass-meta-marker
+  : >"$BASS_ROOT/unknown-proton-ge-custom"
+  run_conflicts
+  [ "$status" -eq 0 ]
 }
 
 @test "CI build job runs the conflict check after the build" {

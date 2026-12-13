@@ -32,9 +32,16 @@ files_dbs=("$syncdir"/*.files)
 
 pkgname_of() { "$tarcmd" -xOf "$1" .PKGINFO | awk -F' = ' '$1=="pkgname" {print $2; exit}'; }
 
-# Names of every package built here (these may own files; nobody else may).
+provides_of() { "$tarcmd" -xOf "$1" .PKGINFO | awk -F' = ' '$1=="provides" {print $2}' | sed 's/[<>=].*//'; }
+
+# Names of every package built here (these may own files; nobody else may),
+# plus the names they provide (bass-meta depends on proton-ge-custom, which
+# proton-ge-custom-bin provides): those are satisfied here, not by a repo.
 own=" "
-for p in "${pkgs[@]}"; do own+="$(pkgname_of "$p") "; done
+for p in "${pkgs[@]}"; do
+  own+="$(pkgname_of "$p") "
+  while read -r n; do [ -n "$n" ] && own+="$n "; done < <(provides_of "$p")
+done
 
 # Only packages that a Bass install actually pulls in can conflict: the ISO
 # package list plus the depends of everything built here, resolved with all
