@@ -39,3 +39,13 @@ setup() {
   deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
   [[ "$deps" != *curseforge-bin* ]]
 }
+
+@test "meta ships a file manager and archiver (Dolphin is pinned in the panel layout)" {
+  deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
+  [[ "$deps" == *"'dolphin'"* ]]
+  [[ "$deps" == *"'ark'"* ]]
+  sed "s/ *'dolphin'//" "$META" > "$BASS_ROOT/PKGBUILD"
+  run "$CHECK" "$BASS_ROOT/PKGBUILD"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *dolphin* ]]
+}
