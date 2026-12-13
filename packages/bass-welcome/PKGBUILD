@@ -1,0 +1,23 @@
+# Maintainer: Bass <https://github.com/WalmartCorpse/bass>
+pkgname=bass-welcome
+pkgver=1.0
+pkgrel=1
+pkgdesc='Bass Welcome app (autostarts once on first login)'
+arch=('any')
+url='https://github.com/WalmartCorpse/bass'
+license=('GPL-3.0-or-later')
+depends=('python' 'pyside6' 'bass-cli' 'konsole' 'kscreen' 'systemsettings')
+source=()
+
+package() {
+  local src="$startdir" site
+  site="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+  install -d "$pkgdir$site"
+  cp -r "$src/src/bass_welcome" "$pkgdir$site/"
+  find "$pkgdir$site" -name __pycache__ -prune -exec rm -rf {} +
+  install -Dm755 "$src/bass-welcome" "$pkgdir/usr/bin/bass-welcome"
+  install -Dm644 "$src/org.bass.welcome.desktop" \
+    "$pkgdir/usr/share/applications/org.bass.welcome.desktop"
+  install -Dm644 "$src/org.bass.welcome.autostart.desktop" \
+    "$pkgdir/etc/xdg/autostart/org.bass.welcome.desktop"
+}

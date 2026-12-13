@@ -1,0 +1,73 @@
+
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QApplication
+
+from bass_cc.client import (AudioStatus, BackupStatus, BassClient, BootReportStatus,
+                            NetStatus, SecurityStatus, Snapshot)
+
+
+class FakeClient(BassClient):
+    def __init__(self, failed=False):
+        self.failed = failed
+
+    def boost(self): return False
+    def show(self): return False
+    def snapshots(self): return [Snapshot(1, "d", "x")]
+    def backup_status(self): return BackupStatus()
+    def security(self): return SecurityStatus()
+    def net(self): return NetStatus(available=False)
+    def audio(self): return AudioStatus()
+    def boot_report(self): return BootReportStatus(previous_boot_failed=self.failed, code="BASS-1")
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+def _wait(qapp, cond, limit=5):
+    import time
+    from PySide6.QtCore import QThreadPool
+    t = time.time()
+    while not cond() and time.time() - t < limit:
+        qapp.processEvents()
+        time.sleep(0.01)
+    QThreadPool.globalInstance().waitForDone(2000)
+    qapp.processEvents()
+
+
+def test_boot_report_banner_shown_when_previous_boot_failed(qapp):
+    from bass_cc.app import ControlCenter
+    w = ControlCenter(FakeClient(failed=True))
+    _wait(qapp, lambda: not w.banner.isHidden())
+    assert not w.banner.isHidden() and "problem" in w.banner.text()
+    w2 = ControlCenter(FakeClient(failed=False))
+    _wait(qapp, lambda: False, 0.3)
+    assert w2.banner.isHidden()
+
+
+def test_every_page_refreshes_with_fake_client(qapp):
+    from bass_cc.app import ControlCenter
+    w = ControlCenter(FakeClient())
+    for i in range(w.nav.count()):
+        w.nav.setCurrentRow(i)
+    _wait(qapp, lambda: w.pages[1].list.count() == 1)
+    assert w.pages[1].list.count() == 1
+
+
+def test_welcome_window_walks_the_flow(qapp, tmp_path):
+    from bass_welcome.steps import WelcomeFlow
+    from bass_welcome.window import WelcomeWindow
+    flow = WelcomeFlow(tmp_path / "done")
+    w = WelcomeWindow(flow, outputs=lambda: ["DP-1: 2560x1080 @ 144 Hz"], audio=lambda: "GoXLR: x")
+    seen_skip = []
+    while flow.current != "done":
+        seen_skip.append((flow.current, not w.skip_btn.isHidden()))
+        w.next_btn.click()
+    assert [n for n, s in seen_skip if s] == ["backup", "ma3"]
+    w.next_btn.click()
+    assert flow.is_done

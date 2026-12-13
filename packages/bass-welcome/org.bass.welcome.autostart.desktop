@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to Bass
+Comment=Shows the first-start tour once, then does nothing
+Exec=bass-welcome --autostart
+Icon=bass
+Terminal=false
+NoDisplay=true
+X-KDE-autostart-phase=2

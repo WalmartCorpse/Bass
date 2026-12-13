@@ -27,15 +27,11 @@ setup() {
   done
 }
 
-# TODO(Task 14): bass-controlcenter and bass-welcome move back to depends once
-# their packages exist; until then they are optdepends so bass-meta installs.
-@test "meta lists the Task 14 GUIs as optdepends until they exist" {
-  grep -qE "^  'bass-controlcenter: " "$META"
-  grep -qE "^  'bass-welcome: " "$META"
+@test "meta depends on the Control Center and Welcome app" {
   deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
-  [[ "$deps" != *bass-controlcenter* ]]
-  [[ "$deps" != *bass-welcome* ]]
-  grep -q 'TODO(Task 14)' "$META"
+  [[ "$deps" == *"'bass-controlcenter'"* ]]
+  [[ "$deps" == *"'bass-welcome'"* ]]
+  ! grep -q 'TODO(Task 14)' "$META"
 }
 
 @test "curseforge-bin is optional until upstream checksums are fixed" {

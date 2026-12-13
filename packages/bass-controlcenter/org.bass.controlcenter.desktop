@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bass Control Center
+Comment=Bass Boost, snapshots, backups, updates, security and network
+Exec=bass-controlcenter
+Icon=bass
+Terminal=false
+Categories=System;Settings;
+StartupWMClass=org.bass.controlcenter

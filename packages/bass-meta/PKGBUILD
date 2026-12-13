@@ -36,13 +36,8 @@ depends=(
   # boot report QR + GUIs
   'qrencode' 'pyside6'
   # Bass packages
-  'bass-cli' 'bass-settings' 'bass-branding'
+  'bass-cli' 'bass-settings' 'bass-branding' 'bass-controlcenter' 'bass-welcome'
 )
-# TODO(Task 14): move bass-controlcenter and bass-welcome back into depends
-# (and into scripts/check-meta.sh's required list) once Task 14 adds them.
-# Until then they are optdepends so bass-meta, and the ISO, can be installed.
 optdepends=(
   'curseforge-bin: Minecraft mod manager - install once upstream checksums are fixed'
-  'bass-controlcenter: Bass Control Center (Task 14)'
-  'bass-welcome: first-login Welcome app (Task 14)'
 )

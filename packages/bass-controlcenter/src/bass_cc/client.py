@@ -1,0 +1,207 @@
+"""BassClient: the only place the Control Center talks to the `bass` CLI.
+
+Every call is an argv list (never a shell). The runner is injectable so tests
+need no real system. Exit code 3 means "not available" and becomes a value
+with available=False, never an exception.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass, field
+from typing import Callable
+
+Runner = Callable[[list[str]], "tuple[int, str]"]
+
+BASS = "bass"
+TERMINAL = ["konsole", "--hold", "-e"]
+
+
+def subprocess_runner(argv: list[str]) -> tuple[int, str]:
+    """Run argv, return (exit code, stdout). Missing binary or timeout -> 3 / 1."""
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
+    except FileNotFoundError:
+        return 3, ""
+    except subprocess.TimeoutExpired:
+        return 1, ""
+    return p.returncode, p.stdout
+
+
+class BassError(Exception):
+    """A bass command failed (exit 1/2) or printed unusable output."""
+
+
+@dataclass
+class Snapshot:
+    id: int
+    date: str
+    description: str
+
+
+@dataclass
+class BackupStatus:
+    configured: bool = False
+    available: bool = False
+    last_success: str | None = None
+    days_since: int | None = None
+    warn: bool = True
+
+
+@dataclass
+class SecurityStatus:
+    firewall: bool = False
+    secureboot: bool = False
+    setup_mode: bool = False
+    encryption: bool = False
+    apparmor: bool = False
+    available: bool = True
+
+
+@dataclass
+class NetStatus:
+    available: bool = True
+    reason: str = ""
+    iface: str = ""
+    speed_mbps: int | None = None
+    speed_ok: bool = True
+    eee: bool = False
+    dns: list[str] = field(default_factory=list)
+    dot: bool = False
+
+
+@dataclass
+class AudioStatus:
+    available: bool = True
+    goxlr: str = "not connected"
+    rate: int = 48000
+    buffers: str = "safe"
+
+    @property
+    def goxlr_connected(self) -> bool:
+        return self.goxlr == "connected"
+
+
+@dataclass
+class BootReportStatus:
+    available: bool = True
+    previous_boot_failed: bool = False
+    report: str | None = None
+    code: str | None = None
+
+
+@dataclass
+class Ma3Status:
+    available: bool = True
+    installed: bool = False
+    version: str | None = None
+
+
+def _pick(cls, data: dict, **overrides):
+    names = cls.__dataclass_fields__.keys()
+    kw = {k: v for k, v in data.items() if k in names}
+    kw.update(overrides)
+    return cls(**kw)
+
+
+class BassClient:
+    def __init__(self, runner: Runner = subprocess_runner):
+        self._run = runner
+
+    # -- plumbing ---------------------------------------------------------
+    def _json(self, *args: str) -> tuple[int, dict]:
+        rc, out = self._run([BASS, *args, "--json"])
+        if rc == 3:
+            try:
+                data = json.loads(out) if out.strip() else {}
+            except ValueError:
+                data = {}
+            return 3, data if isinstance(data, dict) else {}
+        if rc != 0:
+            raise BassError(f"bass {' '.join(args)} failed (exit {rc})")
+        try:
+            data = json.loads(out)
+        except ValueError as e:
+            raise BassError(f"bass {' '.join(args)}: bad JSON") from e
+        if not isinstance(data, dict):
+            raise BassError(f"bass {' '.join(args)}: unexpected JSON")
+        return 0, data
+
+    def _do(self, *args: str) -> None:
+        rc, _ = self._run([BASS, *args])
+        if rc not in (0, 3):
+            raise BassError(f"bass {' '.join(args)} failed (exit {rc})")
+
+    # -- argv builders for the GUI's own QProcess runs ---------------------
+    @staticmethod
+    def argv(*args: str) -> list[str]:
+        return [BASS, *args]
+
+    @staticmethod
+    def terminal_argv(*cmd: str) -> list[str]:
+        """Run cmd in Konsole, held open. Used for anything that prints a secret
+        (backup set) or needs a password / interaction."""
+        return [*TERMINAL, *cmd]
+
+    # -- toggles ----------------------------------------------------------
+    def boost(self) -> bool:
+        rc, d = self._json("boost", "status")
+        return rc == 0 and bool(d.get("boost", False))
+
+    def set_boost(self, on: bool) -> None:
+        self._do("boost", "on" if on else "off")
+
+    def show(self) -> bool:
+        rc, d = self._json("show", "status")
+        return rc == 0 and bool(d.get("show", False))
+
+    def set_show(self, on: bool) -> None:
+        self._do("show", "on" if on else "off")
+
+    # -- snapshots --------------------------------------------------------
+    def snapshots(self) -> list[Snapshot]:
+        rc, d = self._json("snapshot", "list")
+        if rc == 3:
+            return []
+        return [Snapshot(int(s["id"]), str(s.get("date", "")), str(s.get("description", "")))
+                for s in d.get("snapshots", [])]
+
+    def restore(self, id: int) -> str:
+        """Return the boot-menu instructions. Nothing is restored here."""
+        rc, out = self._run([BASS, "snapshot", "restore", str(int(id))])
+        if rc != 0:
+            raise BassError(f"bass snapshot restore {id} failed (exit {rc})")
+        return out
+
+    # -- status pages -----------------------------------------------------
+    def backup_status(self) -> BackupStatus:
+        rc, d = self._json("backup", "status")
+        return BackupStatus() if rc == 3 else _pick(BackupStatus, d)
+
+    def security(self) -> SecurityStatus:
+        rc, d = self._json("security", "status")
+        return SecurityStatus(available=False) if rc == 3 else _pick(SecurityStatus, d)
+
+    def net(self) -> NetStatus:
+        rc, d = self._json("net", "status")
+        if rc == 3 or d.get("available") is False:
+            return NetStatus(available=False, reason=str(d.get("reason", "")))
+        return _pick(NetStatus, d, available=True)
+
+    def audio(self) -> AudioStatus:
+        rc, d = self._json("audio", "status")
+        return AudioStatus(available=False) if rc == 3 else _pick(AudioStatus, d)
+
+    def set_buffers(self, preset: str) -> None:
+        if preset not in ("low", "safe"):
+            raise ValueError(preset)
+        self._do("audio", "buffers", preset)
+
+    def boot_report(self) -> BootReportStatus:
+        rc, d = self._json("report", "status")
+        return BootReportStatus(available=False) if rc == 3 else _pick(BootReportStatus, d)
+
+    def ma3(self) -> Ma3Status:
+        rc, d = self._json("ma3", "status")
+        return Ma3Status(available=False) if rc == 3 else _pick(Ma3Status, d)
