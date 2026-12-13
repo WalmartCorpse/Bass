@@ -1,1 +1,2 @@
 enable bass-update-reminder.timer
+enable bass-steam-compat.service

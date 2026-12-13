@@ -1,0 +1,161 @@
+load helpers
+
+setup() {
+  setup_bass_env
+  SETTINGS="$BASS_REPO_DIR/packages/bass-settings"
+  FIX="$BASS_REPO_DIR/tests/stubs/fixtures/cachyos-settings-gaming.txt"
+  SCRIPT="$SETTINGS/steam/steam-default-compat"
+  ENVF="$SETTINGS/environment/bass-gaming.conf"
+  MH="$SETTINGS/mangohud/MangoHud.conf"
+  # fake Steam + Proton-GE install
+  export STEAM_DIR="$BASS_ROOT/home/.local/share/Steam"
+  export BASS_COMPAT_TOOL_DIR="$BASS_ROOT/usr/share/steam/compatibilitytools.d/proton-ge-custom"
+  mkdir -p "$STEAM_DIR/config" "$BASS_COMPAT_TOOL_DIR" "$BASS_ROOT/bin"
+  echo '"compatibilitytools" {}' >"$BASS_COMPAT_TOOL_DIR/compatibilitytool.vdf"
+  VDF="$STEAM_DIR/config/config.vdf"
+  # pgrep stub: exit status from $BASS_ROOT/steam-running
+  printf '#!/bin/sh\n[ -e "%s/steam-running" ]\n' "$BASS_ROOT" >"$BASS_ROOT/bin/pgrep"
+  chmod +x "$BASS_ROOT/bin/pgrep"
+  export PATH="$BASS_ROOT/bin:$PATH"
+}
+teardown() { teardown_bass_env; }
+
+manifest_dest() { awk -v s="$1" '$1==s {print $2}' "$SETTINGS/files.manifest"; }
+
+write_vdf() { # write_vdf <body of the Steam block>
+  printf '"InstallConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n%s\t\t\t}\n\t\t}\n\t}\n}\n' "$1" >"$VDF"
+}
+
+# ---- static files ----------------------------------------------------------
+
+@test "fixture records the CachyOS-Settings commit it was built from" {
+  grep -qE '^# Commit: [0-9a-f]{40} ' "$FIX"
+}
+
+@test "ntsync is loaded at boot (by cachyos-settings; Bass does not repeat it)" {
+  grep -qx 'module: ntsync' "$FIX"
+  [ ! -e "$SETTINGS/modules-load/ntsync.conf" ]
+  ! grep -q 'modules-load.d' "$SETTINGS/files.manifest"
+  grep -q "'cachyos-settings'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
+}
+
+@test "MangoHud is off by default and positioned top-left" {
+  grep -qx 'no_display' "$MH"
+  grep -qx 'position=top-left' "$MH"
+  [ "$(manifest_dest mangohud/MangoHud.conf)" = /etc/skel/.config/MangoHud/MangoHud.conf ]
+}
+
+@test "MangoHud shows fps, frametime, CPU/GPU temps and load; hotkey is Shift_R+F12" {
+  for k in fps frametime frame_timing=1 cpu_stats cpu_temp gpu_stats gpu_temp 'toggle_hud=Shift_R+F12'; do
+    grep -qx "$k" "$MH" || { echo "missing: $k"; return 1; }
+  done
+}
+
+@test "gaming environment file lives in the vendor dir and has only KEY=value lines" {
+  [ "$(manifest_dest environment/bass-gaming.conf)" = /usr/lib/environment.d/60-bass-gaming.conf ]
+  ! grep -vE '^(#.*|[A-Za-z_][A-Za-z0-9_]*=[^ ]*|)$' "$ENVF"
+  grep -q '^[A-Za-z_]' "$ENVF"
+}
+
+@test "no gaming env var duplicates a CachyOS settings key" {
+  while IFS='=' read -r name _; do
+    ! grep -qxF "env: $name" "$FIX" || { echo "duplicate: $name"; return 1; }
+  done < <(grep -E '^[A-Za-z_]' "$ENVF")
+  # nor a sysctl key
+  ! grep -E '^[a-z_.]+ *=' "$ENVF"
+  # and each env var is set once inside the file
+  [ -z "$(grep -E '^[A-Za-z_]' "$ENVF" | cut -d= -f1 | sort | uniq -d)" ]
+}
+
+@test "no env var or file touches game directories" {
+  ! grep -rE 'steamapps/common' "$ENVF" "$MH" "$SCRIPT" "$SETTINGS/systemd/bass-steam-compat.service"
+  ! grep -rEi 'steamapps' "$SCRIPT" | grep -vE '^\s*#'
+}
+
+@test "steam default tool script and unit are installed and enabled by preset" {
+  [ "$(manifest_dest steam/steam-default-compat)" = /usr/lib/bass-settings/steam-default-compat ]
+  grep -qE '^steam/steam-default-compat .* 755$' "$SETTINGS/files.manifest"
+  [ "$(manifest_dest systemd/bass-steam-compat.service)" = /usr/lib/systemd/user/bass-steam-compat.service ]
+  grep -qx 'enable bass-steam-compat.service' "$SETTINGS/systemd/81-bass-settings-user.preset"
+  grep -q 'ExecStart=/usr/lib/bass-settings/steam-default-compat' "$SETTINGS/systemd/bass-steam-compat.service"
+  grep -q 'bass-steam-compat.service' "$SETTINGS/bass-settings.install"
+}
+
+@test "bass-meta depends on cachyos-settings and check-meta requires it" {
+  grep -q "'cachyos-settings'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
+  grep -q 'cachyos-settings' "$BASS_REPO_DIR/scripts/check-meta.sh"
+}
+
+# ---- Proton-GE default tool script ------------------------------------------
+
+@test "steam compat: sets Proton-GE as default when mapping is missing" {
+  write_vdf $'\t\t\t\t"AutoUpdateWindowStart"\t\t"-1"\n'
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -q '"CompatToolMapping"' "$VDF"
+  grep -q '"name"[[:space:]]*"Proton-GE"' "$VDF"
+  grep -q '"AutoUpdateWindowStart"' "$VDF"
+  [ "$(tr -cd '{' <"$VDF" | wc -c)" -eq "$(tr -cd '}' <"$VDF" | wc -c)" ]
+  [ -f "$VDF.bass-backup" ]
+}
+
+@test "steam compat: adds entry 0 to an existing mapping without touching others" {
+  write_vdf $'\t\t\t\t"CompatToolMapping"\n\t\t\t\t{\n\t\t\t\t\t"730"\n\t\t\t\t\t{\n\t\t\t\t\t\t"name"\t\t"proton_9"\n\t\t\t\t\t}\n\t\t\t\t}\n'
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -q '"name"[[:space:]]*"proton_9"' "$VDF"
+  grep -q '"0"' "$VDF"
+  grep -q '"Proton-GE"' "$VDF"
+  [ "$(tr -cd '{' <"$VDF" | wc -c)" -eq "$(tr -cd '}' <"$VDF" | wc -c)" ]
+}
+
+@test "steam compat: never overrides a default the owner already chose" {
+  write_vdf $'\t\t\t\t"CompatToolMapping"\n\t\t\t\t{\n\t\t\t\t\t"0"\n\t\t\t\t\t{\n\t\t\t\t\t\t"name"\t\t"proton_experimental"\n\t\t\t\t\t}\n\t\t\t\t}\n'
+  cp "$VDF" "$BASS_ROOT/before"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  cmp "$VDF" "$BASS_ROOT/before"
+  [ ! -e "$VDF.bass-backup" ]
+}
+
+@test "steam compat: is idempotent" {
+  write_vdf $'\t\t\t\t"AutoUpdateWindowStart"\t\t"-1"\n'
+  "$SCRIPT"
+  cp "$VDF" "$BASS_ROOT/once"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  cmp "$VDF" "$BASS_ROOT/once"
+}
+
+@test "steam compat: does nothing while Steam is running (it would rewrite the file)" {
+  write_vdf $'\t\t\t\t"AutoUpdateWindowStart"\t\t"-1"\n'
+  cp "$VDF" "$BASS_ROOT/before"
+  touch "$BASS_ROOT/steam-running"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  cmp "$VDF" "$BASS_ROOT/before"
+}
+
+@test "steam compat: does nothing when Steam has no config yet" {
+  rm -rf "$STEAM_DIR"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -e "$VDF" ]
+}
+
+@test "steam compat: does nothing when Proton-GE is not installed" {
+  rm -rf "$BASS_COMPAT_TOOL_DIR"
+  write_vdf $'\t\t\t\t"AutoUpdateWindowStart"\t\t"-1"\n'
+  cp "$VDF" "$BASS_ROOT/before"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  cmp "$VDF" "$BASS_ROOT/before"
+}
+
+@test "steam compat: leaves an unrecognised config.vdf alone" {
+  echo 'garbage {' >"$VDF"
+  cp "$VDF" "$BASS_ROOT/before"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  cmp "$VDF" "$BASS_ROOT/before"
+}

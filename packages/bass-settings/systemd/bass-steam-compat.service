@@ -1,0 +1,9 @@
+[Unit]
+Description=Make Proton-GE Steam's default compatibility tool (only if none is set)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/bass-settings/steam-default-compat
+
+[Install]
+WantedBy=default.target

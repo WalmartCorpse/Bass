@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Make Proton-GE Steam's default compatibility tool, once, and only safely.
+
+Steam keeps the global default in config/config.vdf under
+CompatToolMapping -> "0", and rewrites that file while it runs. So this:
+  * does nothing if Steam is running, has no config yet, or Proton-GE is not
+    installed (it retries at the next login);
+  * never replaces a default ("0") that already exists;
+  * edits only that one block, keeps a one-time backup (config.vdf.bass-backup),
+    and writes atomically; if the file looks unfamiliar it is left untouched.
+It never touches game files or directories.
+
+Environment (for tests): STEAM_DIR, BASS_COMPAT_TOOL_DIR.
+"""
+import os
+import re
+import subprocess
+import sys
+
+TOOL = "Proton-GE"  # internal name set by proton-ge-custom-bin
+
+
+def log(msg):
+    print("bass-steam-compat: " + msg)
+
+
+def block_end(lines, open_idx):
+    """Index of the '}' matching the '{' on line open_idx, or None."""
+    depth = 0
+    for i in range(open_idx, len(lines)):
+        depth += lines[i].count("{") - lines[i].count("}")
+        if depth == 0:
+            return i
+    return None
+
+
+def find_key_block(lines, key, start, end):
+    """(key_idx, open_idx, close_idx) of the first block named key in [start, end)."""
+    pat = re.compile(r'^\s*"%s"\s*$' % re.escape(key))
+    for i in range(start, end):
+        if pat.match(lines[i]):
+            j = i + 1
+            if j < end and lines[j].strip() == "{":
+                close = block_end(lines, j)
+                if close is not None and close < end:
+                    return i, j, close
+    return None
+
+
+def has_default(lines, open_idx, close_idx):
+    depth = 0
+    for i in range(open_idx, close_idx + 1):
+        if depth == 1 and re.match(r'^\s*"0"\s*$', lines[i]):
+            return True
+        depth += lines[i].count("{") - lines[i].count("}")
+    return False
+
+
+def entry(indent):
+    t = "\t"
+    return [
+        indent + '"0"\n',
+        indent + "{\n",
+        indent + t + '"name"\t\t"%s"\n' % TOOL,
+        indent + t + '"config"\t\t""\n',
+        indent + t + '"priority"\t\t"75"\n',
+        indent + "}\n",
+    ]
+
+
+def edit(lines):
+    """Return new lines, or None for 'leave alone'."""
+    n = len(lines)
+    scopes = ["InstallConfigStore", "Software", "Valve", "Steam"]
+    start, end, steam_open = 0, n, None
+    for key in scopes:
+        found = find_key_block(lines, key, start, end)
+        if not found:
+            return None
+        _, steam_open, close = found
+        start, end = steam_open + 1, close
+    indent = re.match(r"\s*", lines[steam_open]).group(0) + "\t"
+    found = find_key_block(lines, "CompatToolMapping", start, end)
+    if found:
+        _, op, cl = found
+        if has_default(lines, op, cl):
+            return []  # already has a default: leave alone
+        sub = re.match(r"\s*", lines[op]).group(0) + "\t"
+        return lines[: op + 1] + entry(sub) + lines[op + 1 :]
+    block = [indent + '"CompatToolMapping"\n', indent + "{\n"] + entry(indent + "\t") + [indent + "}\n"]
+    return lines[: steam_open + 1] + block + lines[steam_open + 1 :]
+
+
+def main():
+    steam = os.environ.get("STEAM_DIR") or os.path.expanduser("~/.local/share/Steam")
+    tooldir = os.environ.get("BASS_COMPAT_TOOL_DIR", "/usr/share/steam/compatibilitytools.d/proton-ge-custom")
+    cfg = os.path.join(steam, "config", "config.vdf")
+    if not os.path.isfile(cfg):
+        log("Steam has no config yet; will retry at next login")
+        return 0
+    if not os.path.isfile(os.path.join(tooldir, "compatibilitytool.vdf")):
+        log("Proton-GE is not installed; nothing to do")
+        return 0
+    if subprocess.run(["pgrep", "-x", "steam"], stdout=subprocess.DEVNULL).returncode == 0:
+        log("Steam is running; will retry at next login")
+        return 0
+    with open(cfg, encoding="utf-8") as f:
+        lines = f.readlines()
+    new = edit(lines)
+    if new is None:
+        log("config.vdf not in the expected shape; left unchanged")
+        return 0
+    if new == []:
+        log("a default compatibility tool is already set; left unchanged")
+        return 0
+    if "".join(new).count("{") != "".join(new).count("}"):
+        log("internal check failed; left unchanged")
+        return 0
+    backup = cfg + ".bass-backup"
+    if not os.path.exists(backup):
+        with open(backup, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+    tmp = cfg + ".bass-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.writelines(new)
+    os.replace(tmp, cfg)
+    log("set %s as Steam's default compatibility tool" % TOOL)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

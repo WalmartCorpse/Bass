@@ -6,7 +6,7 @@
 set -u
 
 required=(
-  linux-cachyos linux-cachyos-nvidia-open nvidia-utils lib32-nvidia-utils
+  cachyos-settings   linux-cachyos linux-cachyos-nvidia-open nvidia-utils lib32-nvidia-utils
   plasma-meta sddm konsole yakuake zsh steam vesktop wine-staging winetricks
   proton-ge-custom protonup-qt mangohud gamemode gamescope easyeffects
   goxlr-utility goxlr-utility-ui curseforge-bin grimoire-bin snapper snap-pac

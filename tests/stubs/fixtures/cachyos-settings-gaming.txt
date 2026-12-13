@@ -1,0 +1,18 @@
+# What CachyOS-Settings sets that Bass must not set a second time.
+# Source: https://github.com/CachyOS/CachyOS-Settings
+# Commit: 984681c7d143641944ab7caf50817017bcd2af8d (default branch, fetched 2026-12-12)
+# Built from the repo's file list: it ships NO environment.d files and no
+# environment variables; it ships usr/lib/modules-load.d/ntsync.conf (content:
+# "ntsync") and usr/lib/sysctl.d/70-cachyos-settings.conf (keys below).
+# Format: "<kind>: <name>", kind = env | module | sysctl
+module: ntsync
+sysctl: kernel.kptr_restrict
+sysctl: kernel.nmi_watchdog
+sysctl: kernel.printk
+sysctl: kernel.sysrq
+sysctl: kernel.unprivileged_userns_clone
+sysctl: net.core.netdev_max_backlog
+sysctl: vm.dirty_background_ratio
+sysctl: vm.dirty_ratio
+sysctl: vm.swappiness
+sysctl: vm.vfs_cache_pressure

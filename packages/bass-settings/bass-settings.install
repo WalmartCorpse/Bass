@@ -6,6 +6,6 @@ post_install() {
   # never undoes a zone or service choice the owner made.
   firewall-offline-cmd --set-default-zone=bass >/dev/null 2>&1 || true
   systemctl preset apparmor.service firewalld.service >/dev/null 2>&1 || true
-  systemctl --global preset bass-update-reminder.timer >/dev/null 2>&1 || true
+  systemctl --global preset bass-update-reminder.timer bass-steam-compat.service >/dev/null 2>&1 || true
   sysctl --system >/dev/null 2>&1 || true
 }

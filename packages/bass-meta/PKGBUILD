@@ -13,6 +13,8 @@ url='https://github.com/WalmartCorpse/bass'
 license=('GPL-3.0-or-later')
 depends=(
   # kernel + NVIDIA (open modules, prebuilt, matched to the kernel; no DKMS)
+  # CachyOS base settings (sysctl, NTSYNC autoload, zram, udev); Bass adds only what they lack
+  'cachyos-settings'
   'linux-cachyos' 'linux-cachyos-nvidia-open' 'nvidia-utils' 'lib32-nvidia-utils'
   # desktop
   'plasma-meta' 'sddm' 'konsole' 'yakuake' 'zsh'

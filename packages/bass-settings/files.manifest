@@ -11,3 +11,7 @@ systemd/81-bass-settings-user.preset /usr/lib/systemd/user-preset/81-bass-settin
 systemd/bass-update-reminder.service /usr/lib/systemd/user/bass-update-reminder.service 644
 systemd/bass-update-reminder.timer /usr/lib/systemd/user/bass-update-reminder.timer 644
 zen/policies.json /var/lib/flatpak/extension/app.zen_browser.zen.systemconfig/x86_64/stable/policies/policies.json 644
+environment/bass-gaming.conf /usr/lib/environment.d/60-bass-gaming.conf 644
+mangohud/MangoHud.conf /etc/skel/.config/MangoHud/MangoHud.conf 644
+steam/steam-default-compat /usr/lib/bass-settings/steam-default-compat 755
+systemd/bass-steam-compat.service /usr/lib/systemd/user/bass-steam-compat.service 644
