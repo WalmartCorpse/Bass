@@ -1,0 +1,20 @@
+# Maintainer: Bass <https://github.com/WalmartCorpse/bass>
+pkgname=bass-settings
+pkgver=1.0
+pkgrel=1
+pkgdesc='Bass system configuration files (snapper, pacman hooks, ...)'
+arch=('any')
+url='https://github.com/WalmartCorpse/bass'
+license=('GPL-3.0-or-later')
+depends=('snapper' 'snap-pac' 'sbctl')
+source=()
+
+# Files are installed from files.manifest:
+#   <source-relative-path> <install-absolute-path> <mode>
+package() {
+  local src="$startdir" s d m
+  while read -r s d m; do
+    [[ -z "$s" || "$s" == \#* ]] && continue
+    install -Dm"$m" "$src/$s" "$pkgdir$d"
+  done <"$src/files.manifest"
+}

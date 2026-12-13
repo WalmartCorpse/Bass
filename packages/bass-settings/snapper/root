@@ -1,0 +1,25 @@
+# Bass snapper config for the root Btrfs subvolume.
+# Installed to /etc/snapper/configs/root. snap-pac takes the pre/post
+# snapshots around every pacman transaction; they are cleaned by the number
+# algorithm below (keep the last 10). No timeline snapshots.
+SUBVOLUME="/"
+FSTYPE="btrfs"
+QGROUP=""
+SPACE_LIMIT="0.5"
+FREE_LIMIT="0.2"
+
+# Let wheel list snapshots without root (bass snapshot list runs as the user).
+ALLOW_USERS=""
+ALLOW_GROUPS="wheel"
+SYNC_ACL="yes"
+
+TIMELINE_CREATE="no"
+TIMELINE_CLEANUP="no"
+
+NUMBER_CLEANUP="yes"
+NUMBER_MIN_AGE="1800"
+NUMBER_LIMIT="10"
+NUMBER_LIMIT_IMPORTANT="10"
+
+EMPTY_PRE_POST_CLEANUP="yes"
+EMPTY_PRE_POST_MIN_AGE="1800"

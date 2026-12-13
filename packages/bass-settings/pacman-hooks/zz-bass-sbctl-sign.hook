@@ -1,0 +1,24 @@
+# Re-sign every file sbctl tracks (kernels, bootloader) after each transaction
+# so that snapshot kernels copied by limine-snapper-sync still boot with
+# Secure Boot on.
+#
+# Ordering: libalpm runs hooks in filename order. limine-snapper-sync's own
+# pacman hook uses a numeric-prefix name (UNVERIFIED: the upstream tarball on
+# gitlab.com/Zesko/limine-snapper-sync was not reachable when this was written,
+# and the AUR PKGBUILD only copies install/arch-linux/{etc,usr} wholesale, so
+# the hook name is not visible there). "zz-" sorts after any digit-prefixed or
+# ordinary name, so this runs after it. Re-check the real filename with
+# `pacman -Ql limine-snapper-sync | grep hooks` on the built package.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/modules/*/vmlinuz
+Target = usr/lib/limine/*
+Target = boot/*
+Target = efi/*
+
+[Action]
+Description = Bass: signing kernels and bootloader with sbctl
+When = PostTransaction
+Exec = /usr/bin/sbctl sign-all
