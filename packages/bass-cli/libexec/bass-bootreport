@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# bass-bootreport - full-screen boot crash report on the console.
+# Usage: bass-bootreport --mode emergency|dm [--tty ttyN] [--timeout SECONDS]
+#
+#  emergency  runs as ExecStartPre of emergency.service / rescue.service on the
+#             console; key 3 (or the idle timeout, default 300 s) returns, and
+#             systemd then goes on to the normal sulogin shell. It never
+#             blocks the root shell.
+#  dm         runs as bass-bootreport@ttyN.service after display-manager.service
+#             failed, on a free VT (never tty1, which SDDM owns). Terminal runs
+#             login on that VT and comes back to the report when it exits.
+#
+# Layout: large high-contrast text (terminus ter-v32b when installed), white on
+# black, screen cleared. Keys: 1 roll back, 2 retry, 3 terminal, 4 more log
+# (pages; the last page is the QR drawn with a small font so it fits).
+set -u
+
+BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
+# shellcheck disable=SC1091
+. "$BASS_LIB/common.sh" || exit 1
+BASS_CMD="${BASS_CMD:-bass}"
+
+mode="" tty="" timeout=""
+while (($#)); do
+  case "$1" in
+    --mode) mode="${2:-}"; shift 2 ;;
+    --tty) tty="${2:-}"; shift 2 ;;
+    --timeout) timeout="${2:-}"; shift 2 ;;
+    *) echo "usage: bass-bootreport --mode emergency|dm [--tty ttyN] [--timeout S]" >&2; exit 2 ;;
+  esac
+done
+[[ "$mode" == emergency || "$mode" == dm ]] || { echo "bass-bootreport: bad --mode" >&2; exit 2; }
+if [[ -n "$tty" ]]; then
+  # Never tty1: SDDM owns it.
+  [[ "$tty" =~ ^tty([2-9]|1[0-9])$ ]] || { echo "bass-bootreport: refusing tty '$tty' (tty2-tty19 only)" >&2; exit 2; }
+fi
+if [[ -z "$timeout" ]]; then
+  [[ "$mode" == emergency ]] && timeout=300 || timeout=0
+fi
+
+if [[ -n "$tty" ]]; then
+  exec <"/dev/$tty" >"/dev/$tty" 2>&1 || exit 1
+  chvt "${tty#tty}" 2>/dev/null || true
+fi
+
+BIGFONT=ter-v32b
+SMALLFONT=ter-v16n
+work="$(mktemp -d)" || exit 1
+trap 'rm -rf "$work"' EXIT
+report="$work/report.txt"
+
+have_font() { compgen -G "$(bass_path /usr/share/kbd/consolefonts)/$1.*" >/dev/null; }
+use_font() { have_font "$1" && setfont "$1" 2>/dev/null; return 0; }
+paint() { printf '\033[0;97;40m\033[2J\033[H'; } # white on black, clear
+rows() { local r; r="$(stty size 2>/dev/null | cut -d' ' -f1)"; echo "${r:-24}"; }
+
+collect() {
+  if ! "$BASS_CMD" report collect --boot 0 --out "$report" 2>/dev/null; then
+    printf 'BASS BOOT REPORT  code ????????\nThe report could not be generated.\n[1] Roll back to last working snapshot  [2] Retry  [3] Terminal  [4] More log\n' >"$report"
+    : >"$report.full"
+  fi
+}
+
+main_screen() {
+  local n avail
+  paint
+  n="$(wc -l <"$report")"
+  avail=$(($(rows) - n - 2))
+  if ((avail > 20)); then
+    "$BASS_CMD" report show --file "$report" --qr-rows "$avail"
+  else
+    head -n $((n - 1)) "$report"
+    echo "QR: last page of [4]"
+    tail -n 1 "$report"
+  fi
+}
+
+wait_key() { # sets $key; returns 1 on timeout
+  key=""
+  if [[ "$timeout" -gt 0 ]]; then
+    IFS= read -rsn1 -t "$timeout" key
+  else
+    IFS= read -rsn1 key
+  fi
+}
+
+press_any() {
+  printf '\n(press any key)'
+  IFS= read -rsn1 -t 600 _ || true
+}
+
+more_log() {
+  local page=0 per total pages i start
+  local -a lines
+  mapfile -t lines <"$report.full"
+  total=${#lines[@]}
+  per=$(($(rows) - 3))
+  ((per < 5)) && per=5
+  pages=$(((total + per - 1) / per))
+  while ((page < pages)); do
+    paint
+    start=$((page * per))
+    printf 'LOG page %d/%d  (any key: next, q: back)\n' $((page + 1)) $((pages + 1))
+    for ((i = start; i < start + per && i < total; i++)); do
+      printf '%s\n' "${lines[i]:0:200}"
+    done
+    IFS= read -rsn1 key || return 0
+    [[ "$key" == q ]] && return 0
+    page=$((page + 1))
+  done
+  # Last page: the QR, with a small font so it fits.
+  use_font "$SMALLFONT"
+  paint
+  "$BASS_CMD" report show --file "$report" --qr-rows "$(($(rows) - 2))" | sed -n '/^Disks:/,/^\[1\]/{/^Disks:/d;/^\[1\]/d;p}'
+  printf 'QR of the compressed log (press any key)'
+  IFS= read -rsn1 _ || true
+  use_font "$BIGFONT"
+}
+
+use_font "$BIGFONT"
+collect
+while true; do
+  main_screen
+  if ! wait_key; then
+    # Idle timeout (emergency mode only): hand over to the root shell.
+    printf '\nNo key pressed, continuing to the terminal.\n'
+    exit 0
+  fi
+  case "$key" in
+    1)
+      printf '\n'
+      "$BASS_CMD" report rollback
+      printf '\nReboot into the boot menu now? [y/N] '
+      IFS= read -rsn1 ans || ans=n
+      if [[ "$ans" == y || "$ans" == Y ]]; then
+        systemctl reboot --boot-loader-menu=60
+      fi
+      press_any
+      ;;
+    2)
+      if [[ "$mode" == emergency ]]; then
+        systemctl --no-block default
+        exit 0
+      fi
+      systemctl restart --no-block display-manager.service
+      chvt 1 2>/dev/null || true
+      sleep 5
+      ;;
+    3)
+      if [[ "$mode" == emergency ]]; then
+        exit 0
+      fi
+      paint
+      /usr/bin/login || true
+      ;;
+    4) more_log ;;
+    *) ;;
+  esac
+done

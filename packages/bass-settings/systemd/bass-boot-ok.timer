@@ -1,0 +1,10 @@
+[Unit]
+Description=Bass boot marker (ok) check
+
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=60
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

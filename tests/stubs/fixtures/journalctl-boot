@@ -1,0 +1,56 @@
+[         1.000000] host app[1]: first-noise-line-0001 failed thing 1
+[         2.000000] host app[2]: first-noise-line-0002 failed thing 2
+[         3.000000] host app[3]: first-noise-line-0003 failed thing 3
+[         4.000000] host app[4]: first-noise-line-0004 failed thing 4
+[         5.000000] host app[5]: first-noise-line-0005 failed thing 5
+[         6.000000] host app[6]: first-noise-line-0006 failed thing 6
+[         7.000000] host app[7]: first-noise-line-0007 failed thing 7
+[         8.000000] host app[8]: first-noise-line-0008 failed thing 8
+[         9.000000] host app[9]: first-noise-line-0009 failed thing 9
+[        10.000000] host app[10]: first-noise-line-0010 failed thing 10
+[        11.000000] host app[11]: first-noise-line-0011 failed thing 11
+[        12.000000] host app[12]: first-noise-line-0012 failed thing 12
+[        13.000000] host app[13]: first-noise-line-0013 failed thing 13
+[        14.000000] host app[14]: first-noise-line-0014 failed thing 14
+[        15.000000] host app[15]: first-noise-line-0015 failed thing 15
+[        16.000000] host app[16]: first-noise-line-0016 failed thing 16
+[        17.000000] host app[17]: first-noise-line-0017 failed thing 17
+[        18.000000] host app[18]: first-noise-line-0018 failed thing 18
+[        19.000000] host app[19]: first-noise-line-0019 failed thing 19
+[        20.000000] host app[20]: first-noise-line-0020 failed thing 20
+[        21.000000] host app[21]: first-noise-line-0021 failed thing 21
+[        22.000000] host app[22]: first-noise-line-0022 failed thing 22
+[        23.000000] host app[23]: first-noise-line-0023 failed thing 23
+[        24.000000] host app[24]: first-noise-line-0024 failed thing 24
+[        25.000000] host app[25]: first-noise-line-0025 failed thing 25
+[        26.000000] host app[26]: first-noise-line-0026 failed thing 26
+[        27.000000] host app[27]: first-noise-line-0027 failed thing 27
+[        28.000000] host app[28]: first-noise-line-0028 failed thing 28
+[        29.000000] host app[29]: first-noise-line-0029 failed thing 29
+[        30.000000] host app[30]: first-noise-line-0030 failed thing 30
+[        31.000000] host app[31]: first-noise-line-0031 failed thing 31
+[        32.000000] host app[32]: first-noise-line-0032 failed thing 32
+[        33.000000] host app[33]: first-noise-line-0033 failed thing 33
+[        34.000000] host app[34]: first-noise-line-0034 failed thing 34
+[        35.000000] host app[35]: first-noise-line-0035 failed thing 35
+[        36.000000] host app[36]: first-noise-line-0036 failed thing 36
+[        37.000000] host app[37]: first-noise-line-0037 failed thing 37
+[        38.000000] host app[38]: first-noise-line-0038 failed thing 38
+[        39.000000] host app[39]: first-noise-line-0039 failed thing 39
+[        40.000000] host app[40]: first-noise-line-0040 failed thing 40
+[       50.000000] host systemd[1]: sddm.service: Failed with result 'exit-code'.
+[       50.100000] host systemd[1]: home.mount: Failed with result 'exit-code'.
+[       50.200000] host kernel: ACPI BIOS Error (bug): Could not resolve symbol
+[       51.000000] host NetworkManager[600]: <error> wifi psk=hunter2 rejected
+[       51.100000] host app[1]: login failed password=x for user
+[       51.200000] host app[2]: refresh token=abc expired
+[       51.300000] host wpa_supplicant[3]: wpa key mismatch
+[       51.400000] host app[4]: passwd entry bad
+[       51.500000] host app[5]: client secret missing
+[       51.600000] host app[6]: Authorization: Bearer abc
+[       51.700000] host app[7]: Set Cookie: sid=1
+[       51.800000] host app[8]: SuperSecretKey=zz
+[       52.000000] host app[9]: duplicate-me happened
+[       52.500000] host app[10]: duplicate-me happened
+[       53.000000] host kernel: nvidia: module verification failed
+[       54.000000] host sddm[700]: final-error-line greeter crashed with a very long message that goes on and on and on to exceed one hundred columns of text

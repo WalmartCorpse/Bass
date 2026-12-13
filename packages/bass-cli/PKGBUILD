@@ -6,7 +6,7 @@ pkgdesc='Bass command-line tool, root helper and polkit policy'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
 license=('GPL-3.0-or-later')
-depends=('bash' 'polkit' 'jq' 'sbctl')
+depends=('bash' 'polkit' 'jq' 'sbctl' 'terminus-font' 'qrencode' 'kbd' 'gzip' 'coreutils')
 install=bass-cli.install
 source=()
 
@@ -30,6 +30,9 @@ package() {
     "$pkgdir/usr/lib/systemd/system/bass-boost-reset.service"
   install -Dm644 "$src/systemd/bass-boost-restore.service" \
     "$pkgdir/usr/lib/systemd/user/bass-boost-restore.service"
+  install -Dm755 "$src/libexec/bass-bootreport" "$pkgdir/usr/lib/bass/bass-bootreport"
+  install -Dm644 "$src/systemd/bass-bootreport@.service" \
+    "$pkgdir/usr/lib/systemd/system/bass-bootreport@.service"
   install -Dm644 "$src/systemd/80-bass.preset" \
     "$pkgdir/usr/lib/systemd/system-preset/80-bass.preset"
   install -Dm644 "$src/systemd/80-bass-user.preset" \

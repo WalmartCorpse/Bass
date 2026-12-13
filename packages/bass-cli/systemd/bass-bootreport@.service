@@ -1,0 +1,20 @@
+[Unit]
+Description=Bass boot report on %I
+# Started by display-manager.service OnFailure= with instance tty2. The first VT is
+# the display manager's VT and is refused by bass-bootreport itself.
+Conflicts=getty@%i.service autovt@%i.service
+After=getty@%i.service systemd-user-sessions.service
+ConditionPathExists=/dev/%I
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/bass/bass-bootreport --mode dm --tty %I
+TTYPath=/dev/%I
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+Restart=on-failure
+RestartSec=3

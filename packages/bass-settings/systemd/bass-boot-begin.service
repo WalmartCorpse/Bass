@@ -1,0 +1,23 @@
+[Unit]
+Description=Bass boot marker (begin) and report for a failed previous boot
+Documentation=man:bass(1)
+# Early boot, but /var must be mounted: the marker lives in /var/lib/bass and the
+# previous boot's journal in /var/log/journal. RequiresMountsFor= orders this
+# after (and pulls in) exactly the mounts holding those paths, and
+# systemd-journal-flush makes sure the persistent journal is in place.
+DefaultDependencies=no
+After=local-fs.target systemd-journal-flush.service
+Before=sysinit.target
+Conflicts=shutdown.target
+Before=shutdown.target
+RequiresMountsFor=/var/lib/bass /var/log/journal
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# A broken report must never stop the boot.
+ExecStart=-/usr/bin/bass report boot-begin
+TimeoutStartSec=60
+
+[Install]
+WantedBy=sysinit.target

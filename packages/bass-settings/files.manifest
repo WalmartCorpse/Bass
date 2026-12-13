@@ -21,3 +21,10 @@ autostart/goxlr-utility.desktop /etc/xdg/autostart/goxlr-utility.desktop 644
 easyeffects/input/Bass-Neutral.json /etc/skel/.local/share/easyeffects/input/Bass-Neutral.json 644
 easyeffects/output/Bass-Neutral.json /etc/skel/.local/share/easyeffects/output/Bass-Neutral.json 644
 pipewire/pipewire-pulse.conf.d/50-bass-goxlr-routing.conf /usr/share/pipewire/pipewire-pulse.conf.d/50-bass-goxlr-routing.conf 644
+systemd/bass-boot-begin.service /usr/lib/systemd/system/bass-boot-begin.service 644
+systemd/bass-boot-ok.service /usr/lib/systemd/system/bass-boot-ok.service 644
+systemd/bass-boot-ok.timer /usr/lib/systemd/system/bass-boot-ok.timer 644
+systemd/emergency.service.d/bass.conf /usr/lib/systemd/system/emergency.service.d/bass.conf 644
+systemd/rescue.service.d/bass.conf /usr/lib/systemd/system/rescue.service.d/bass.conf 644
+systemd/display-manager.service.d/bass-onfailure.conf /usr/lib/systemd/system/display-manager.service.d/bass-onfailure.conf 644
+journald/bass-persistent.conf /usr/lib/systemd/journald.conf.d/bass-persistent.conf 644

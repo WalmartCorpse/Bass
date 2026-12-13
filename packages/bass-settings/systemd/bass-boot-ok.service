@@ -1,0 +1,14 @@
+[Unit]
+Description=Bass boot marker (ok): the boot reached a graphical session
+# Started by bass-boot-ok.timer, not wanted by graphical.target: a target is
+# implicitly ordered After= everything it wants, so After=graphical.target
+# plus WantedBy=graphical.target would be an ordering cycle.
+# Requisite= makes the run fail without side effects if the target is not up.
+Requisite=graphical.target
+After=graphical.target
+
+[Service]
+Type=oneshot
+# Removes /var/lib/bass/boot-in-progress once an active graphical user session
+# exists, then stops the timer; otherwise does nothing and the timer retries.
+ExecStart=/usr/bin/bass report boot-ok
