@@ -79,7 +79,10 @@ jobs:
     steps:
       - name: Tools
         if: env.HAS_SIGNING_KEY == 'true'
-        run: pacman -Syu --noconfirm --needed git gnupg github-cli
+        run: |
+          # pacman 7 hook sandbox cannot isolate the network inside a container
+          sed -i '/^\[options\]/a DisableSandbox\nDisableSandboxNetwork\nDisableSandboxFilesystem' /etc/pacman.conf
+          pacman -Syu --noconfirm --needed git gnupg github-cli
 
       - uses: actions/checkout@v4
         if: env.HAS_SIGNING_KEY == 'true'

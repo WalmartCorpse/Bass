@@ -7,6 +7,18 @@ set -euo pipefail
 export GITHUB_WORKSPACE=${GITHUB_WORKSPACE:-$(pwd)}
 cd "$GITHUB_WORKSPACE"
 
+# Inside docker pacman 7's hook sandbox cannot isolate the network
+# ("could not isolate the network (Operation not permitted)"), so every hook
+# fails. This container is throwaway and unprivileged, so turn the sandbox off
+# rather than granting docker extra privileges. DisableSandbox is the umbrella
+# option (pacman >= 7.0); the narrower ones cover newer pacman. Unknown
+# directives only produce a warning.
+sed -i '/^\[options\]/a DisableSandbox\nDisableSandboxNetwork\nDisableSandboxFilesystem' /etc/pacman.conf
+grep -qE '^DisableSandbox(Network)?$' /etc/pacman.conf || {
+  echo "failed to disable the pacman sandbox in /etc/pacman.conf" >&2
+  exit 1
+}
+
 # steam and lib32-* live in [multilib]
 sed -i '/^#\[multilib\]/{s/^#//;n;s/^#//}' /etc/pacman.conf
 # the image's pacman.conf may not have the commented block: append it
