@@ -6,13 +6,15 @@ pkgdesc='Bass command-line tool, root helper and polkit policy'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
 license=('GPL-3.0-or-later')
-depends=('bash' 'polkit' 'jq' 'pacman-contrib' 'sbctl' 'terminus-font' 'qrencode' 'kbd' 'gzip' 'coreutils' 'util-linux' 'btrfs-progs' 'arch-install-scripts' 'ethtool' 'restic' 'libsecret' 'libnotify' 'python-gobject' 'kde-cli-tools' 'systemd' 'procps-ng')
+depends=('bash' 'polkit' 'jq' 'pacman-contrib' 'python' 'sbctl' 'terminus-font' 'qrencode' 'kbd' 'gzip' 'coreutils' 'util-linux' 'btrfs-progs' 'arch-install-scripts' 'ethtool' 'restic' 'libsecret' 'libnotify' 'python-gobject' 'kde-cli-tools' 'systemd' 'procps-ng')
 install=bass-cli.install
 source=()
 
 package() {
   local src="$startdir"
   install -Dm755 "$src/bin/bass" "$pkgdir/usr/bin/bass"
+  install -Dm755 "$src/bin/bass-game" "$pkgdir/usr/bin/bass-game"
+  install -Dm755 "$src/libexec/bass-steam-edit" "$pkgdir/usr/lib/bass/bass-steam-edit"
   local f
   for f in "$src"/lib/*.sh; do
     install -Dm644 "$f" "$pkgdir/usr/lib/bass/$(basename "$f")"

@@ -42,7 +42,7 @@ setup() {
 }
 
 @test "1.1 apps are in bass-meta and the required list" {
-  for p in obs-studio wallpaper-engine-kde-plugin-git coolercontrol coolercontrold it87-dkms-git \
+  for p in obs-studio wallpaper-engine-kde-plugin-git coolercontrol coolercontrold it87-dkms-git lsfg-vk \
     dkms linux-cachyos-headers lm_sensors cameractrls; do
     grep -q "'$p'" "$META" || { echo "missing in meta: $p" >&2; return 1; }
     grep -qw -- "$p" "$BASS_REPO_DIR/scripts/check-meta.sh" || { echo "missing in check-meta: $p" >&2; return 1; }

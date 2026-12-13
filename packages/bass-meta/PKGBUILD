@@ -21,6 +21,8 @@ depends=(
   # gaming
   'steam' 'vesktop' 'wine-staging' 'winetricks' 'proton-ge-custom' 'protonup-qt'
   'mangohud' 'gamemode' 'gamescope'
+  # frame generation, only for games whose Bass profile turns it on (bass game set <id> framegen=1)
+  'lsfg-vk'
   # streaming / recording (Bass OBS preset: bass obs setup)
   'obs-studio'
   # Wallpaper Engine on the KDE desktop (bass wallpaper setup|reset)

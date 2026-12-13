@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# bass-game - Steam launch option wrapper: `bass-game %command%`.
+# Reads this game's Bass profile (bass game set <appid> ...; see lib/game.sh)
+# and starts the game with it. With no profile it only adds NVAPI (DLSS and
+# Reflex support in Proton) and turns frame generation off, then runs the
+# game unchanged. Never touches game files or memory.
+set -u
+
+BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
+# shellcheck disable=SC1091
+. "$BASS_LIB/common.sh" || exec "$@"
+# shellcheck disable=SC1091
+. "$BASS_LIB/game.sh" || exec "$@"
+# shellcheck disable=SC1091
+. "$BASS_LIB/boost.sh" || exec "$@"
+
+(($#)) || { echo "usage (Steam launch option): bass-game %command%" >&2; exit 2; }
+
+appid="${SteamAppId:-${SteamGameId:-}}"
+_game_valid_id "$appid" || appid=""
+if [[ -n "$appid" ]]; then
+  bass_game_load "$appid"
+else
+  bass_game_load 0
+fi
+
+# NVAPI: Proton's NVIDIA layer, needed for DLSS and Reflex (not an injection).
+export PROTON_ENABLE_NVAPI=1
+
+# Frame generation (lsfg-vk): only for a game whose profile turns it on.
+if [[ "$G_FRAMEGEN" == 1 ]]; then
+  dll=""
+  while IFS= read -r lib; do
+    if [[ -f "$lib/common/Lossless Scaling/Lossless.dll" ]]; then
+      dll="$lib/common/Lossless Scaling/Lossless.dll"
+      break
+    fi
+  done < <(_game_libraries)
+  if [[ -n "$dll" ]]; then
+    export LSFGVK_ENV=1 LSFGVK_MULTIPLIER="$G_FRAMEGEN_MULT" LSFGVK_DLL_PATH="${dll#"${BASS_ROOT:-}"}"
+  else
+    echo "bass-game: frame generation needs Lossless Scaling installed from Steam; starting without it" >&2
+    export DISABLE_LSFGVK=1
+  fi
+else
+  export DISABLE_LSFGVK=1
+fi
+
+# DLSS override (same settings as CachyOS's dlss-swapper): newest presets + DLLs.
+if [[ "$G_DLSS" == 1 ]]; then
+  export PROTON_ENABLE_NGX_UPDATER=1
+  export DXVK_NVAPI_DRS_NGX_DLSS_RR_OVERRIDE=on
+  export DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE=on
+  export DXVK_NVAPI_DRS_NGX_DLSS_FG_OVERRIDE=on
+  export DXVK_NVAPI_DRS_NGX_DLSS_RR_OVERRIDE_RENDER_PRESET_SELECTION=render_preset_latest
+  export DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=render_preset_latest
+fi
+
+# Hear-better on: games output 7.1 into the virtual surround sink.
+if [[ -f "$(bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire.conf.d/60-bass-hear.conf")" ]]; then
+  export PULSE_SINK=bass_hear_game
+fi
+
+cmd=("$@")
+if [[ -n "$G_ARGS" ]]; then
+  read -r -a extra <<<"$G_ARGS"
+  cmd+=("${extra[@]}")
+fi
+if [[ "$G_MANGOHUD" == 1 ]]; then
+  mkdir -p "$(_game_logdir)" 2>/dev/null
+  cmd=(mangohud "${cmd[@]}")
+fi
+case "$G_ULTRAWIDE" in
+  center) cmd=(gamescope -W 2560 -H 1080 -w 1920 -h 1080 -S fit -f -- "${cmd[@]}") ;;
+  stretch) cmd=(gamescope -W 2560 -H 1080 -w 1920 -h 1080 -S stretch -f -- "${cmd[@]}") ;;
+  native) cmd=(gamescope -W 2560 -H 1080 -w 2560 -h 1080 -f -- "${cmd[@]}") ;;
+esac
+
+if [[ "$G_BOOST" != 1 ]] || bass_boost_is_on; then
+  exec "${cmd[@]}"
+fi
+
+# Per-game Bass Boost: on now, off when the game exits (also on crash or when
+# Steam stops it), unless the game failed to start Boost.
+boosted=0
+if bass boost on >/dev/null 2>&1; then
+  boosted=1
+else
+  echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2
+fi
+child=""
+finish() {
+  ((boosted)) && bass boost off >/dev/null 2>&1
+  boosted=0
+}
+# shellcheck disable=SC2329  # used by the trap below
+forward() {
+  [[ -n "$child" ]] && kill -TERM "$child" 2>/dev/null
+}
+trap forward TERM INT HUP
+"${cmd[@]}" &
+child=$!
+rc=0
+while :; do
+  wait "$child"
+  rc=$?
+  kill -0 "$child" 2>/dev/null || break
+done
+finish
+exit "$rc"

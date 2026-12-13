@@ -1,0 +1,228 @@
+load helpers
+
+setup() {
+  setup_bass_env
+  BASS="$BASS_REPO_DIR/packages/bass-cli/bin/bass"
+  GAME="$BASS_REPO_DIR/packages/bass-cli/bin/bass-game"
+  export BASS_STEAM_EDIT="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-steam-edit"
+  export HOME=/home/tester
+  unset XDG_CONFIG_HOME XDG_DATA_HOME SteamAppId SteamGameId
+  FX="$(mktemp -d)"
+  export BASS_STUB_FIXTURES="$FX"
+  STEAM="$BASS_ROOT/home/tester/.local/share/Steam"
+  mkdir -p "$STEAM/steamapps" "$STEAM/config" "$STEAM/userdata/123/config"
+  printf '"AppState"\n{\n\t"appid"\t\t"1422450"\n\t"name"\t\t"Deadlock"\n}\n' >"$STEAM/steamapps/appmanifest_1422450.acf"
+  printf '"AppState"\n{\n\t"appid"\t\t"570"\n\t"name"\t\t"Dota 2"\n}\n' >"$STEAM/steamapps/appmanifest_570.acf"
+  cp "$BASS_REPO_DIR/tests/stubs/fixtures/steam-config.vdf" "$STEAM/config/config.vdf"
+  printf '"UserLocalConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"apps"\n\t\t\t\t{\n\t\t\t\t\t"570"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LaunchOptions"\t\t"-novid"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n' \
+    >"$STEAM/userdata/123/config/localconfig.vdf"
+  # Bass's Deadlock default, installed like the package does
+  install -Dm644 "$BASS_REPO_DIR/packages/bass-settings/games/1422450.conf" "$BASS_ROOT/usr/share/bass/games/1422450.conf"
+  # a fake game: records its arguments and the environment bass-game set
+  mkdir -p "$BASS_ROOT/bin"
+  cat >"$BASS_ROOT/bin/fakegame" <<SH
+#!/usr/bin/env bash
+printf 'fakegame %s\n' "\$*" >>"$BASS_TEST_LOG"
+env | grep -E '^(PROTON_|DISABLE_LSFGVK|LSFGVK_|DXVK_NVAPI|PULSE_SINK)' | sort >"$BASS_ROOT/game-env"
+exit \${FAKEGAME_RC:-0}
+SH
+  chmod +x "$BASS_ROOT/bin/fakegame"
+  export PATH="$BASS_ROOT/bin:$PATH"
+}
+teardown() {
+  rm -rf "$FX"
+  teardown_bass_env
+}
+
+@test "game list finds installed Steam games and marks Bass profiles" {
+  run "$BASS" game list --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '[.games[] | {appid, profile}] | sort_by(.appid) == [{"appid":"1422450","profile":true},{"appid":"570","profile":false}]'
+  echo "$output" | jq -e '[.games[].name] | index("Deadlock") != null'
+}
+
+@test "bass-game with no profile runs the game unchanged, with NVAPI and frame generation off" {
+  SteamAppId=570 run "$GAME" fakegame -foo
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -foo"
+  grep -qx 'PROTON_ENABLE_NVAPI=1' "$BASS_ROOT/game-env"
+  grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
+  ! grep -q 'LSFGVK_ENV\|DXVK_NVAPI_DRS' "$BASS_ROOT/game-env"
+  ! grep -q '^bass boost' "$BASS_TEST_LOG"
+}
+
+@test "frame generation and the DLSS override are never on unless the game's profile says so" {
+  "$BASS" game set 570 args=-dx11 mangohud=0
+  SteamAppId=570 run "$GAME" fakegame
+  grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
+  ! grep -q 'DXVK_NVAPI_DRS\|PROTON_ENABLE_NGX_UPDATER' "$BASS_ROOT/game-env"
+  # Bass's own default profiles never turn them on either
+  ! grep -qE '^(FRAMEGEN|DLSS)=1' "$BASS_REPO_DIR"/packages/bass-settings/games/*.conf
+}
+
+@test "profile: extra args (DX11), MangoHud and ultrawide gamescope wrap the game" {
+  run "$BASS" game set 570 args="-dx11 -high" mangohud=1 ultrawide=center
+  [ "$status" -eq 0 ]
+  SteamAppId=570 run "$GAME" fakegame -novid
+  assert_called "gamescope -W 2560 -H 1080 -w 1920 -h 1080 -S fit -f -- mangohud fakegame -novid -dx11 -high"
+  "$BASS" game set 570 ultrawide=native mangohud=0
+  : >"$BASS_TEST_LOG"
+  SteamAppId=570 run "$GAME" fakegame
+  assert_called "gamescope -W 2560 -H 1080 -w 2560 -h 1080 -f -- fakegame -dx11 -high"
+}
+
+@test "frame generation uses Lossless Scaling's DLL from the Steam library" {
+  mkdir -p "$STEAM/steamapps/common/Lossless Scaling"
+  : >"$STEAM/steamapps/common/Lossless Scaling/Lossless.dll"
+  "$BASS" game set 570 framegen=1 framegen_mult=3
+  SteamAppId=570 run "$GAME" fakegame
+  grep -qx 'LSFGVK_ENV=1' "$BASS_ROOT/game-env"
+  grep -qx 'LSFGVK_MULTIPLIER=3' "$BASS_ROOT/game-env"
+  grep -qx 'LSFGVK_DLL_PATH=/home/tester/.local/share/Steam/steamapps/common/Lossless Scaling/Lossless.dll' "$BASS_ROOT/game-env"
+  ! grep -q 'DISABLE_LSFGVK' "$BASS_ROOT/game-env"
+}
+
+@test "frame generation without Lossless Scaling starts the game without it" {
+  "$BASS" game set 570 framegen=1
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
+  [[ "$output" == *"needs Lossless Scaling"* ]]
+}
+
+@test "DLSS override sets the dlss-swapper variables" {
+  run "$BASS" game set 570 dlss=1
+  [[ "$output" == *"anti-cheat"* ]]
+  SteamAppId=570 run "$GAME" fakegame
+  grep -qx 'PROTON_ENABLE_NGX_UPDATER=1' "$BASS_ROOT/game-env"
+  grep -qx 'DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE=on' "$BASS_ROOT/game-env"
+  grep -qx 'DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=render_preset_latest' "$BASS_ROOT/game-env"
+}
+
+@test "per-game Boost: on for the game, off when it exits, even when it crashes" {
+  SteamAppId=1422450 FAKEGAME_RC=7 run "$GAME" fakegame
+  [ "$status" -eq 7 ]
+  [ "$(grep -E '^(bass boost|fakegame)' "$BASS_TEST_LOG" | tr '\n' '|')" = "bass boost on|fakegame |bass boost off|" ]
+}
+
+@test "per-game Boost leaves Boost on if it was already on" {
+  mkdir -p "$BASS_ROOT/run/bass"
+  echo on >"$BASS_ROOT/run/bass/boost"
+  SteamAppId=1422450 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  ! grep -q '^bass boost' "$BASS_TEST_LOG"
+}
+
+@test "per-game Boost is switched off when Steam stops the game" {
+  cat >"$BASS_ROOT/bin/slowgame" <<SH
+#!/usr/bin/env bash
+trap 'echo "slowgame stopped" >>"$BASS_TEST_LOG"; exit 143' TERM
+sleep 30 & wait
+SH
+  chmod +x "$BASS_ROOT/bin/slowgame"
+  SteamAppId=1422450 "$GAME" slowgame &
+  local pid=$!
+  for _ in $(seq 50); do grep -q 'bass boost on' "$BASS_TEST_LOG" && break; sleep 0.1; done
+  sleep 0.3
+  kill -TERM "$pid"
+  wait "$pid" || true
+  grep -q 'slowgame stopped' "$BASS_TEST_LOG"
+  grep -q '^bass boost off' "$BASS_TEST_LOG"
+}
+
+@test "game set validates keys and values; reset returns to defaults" {
+  run "$BASS" game set 570 ultrawide=huge
+  [ "$status" -eq 2 ]
+  run "$BASS" game set 570 'args=-x;rm -rf /'
+  [ "$status" -eq 2 ]
+  run "$BASS" game set 570 evil=1
+  [ "$status" -eq 2 ]
+  run "$BASS" game set ../570 boost=1
+  [ "$status" -eq 2 ]
+  "$BASS" game set 570 boost=1
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.boost == "1" and .name == "Dota 2"'
+  "$BASS" game reset 570
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.boost == "0"'
+}
+
+@test "a profile file is parsed, never run as code" {
+  mkdir -p "$BASS_ROOT/home/tester/.config/bass/games"
+  printf 'ARGS=$(touch %s/pwned)\nBOOST=1;touch %s/pwned2\nMANGOHUD=1\n' "$BASS_ROOT" "$BASS_ROOT" \
+    >"$BASS_ROOT/home/tester/.config/bass/games/570.conf"
+  SteamAppId=570 run "$GAME" fakegame
+  [ ! -e "$BASS_ROOT/pwned" ] && [ ! -e "$BASS_ROOT/pwned2" ]
+  ! grep -q '^bass boost' "$BASS_TEST_LOG"
+  assert_called "mangohud fakegame"
+}
+
+@test "game add puts bass-game into Steam's launch options, keeping the user's own" {
+  run "$BASS" game add 570
+  [ "$status" -eq 0 ]
+  run "$BASS_STEAM_EDIT" launch-get "$STEAM/userdata/123/config/localconfig.vdf" 570
+  [ "$output" = "bass-game %command% -novid" ]
+  run "$BASS" game add 1422450
+  run "$BASS_STEAM_EDIT" launch-get "$STEAM/userdata/123/config/localconfig.vdf" 1422450
+  [ "$output" = "bass-game %command%" ]
+  [ -f "$STEAM/userdata/123/config/localconfig.vdf.bass-backup" ]
+  run "$BASS" game remove 1422450
+  run "$BASS_STEAM_EDIT" launch-get "$STEAM/userdata/123/config/localconfig.vdf" 1422450
+  [ "$output" = "" ]
+}
+
+@test "game add and proton refuse while Steam runs and leave Steam's files alone" {
+  echo steam >"$FX/pgrep.running"
+  cp "$STEAM/userdata/123/config/localconfig.vdf" "$BASS_ROOT/before"
+  run "$BASS" game add 570
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Steam is running"* ]]
+  cmp "$BASS_ROOT/before" "$STEAM/userdata/123/config/localconfig.vdf"
+  "$BASS" game set 570 proton=GE-Proton11-18
+  run "$BASS" game proton 570
+  [ "$status" -eq 1 ]
+}
+
+@test "game proton sets and clears the per-game compatibility tool" {
+  "$BASS" game set 570 proton=GE-Proton11-18
+  run "$BASS" game proton 570
+  [ "$status" -eq 0 ]
+  grep -A3 '"570"' "$STEAM/config/config.vdf" | grep -q '"name"[[:space:]]*"GE-Proton11-18"'
+  "$BASS" game set 570 proton=
+  run "$BASS" game proton 570
+  ! grep -q '"570"' "$STEAM/config/config.vdf"
+}
+
+@test "steam edit leaves an unfamiliar file untouched" {
+  echo 'not a vdf' >"$BASS_ROOT/x.vdf"
+  run "$BASS_STEAM_EDIT" launch-add "$BASS_ROOT/x.vdf" 570
+  [ "$status" -eq 3 ]
+  [ "$(cat "$BASS_ROOT/x.vdf")" = 'not a vdf' ]
+}
+
+@test "stutter report from a MangoHud log" {
+  local d="$BASS_ROOT/home/tester/.local/share/bass/mangohud"
+  mkdir -p "$d"
+  {
+    echo "os,cpu,gpu,ram,kernel,driver,cpuscheduler"
+    echo "Bass,5700X,4070,32,7.3,595,bore"
+    echo "fps,frametime,cpu_load,gpu_load"
+    for i in $(seq 1 990); do echo "100,10.0,50,90"; done
+    for i in $(seq 1 10); do echo "20,50.0,50,90"; done
+  } >"$d/game_2026.csv"
+  run "$BASS" game report --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.frames == 1000 and .spikes == 10 and .worst_ms == 50 and .low_01_fps == 20 and .avg_fps > 90'
+}
+
+@test "report without a log says how to make one (exit 3)" {
+  run "$BASS" game report
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"Shift_L+F2"* ]]
+  grep -qx 'output_folder=~/.local/share/bass/mangohud' "$BASS_REPO_DIR/packages/bass-settings/mangohud/MangoHud.conf"
+}
+
+@test "game helper scripts pass shellcheck" {
+  command -v shellcheck >/dev/null || skip "shellcheck not installed"
+  shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/game.sh" "$GAME"
+}

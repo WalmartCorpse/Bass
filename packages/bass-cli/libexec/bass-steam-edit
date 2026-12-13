@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""bass-steam-edit - minimal, careful edits of Steam's text VDF files.
+
+  bass-steam-edit launch-add <localconfig.vdf> <appid>
+      Make the game's launch options start with "bass-game": "" -> "bass-game
+      %command%", "X %command% Y" -> "bass-game X %command% Y", "-dx11" ->
+      "bass-game %command% -dx11". Already present: unchanged.
+  bass-steam-edit launch-remove <localconfig.vdf> <appid>
+      Take "bass-game " out again (and a bare "bass-game %command%" becomes "").
+  bass-steam-edit launch-get <localconfig.vdf> <appid>
+      Print the raw launch options (empty if none).
+  bass-steam-edit proton <config.vdf> <appid> <tool-name|"">
+      Set (or with "" remove) the game's compatibility tool in
+      CompatToolMapping, like Steam's "Force the use of a specific Steam Play
+      compatibility tool".
+
+Steam rewrites these files while it runs, so the caller makes sure Steam is
+closed. Edits are line based (the rest of the file is kept byte for byte),
+the file is replaced atomically, a one-time backup <file>.bass-backup is
+kept, and a file that is not in the expected shape is left untouched (exit 3).
+Exit: 0 changed or nothing to do, 2 usage, 3 unfamiliar file.
+"""
+import os
+import re
+import shutil
+import sys
+
+SCOPE_LOCAL = ["UserLocalConfigStore", "Software", "Valve", "Steam"]
+SCOPE_CONFIG = ["InstallConfigStore", "Software", "Valve", "Steam"]
+STR = r'"((?:[^"\\]|\\.)*)"'
+
+
+def delta(line):
+    bare = re.sub(r'"(?:[^"\\]|\\.)*"', "", line)
+    return bare.count("{") - bare.count("}")
+
+
+def block_end(lines, open_idx):
+    depth = 0
+    for i in range(open_idx, len(lines)):
+        depth += delta(lines[i])
+        if depth == 0:
+            return i
+    return None
+
+
+def find_block(lines, key, start, end, icase=False):
+    """(key_idx, open_idx, close_idx) of a direct child block `key` of [start, end)."""
+    flags = re.I if icase else 0
+    pat = re.compile(r'^\s*"%s"\s*$' % re.escape(key), flags)
+    depth = 0
+    for i in range(start, end):
+        if depth == 0 and pat.match(lines[i]):
+            j = i + 1
+            if j < end and lines[j].strip() == "{":
+                close = block_end(lines, j)
+                if close is not None and close < end:
+                    return i, j, close
+        depth += delta(lines[i])
+    return None
+
+
+def find_value(lines, key, start, end):
+    """(idx, raw_value) of a direct child "key" "value" line of [start, end)."""
+    pat = re.compile(r'^\s*"%s"\s+%s\s*$' % (re.escape(key), STR), re.I)
+    depth = 0
+    for i in range(start, end):
+        if depth == 0:
+            m = pat.match(lines[i].rstrip("\r\n"))
+            if m:
+                return i, m.group(1)
+        depth += delta(lines[i])
+    return None
+
+
+def indent_of(line):
+    return re.match(r"[ \t]*", line).group(0)
+
+
+def scope(lines, keys):
+    start, end, op = 0, len(lines), None
+    for k in keys:
+        found = find_block(lines, k, start, end)
+        if not found:
+            return None
+        _, op, close = found
+        start, end = op + 1, close
+    return op, start, end
+
+
+def ensure_block(lines, key, parent_open, start, end, eol, icase=False):
+    """Return (lines, open, close) of child block `key`, creating it if missing."""
+    found = find_block(lines, key, start, end, icase)
+    if found:
+        _, op, cl = found
+        return lines, op, cl
+    ind = indent_of(lines[parent_open]) + "\t"
+    block = [ind + '"%s"' % key + eol, ind + "{" + eol, ind + "}" + eol]
+    lines = lines[: parent_open + 1] + block + lines[parent_open + 1 :]
+    return lines, parent_open + 2, parent_open + 3
+
+
+def app_block(lines, appid, eol, create):
+    sc = scope(lines, SCOPE_LOCAL)
+    if not sc:
+        return None
+    op, start, end = sc
+    found = find_block(lines, "apps", start, end, icase=True)
+    if not found:
+        if not create:
+            return lines, None, None
+        lines, aop, acl = ensure_block(lines, "apps", op, start, end, eol, icase=True)
+    else:
+        _, aop, acl = found
+    found = find_block(lines, appid, aop + 1, acl)
+    if not found:
+        if not create:
+            return lines, None, None
+        lines, gop, gcl = ensure_block(lines, appid, aop, aop + 1, acl, eol)
+    else:
+        _, gop, gcl = found
+    return lines, gop, gcl
+
+
+def new_launch(raw):
+    if re.match(r"^\s*bass-game(\s|$)", raw):
+        return raw
+    if raw.strip() == "":
+        return "bass-game %command%"
+    if "%command%" in raw:
+        return "bass-game " + raw.strip()
+    return "bass-game %command% " + raw.strip()
+
+
+def old_launch(raw):
+    v = re.sub(r"^\s*bass-game\s+", "", raw)
+    return "" if v.strip() == "%command%" else v
+
+
+def set_value(lines, key, value, gop, gcl, eol):
+    found = find_value(lines, key, gop + 1, gcl)
+    ind = indent_of(lines[gop]) + "\t"
+    line = ind + '"%s"\t\t"%s"' % (key, value) + eol
+    if found:
+        i, _ = found
+        return lines[:i] + [line] + lines[i + 1 :]
+    return lines[: gop + 1] + [line] + lines[gop + 1 :]
+
+
+def cmd_launch(path, appid, mode):
+    lines, eol = read(path)
+    if mode == "get":
+        r = app_block(lines, appid, eol, create=False)
+        if r is None:
+            return 3
+        lines, gop, gcl = r
+        if gop is None:
+            print("")
+            return 0
+        found = find_value(lines, "LaunchOptions", gop + 1, gcl)
+        print(found[1] if found else "")
+        return 0
+    r = app_block(lines, appid, eol, create=(mode == "add"))
+    if r is None:
+        return 3
+    lines, gop, gcl = r
+    if gop is None:
+        return 0  # remove: game has no block, nothing to undo
+    found = find_value(lines, "LaunchOptions", gop + 1, gcl)
+    raw = found[1] if found else ""
+    want = new_launch(raw) if mode == "add" else old_launch(raw)
+    if want == raw:
+        return 0
+    return write(path, set_value(lines, "LaunchOptions", want, gop, gcl, eol))
+
+
+def cmd_proton(path, appid, tool):
+    lines, eol = read(path)
+    sc = scope(lines, SCOPE_CONFIG)
+    if not sc:
+        return 3
+    op, start, end = sc
+    found = find_block(lines, "CompatToolMapping", start, end)
+    if found:
+        _, cop, ccl = found
+    elif tool:
+        lines, cop, ccl = ensure_block(lines, "CompatToolMapping", op, start, end, eol)
+    else:
+        return 0
+    game = find_block(lines, appid, cop + 1, ccl)
+    if game:
+        k, _, gcl = game
+        lines = lines[:k] + lines[gcl + 1 :]
+    if tool:
+        ind = indent_of(lines[cop]) + "\t"
+        t = "\t"
+        block = [ind + '"%s"' % appid + eol, ind + "{" + eol,
+                 ind + t + '"name"\t\t"%s"' % tool + eol,
+                 ind + t + '"config"\t\t""' + eol,
+                 ind + t + '"priority"\t\t"250"' + eol,
+                 ind + "}" + eol]
+        lines = lines[: cop + 1] + block + lines[cop + 1 :]
+    return write(path, lines)
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+        lines = f.readlines()
+    eol = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    return lines, eol
+
+
+def write(path, lines):
+    if sum(delta(l) for l in lines) != 0:
+        print("bass-steam-edit: internal check failed; file left unchanged", file=sys.stderr)
+        return 3
+    backup = path + ".bass-backup"
+    if not os.path.exists(backup):
+        shutil.copy2(path, backup)
+    tmp = path + ".bass-tmp"
+    with open(tmp, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        f.writelines(lines)
+        f.flush()
+        os.fsync(f.fileno())
+    shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+    return 0
+
+
+def main(argv):
+    if len(argv) < 3 or not re.fullmatch(r"[0-9]{1,10}", argv[2] if len(argv) > 2 else ""):
+        print(__doc__, file=sys.stderr)
+        return 2
+    cmd, path, appid = argv[0], argv[1], argv[2]
+    if not os.path.isfile(path):
+        print("bass-steam-edit: no such file: " + path, file=sys.stderr)
+        return 3
+    if cmd in ("launch-add", "launch-remove", "launch-get") and len(argv) == 3:
+        return cmd_launch(path, appid, cmd.split("-")[1])
+    if cmd == "proton" and len(argv) == 4:
+        tool = argv[3]
+        if tool and not re.fullmatch(r"[A-Za-z0-9._ +-]{1,64}", tool):
+            print("bass-steam-edit: unexpected tool name", file=sys.stderr)
+            return 2
+        return cmd_proton(path, appid, tool)
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
