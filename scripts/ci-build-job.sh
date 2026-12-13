@@ -25,8 +25,12 @@ sed -i '/^#\[multilib\]/{s/^#//;n;s/^#//}' /etc/pacman.conf
 grep -q '^\[multilib\]' /etc/pacman.conf ||
   printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf
 grep -A1 '^\[multilib\]' /etc/pacman.conf
-pacman -Syu --noconfirm --needed base-devel git sudo gnupg \
-  bats jq python python-pytest python-yaml shellcheck
+# A mirror can be briefly out of sync (404 on one package): refresh the
+# databases forcibly and retry once.
+pacman -Syu --noconfirm --needed base-devel git sudo gnupg file \
+  bats jq python python-pytest python-yaml python-pillow imagemagick shellcheck ||
+  { pacman -Syy && pacman -Syu --noconfirm --needed base-devel git sudo gnupg file \
+    bats jq python python-pytest python-yaml python-pillow imagemagick shellcheck; }
 
 # CachyOS x86-64-v3 repos; method and file-name resolution in the script
 scripts/ci-cachyos-repos.sh

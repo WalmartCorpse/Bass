@@ -29,6 +29,8 @@ depends=(
   'snapper' 'snap-pac' 'limine' 'limine-snapper-sync' 'sbctl' 'firewalld' 'apparmor'
   # backups, apps, tools
   'restic' 'flatpak' 'paru'
+  # firmware (network, Bluetooth)
+  'linux-firmware'
   # controllers
   'bluez' 'bluez-utils' 'joycond-git' 'steam-devices'
   # boot report QR + GUIs

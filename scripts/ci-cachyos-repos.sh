@@ -73,5 +73,5 @@ open(p, "w").write(t)
 PY
 grep -q '^\[cachyos-v3\]' /etc/pacman.conf
 grep -q '^Architecture = x86_64 x86_64_v3$' /etc/pacman.conf
-pacman -Syu --noconfirm
+pacman -Syu --noconfirm || { pacman -Syy && pacman -Syu --noconfirm; }
 grep -n '^\[' /etc/pacman.conf

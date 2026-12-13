@@ -11,7 +11,7 @@ required=(
   proton-ge-custom protonup-qt mangohud gamemode gamescope easyeffects
   goxlr-utility goxlr-utility-ui curseforge-bin grimoire-bin snapper snap-pac
   limine limine-snapper-sync sbctl firewalld apparmor restic flatpak paru
-  bluez bluez-utils joycond-git steam-devices qrencode pyside6
+  linux-firmware bluez bluez-utils joycond-git steam-devices qrencode pyside6
   bass-cli bass-settings bass-branding
 )
 # TODO(Task 14): add bass-controlcenter bass-welcome back to required (they are
