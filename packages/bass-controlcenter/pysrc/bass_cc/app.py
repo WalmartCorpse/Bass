@@ -11,14 +11,17 @@ from .bg import call_async
 from .client import BassClient
 from .pages.backups import BackupsPage
 from .pages.extras import ExtrasPage
+from .pages.games import GamesPage
 from .pages.network import NetworkPage
 from .pages.security import SecurityPage
 from .pages.shortcuts import ShortcutsPage
 from .pages.snapshots import SnapshotsPage
+from .pages.speed import SpeedPage
 from .pages.toggles import TogglesPage
 from .pages.updates import UpdatesPage
 
-PAGES = [TogglesPage, SnapshotsPage, BackupsPage, UpdatesPage, SecurityPage, NetworkPage, ExtrasPage, ShortcutsPage]
+PAGES = [TogglesPage, GamesPage, SnapshotsPage, BackupsPage, UpdatesPage, SecurityPage, NetworkPage, SpeedPage,
+         ExtrasPage, ShortcutsPage]
 
 
 class ControlCenter(QMainWindow):

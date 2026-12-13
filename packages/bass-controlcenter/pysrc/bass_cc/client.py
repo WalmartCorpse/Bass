@@ -137,6 +137,37 @@ class CleanReport:
 
 STARTUP_APPS = ("steam", "vesktop", "easyeffects", "goxlr")
 
+GAME_KEYS = ("args", "ultrawide", "mangohud", "boost", "framegen", "framegen_mult", "dlss", "proton")
+
+
+@dataclass
+class GameInfo:
+    appid: str
+    name: str
+    profile: bool = False
+
+
+@dataclass
+class GameProfile:
+    appid: str
+    name: str = ""
+    args: str = ""
+    ultrawide: str = "off"
+    mangohud: bool = False
+    boost: bool = False
+    framegen: bool = False
+    framegen_mult: int = 2
+    dlss: bool = False
+    proton: str = ""
+
+
+@dataclass
+class HearStatus:
+    available: bool = True
+    hear: bool = False
+    surround: bool = False
+    eq: bool = False
+
 
 def _pick(cls, data: dict, **overrides):
     names = cls.__dataclass_fields__.keys()
@@ -316,3 +347,62 @@ class BassClient:
     def clean_run_argv() -> list[str]:
         """Konsole running the interactive cleanup: it asks about every item."""
         return BassClient.terminal_argv(BASS, "clean", "run")
+
+    # -- 1.2 ------------------------------------------------------------------
+    def games(self) -> list[GameInfo]:
+        rc, d = self._json("game", "list")
+        if rc == 3:
+            return []
+        return [GameInfo(str(g["appid"]), str(g.get("name", "")), bool(g.get("profile", False)))
+                for g in d.get("games", [])]
+
+    def game(self, appid: str) -> GameProfile:
+        if not str(appid).isdigit():
+            raise ValueError(appid)
+        rc, d = self._json("game", "show", str(appid))
+        on = lambda k: str(d.get(k, "0")) == "1"  # noqa: E731
+        return GameProfile(str(appid), str(d.get("name", "")), str(d.get("args", "")), str(d.get("ultrawide", "off")),
+                           on("mangohud"), on("boost"), on("framegen"), int(d.get("framegen_mult") or 2),
+                           on("dlss"), str(d.get("proton", "")))
+
+    def set_game(self, appid: str, **values) -> None:
+        if not str(appid).isdigit():
+            raise ValueError(appid)
+        kv = []
+        for k, v in values.items():
+            if k not in GAME_KEYS:
+                raise ValueError(k)
+            if isinstance(v, bool):
+                v = "1" if v else "0"
+            kv.append(f"{k}={v}")
+        if kv:
+            self._do_strict("game", "set", str(appid), *kv)
+
+    def game_add(self, appid: str) -> None:
+        """Put bass-game into the game's Steam launch options (Steam must be closed)."""
+        if not str(appid).isdigit():
+            raise ValueError(appid)
+        self._do_strict("game", "add", str(appid))
+
+    def hw_report(self) -> str:
+        rc, out = self._run([BASS, "hw", "check"])
+        if rc != 0:
+            raise BassError(f"bass hw check failed (exit {rc})")
+        return out
+
+    def hear(self) -> HearStatus:
+        rc, d = self._json("audio", "hear", "status")
+        return HearStatus(available=False) if rc == 3 else _pick(HearStatus, d)
+
+    def set_hear(self, on: bool) -> None:
+        self._do_strict("audio", "hear", "on" if on else "off")
+
+    def set_show_power(self, power: str) -> None:
+        if power not in ("performance", "balanced"):
+            raise ValueError(power)
+        self._do("show", "power", power)
+
+    def obs_replay(self, action: str) -> None:
+        if action not in ("start", "save", "stop"):
+            raise ValueError(action)
+        self._do_strict("obs", "replay", action)

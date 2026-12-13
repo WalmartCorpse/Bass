@@ -7,8 +7,8 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
 from bass_cc.client import (AudioStatus, BackupStatus, BassClient, BootReportStatus,
-                            FanStatus, NetStatus, SecurityStatus, Snapshot, SoundStatus,
-                            StartupApp)
+                            FanStatus, GameInfo, GameProfile, HearStatus, NetStatus, SecurityStatus,
+                            Snapshot, SoundStatus, StartupApp)
 
 
 class FakeClient(BassClient):
@@ -24,6 +24,10 @@ class FakeClient(BassClient):
     def audio(self): return AudioStatus()
     def boot_report(self): return BootReportStatus(previous_boot_failed=self.failed, code="BASS-1")
     def sound(self): return SoundStatus()
+    def hear(self): return HearStatus(hear=True)
+    def games(self): return [GameInfo("1422450", "Deadlock", True), GameInfo("570", "Dota 2")]
+    def game(self, appid): return GameProfile(appid, boost=appid == "1422450", ultrawide="center")
+    def hw_report(self): return "RAM: 3600 MT/s. Good."
     def discord_rpc(self): return True
     def fan(self): return FanStatus(control=True, boost_link=True)
     def startup(self): return [StartupApp("steam", "Steam", False), StartupApp("goxlr", "GoXLR Utility", True)]
@@ -60,8 +64,10 @@ def test_every_page_refreshes_with_fake_client(qapp):
     w = ControlCenter(FakeClient())
     for i in range(w.nav.count()):
         w.nav.setCurrentRow(i)
-    _wait(qapp, lambda: w.pages[1].list.count() == 1)
-    assert w.pages[1].list.count() == 1
+    from bass_cc.pages.snapshots import SnapshotsPage
+    snap = next(p for p in w.pages if isinstance(p, SnapshotsPage))
+    _wait(qapp, lambda: snap.list.count() == 1)
+    assert snap.list.count() == 1
 
 
 def test_welcome_window_walks_the_flow(qapp, tmp_path):
@@ -107,3 +113,30 @@ def test_extras_page_shows_state_and_startup_apps(qapp):
     assert page.boot_sound.isChecked() and page.discord.isChecked() and page.fan.isChecked()
     assert "Performance curve" in page.fan_link.text()
     assert page.startup["goxlr"].isChecked() and not page.startup["steam"].isChecked()
+
+
+def test_games_page_lists_games_and_loads_a_profile(qapp):
+    from bass_cc.app import ControlCenter
+    from bass_cc.pages.games import GamesPage
+    w = ControlCenter(FakeClient())
+    i = next(n for n, p in enumerate(w.pages) if isinstance(p, GamesPage))
+    w.nav.setCurrentRow(i)
+    page = w.pages[i]
+    _wait(qapp, lambda: page.list.count() == 2)
+    assert page.list.item(0).text() == "* Deadlock"
+    page.list.setCurrentRow(0)
+    _wait(qapp, lambda: page.boost.isChecked())
+    assert page.boost.isChecked() and page.ultrawide.currentData() == "center"
+    assert not page.framegen.isChecked() and not page.dlss.isChecked()
+    v = page.values()
+    assert v["framegen"] is False and v["dlss"] is False and v["ultrawide"] == "center"
+
+
+def test_speed_page_shows_the_report(qapp):
+    from bass_cc.app import ControlCenter
+    from bass_cc.pages.speed import SpeedPage
+    w = ControlCenter(FakeClient())
+    i = next(n for n, p in enumerate(w.pages) if isinstance(p, SpeedPage))
+    w.nav.setCurrentRow(i)
+    _wait(qapp, lambda: "3600" in w.pages[i].report.text())
+    assert "Good" in w.pages[i].report.text()

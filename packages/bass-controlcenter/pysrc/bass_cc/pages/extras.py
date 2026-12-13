@@ -27,7 +27,9 @@ class ExtrasPage(Page):
         self.fan = QCheckBox("Fan control with CoolerControl (off = BIOS fan curves)")
         self.fan_link = QLabel("")
         self.fan_link.setWordWrap(True)
-        for w in (self.boot_sound, self.discord, self.fan, self.fan_link):
+        self.hear = QCheckBox("Hear better: virtual surround for games + HD 280 PRO correction")
+        self.show_quiet = QCheckBox("Show Mode keeps quieter (Balanced) fans")
+        for w in (self.boot_sound, self.discord, self.fan, self.fan_link, self.hear, self.show_quiet):
             self.lay.addWidget(w)
 
         self.startup_box = QGroupBox("Start at login (minimized)")
@@ -41,6 +43,10 @@ class ExtrasPage(Page):
             ("Make Bass Boost switch the fan curve (needs Modes named Quiet, Balanced, Performance)",
              lambda: self._run(self.client.fan_link, "Linked: Bass Boost now uses your Performance fan curve.",
                                fail="Make a Mode named Performance in CoolerControl first.")),
+            ("Instant replay: start the 60 s buffer (OBS open)", lambda: self._run(lambda: self.client.obs_replay("start"),
+                                                                                    "Replay buffer running.")),
+            ("Instant replay: save the last 60 s", lambda: self._run(lambda: self.client.obs_replay("save"),
+                                                                   "Replay saved.")),
             ("Set up Wallpaper Engine", lambda: self._run(self.client.wallpaper_setup,
                                                           "Wallpaper Engine is ready: pick a wallpaper in the desktop settings.")),
             ("Reset wallpaper (if the desktop keeps crashing)", lambda: self._run(self.client.wallpaper_reset,
@@ -61,6 +67,10 @@ class ExtrasPage(Page):
         self.discord.clicked.connect(lambda on: self._run(lambda: self.client.set_discord_rpc(on),
                                                           fail="Quit Vesktop (tray icon > Quit) and try again."))
         self.fan.clicked.connect(lambda on: self._run(lambda: self.client.set_fan(on)))
+        self.hear.clicked.connect(lambda on: self._run(lambda: self.client.set_hear(on),
+                                                       "Sound restarted with the new setting."))
+        self.show_quiet.clicked.connect(lambda on: self._run(
+            lambda: self.client.set_show_power("balanced" if on else "performance")))
 
     def _run(self, fn, ok: str = "", fail: str = ""):
         def done(_r, err):
@@ -90,7 +100,10 @@ class ExtrasPage(Page):
             if err or res is None:
                 self.say(f"Could not read status: {err}")
                 return
-            snd, rpc, fan, apps = res
+            snd, rpc, fan, apps, hear = res
+            self.hear.blockSignals(True)
+            self.hear.setChecked(hear.hear)
+            self.hear.blockSignals(False)
             for box, v in ((self.boot_sound, snd.boot_sound), (self.discord, rpc), (self.fan, fan.control)):
                 box.blockSignals(True)
                 box.setChecked(bool(v))
@@ -112,5 +125,5 @@ class ExtrasPage(Page):
                 box.blockSignals(True)
                 box.setChecked(a.on)
                 box.blockSignals(False)
-        call_async(lambda: (self.client.sound(), self.client.discord_rpc(), self.client.fan(), self.client.startup()),
-                   done, self)
+        call_async(lambda: (self.client.sound(), self.client.discord_rpc(), self.client.fan(), self.client.startup(),
+                            self.client.hear()), done, self)

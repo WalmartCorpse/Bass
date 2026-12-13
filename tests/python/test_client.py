@@ -178,3 +178,42 @@ def test_fan_link_runs_and_reports_missing_performance_mode():
     ok = fake({})
     BassClient(ok).fan_link()
     assert ["bass", "fan", "link"] in ok.calls
+
+
+def test_games_and_profiles():
+    run = fake({
+        ("bass", "game", "list", "--json"): (0, J({"games": [{"appid": "1422450", "name": "Deadlock", "profile": True}]})),
+        ("bass", "game", "show", "1422450", "--json"): (0, J({"appid": "1422450", "name": "Deadlock", "args": "", "ultrawide": "off",
+                                                            "mangohud": "0", "boost": "1", "framegen": "0", "framegen_mult": "2",
+                                                            "dlss": "0", "proton": ""})),
+    })
+    c = BassClient(run)
+    assert c.games()[0].name == "Deadlock"
+    p = c.game("1422450")
+    assert p.boost and not p.framegen and not p.dlss and p.framegen_mult == 2
+    c.set_game("1422450", boost=False, args="-dx11", ultrawide="center")
+    assert ["bass", "game", "set", "1422450", "boost=0", "args=-dx11", "ultrawide=center"] in run.calls
+    c.game_add("1422450")
+    assert ["bass", "game", "add", "1422450"] in run.calls
+    with pytest.raises(ValueError):
+        c.set_game("1422450", evil=1)
+    with pytest.raises(ValueError):
+        c.game("../x")
+
+
+def test_hear_show_power_replay_and_hw():
+    run = fake({("bass", "audio", "hear", "status", "--json"): (0, J({"hear": True, "surround": True, "eq": False})),
+                ("bass", "hw", "check"): (0, "RAM: ok\n"),
+                ("bass", "obs", "replay", "save"): (3, "")})
+    c = BassClient(run)
+    h = c.hear()
+    assert h.hear and h.surround and not h.eq
+    c.set_hear(True)
+    assert ["bass", "audio", "hear", "on"] in run.calls
+    c.set_show_power("balanced")
+    assert ["bass", "show", "power", "balanced"] in run.calls
+    assert c.hw_report() == "RAM: ok\n"
+    with pytest.raises(BassError):
+        c.obs_replay("save")
+    with pytest.raises(ValueError):
+        c.set_show_power("turbo")
