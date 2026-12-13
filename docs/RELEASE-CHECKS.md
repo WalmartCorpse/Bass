@@ -47,6 +47,19 @@ Boot the PC from the USB stick (BIOS boot menu), pick the Bass live entry.
 
 ---
 
+## Before B (recommended). Try the install in a virtual machine first
+
+A full Calamares install in a UEFI VM finds installer problems without risking your disk. On Nobara:
+
+1. Open virt-manager, make a new VM from the Bass ISO.
+2. Use **UEFI firmware (OVMF)** (Customize before install, Overview, Firmware: UEFI x86_64) and a **40 GB** disk.
+3. Boot the live ISO and run the whole install (B1 to B3 below, in the VM).
+4. Reboot the VM and boot the installed system.
+
+Pass: the install finishes with no error, and the installed system reaches the login screen and the desktop. Fail: photo of the error. Fix before you touch the real PC.
+
+---
+
 ## B. Install
 
 - [ ] **B1. Start the installer** from the desktop icon. The Calamares window looks like Bass (Bass name and branding).
@@ -287,21 +300,30 @@ These test the undo button and the crash report. Do them after D passes, so you 
 
 ### E4. Forced boot failure shows the Boot Report
 
-This test breaks a test snapshot on purpose. Only break the snapshot copy, never your main system.
+This test makes the boot fail on purpose, using a reversible change, then undoes it. Do it right after a good snapshot exists (E1 to E3), and keep the USB stick handy in case you need E5.
 
-- [ ] **E4a. Make a test snapshot and break it.**
+- [ ] **E4a. Make a snapshot, then break the boot.**
   ```
   bass snapshot create "release test"
   ```
-  Boot that snapshot (as in E2), then in it:
+  Add a mount that can't succeed. It has no `nofail`, so boot treats it as required (the UUID is made up and does not exist):
   ```
-  sudo systemctl mask <a required mount, for example home.mount or boot.mount>
+  echo 'UUID=00000000-dead-beef-0000-000000000000 /mnt/bass-e4 ext4 defaults 0 2' | sudo tee -a /etc/fstab
+  sudo mkdir -p /mnt/bass-e4
   ```
-  Reboot into that same snapshot.
+  Reboot.
   Pass: boot fails and the **Bass Boot Report** appears on screen: large text, one screen, fewer than 15 error lines.
+  (To check only the on-screen look without touching fstab, you can instead add `systemd.unit=emergency.target` to the kernel command line for one boot in the Limine menu, press `e` to edit.)
 - [ ] **E4b. The photo is readable.** Take a photo of the report with your phone. Pass: you can read the text in the photo. The QR code is on the last page (press 4 for more pages); pass if your phone can read the QR too.
 - [ ] **E4c. Option 3 gives a root shell.** Press 3. Pass: you get a terminal with a `#` prompt. Type `whoami` and it says `root`.
-- [ ] **E4d. Option 1 recovers.** Reboot into the broken snapshot again and press 1 (rollback). Pass: the PC recovers and boots normally.
+- [ ] **E4d. Option 1 shows the recovery steps.** Reboot into the failure again and press 1. Option 1 prints instructions; it does not recover by itself. Pass: it names the snapshot to go back to, and offers to reboot to the boot menu. Then follow it:
+  1. Reboot, and in the Limine menu pick the snapshot entry it named ("release test" or the one just before it). Pass: that snapshot boots to a desktop (it has no bad fstab line).
+  2. Make it permanent:
+     ```
+     sudo limine-snapper-restore
+     ```
+     Reboot. Pass: the PC boots normally.
+  3. Clean up if the line is still there: remove the `UUID=00000000-dead-beef...` line from `/etc/fstab` (`sudo nano /etc/fstab`) and `sudo rmdir /mnt/bass-e4`.
 - [ ] **E4e. Check no secrets in the report.** Look over the photo. Pass: no passwords, Wi-Fi keys or tokens are visible.
 
 ### E5. Rescue from the USB
