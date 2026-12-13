@@ -1,0 +1,10 @@
+# Live USB only (from archiso releng; removed by the installer): the live
+# system makes a fresh pacman keyring in tmpfs at every boot.
+[Unit]
+Description=Temporary /etc/pacman.d/gnupg directory
+
+[Mount]
+What=tmpfs
+Where=/etc/pacman.d/gnupg
+Type=tmpfs
+Options=mode=0755,noswap

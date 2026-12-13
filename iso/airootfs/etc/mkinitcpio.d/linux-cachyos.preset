@@ -1,0 +1,8 @@
+# Live-only: build only the archiso initramfs for linux-cachyos while the ISO
+# is made. bass-prepare puts mkinitcpio's normal preset back on install.
+PRESETS=('archiso')
+
+ALL_kver='/boot/vmlinuz-linux-cachyos'
+archiso_config='/etc/mkinitcpio.conf.d/archiso.conf'
+
+archiso_image="/boot/initramfs-linux-cachyos.img"

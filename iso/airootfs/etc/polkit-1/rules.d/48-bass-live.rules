@@ -1,0 +1,8 @@
+// Live USB only (removed by the installer): wheel members (the live user)
+// get every polkit action without a password, so Calamares, bass rescue and
+// the desktop's settings work without a password prompt on the live system.
+polkit.addRule(function(action, subject) {
+    if (subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+});

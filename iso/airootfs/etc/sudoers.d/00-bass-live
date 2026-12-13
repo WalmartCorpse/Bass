@@ -1,0 +1,3 @@
+# Live USB only (removed by the installer): the live user may use sudo
+# without a password, like every distro's live session.
+%wheel ALL=(ALL:ALL) NOPASSWD: ALL

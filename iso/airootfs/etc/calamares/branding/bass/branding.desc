@@ -1,0 +1,36 @@
+# Bass installer branding (Calamares). Images are links to files bass-branding
+# installs, so the ISO carries no second copy.
+---
+componentName:  bass
+welcomeStyleCalamares:   false
+welcomeExpandingLogo:   true
+windowExpanding:    normal
+windowSize: 1100px,620px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+
+strings:
+    productName:         Bass
+    shortProductName:    Bass
+    version:             1.0
+    shortVersion:        1.0
+    versionedName:       Bass 1.0
+    shortVersionedName:  Bass 1.0
+    bootloaderEntryName: Bass
+    productUrl:          https://github.com/WalmartCorpse/bass
+    supportUrl:          https://github.com/WalmartCorpse/bass/issues
+
+images:
+    productLogo:         "logo.png"
+    productIcon:         "logo.png"
+    productWelcome:      "welcome.png"
+
+style:
+   SidebarBackground:        "#0B0B12"
+   SidebarText:              "#FFFFFF"
+   SidebarTextCurrent:       "#0B0B12"
+   SidebarBackgroundCurrent: "#7C5CFF"
+
+slideshow:               "show.qml"
+slideshowAPI: 2

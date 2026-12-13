@@ -1,0 +1,44 @@
+# Bass 1.0 live image = installed system (Calamares copies this image to the
+# disk; iso/airootfs/etc/calamares/bass/bass-post removes the live-only part).
+#
+# Everything Bass (kernel, NVIDIA, Plasma, apps, bass-* packages)
+bass-meta
+# Installer (CachyOS's Calamares fork with the Limine bootloader module;
+# provides=calamares in the CachyOS repo). Live-only: removed after install.
+cachyos-calamares
+# Live boot (live-only: removed after install)
+mkinitcpio-archiso
+# Base system the installed PC keeps
+base
+linux-firmware
+amd-ucode
+mkinitcpio
+sudo
+nano
+networkmanager
+power-profiles-daemon
+pipewire
+pipewire-alsa
+pipewire-pulse
+wireplumber
+noto-fonts
+xdg-user-dirs
+# Package keys and mirrors (CachyOS + Arch)
+archlinux-keyring
+cachyos-keyring
+cachyos-mirrorlist
+cachyos-v3-mirrorlist
+pacman-mirrorlist
+# Disks, boot, rescue (bass rescue needs btrfs-progs + arch-chroot)
+btrfs-progs
+dosfstools
+e2fsprogs
+exfatprogs
+ntfs-3g
+gptfdisk
+parted
+cryptsetup
+efibootmgr
+arch-install-scripts
+squashfs-tools
+limine-entry-tool

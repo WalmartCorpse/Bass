@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Test double for qemu-system-x86_64 (tests/bats/iso.bats): pretends to be a
+VM on a serial console. Prints a login prompt, then runs each input line in
+bash with stand-ins for Bass commands, echoing input like a tty.
+Env: FAKE_OSREL (file shown as /etc/os-release), FAKE_BASS_VERSION."""
+import os, subprocess, sys
+out = sys.stdout.buffer
+with open(os.environ["BASS_TEST_LOG"], "a") as f:
+    f.write("qemu " + " ".join(sys.argv[1:]) + "\n")
+out.write(b"\x1b[2J\x1b[01;01HBdsDxe: loading Boot0001\r\n[  1.0] Linux version\r\nbass login: ")
+out.flush()
+prelude = r'''
+cat() { if [ "$1" = /etc/os-release ]; then command cat "$FAKE_OSREL"; else command cat "$@"; fi; }
+bass() { echo "${FAKE_BASS_VERSION:-Bass 1.0}"; }
+systemctl() { [ "$1" = poweroff ] && exit 99; return 0; }
+dmesg() { :; }; stty() { :; }; flatpak() { :; }; lsmod() { :; }; uname() { echo 6.18-cachyos; }
+'''
+logged_in = False
+for raw in sys.stdin.buffer:
+    out.write(raw.replace(b"\n", b"\r\n"))  # tty echo
+    line = raw.decode().rstrip("\n")
+    if not logged_in:
+        logged_in = True
+        out.write(b"[root@bass ~]# ")
+        out.flush()
+        continue
+    r = subprocess.run(["bash", "-c", prelude + line], capture_output=True)
+    if r.returncode == 99:
+        sys.exit(0)
+    out.write(r.stdout.replace(b"\n", b"\r\n") + r.stderr.replace(b"\n", b"\r\n"))
+    out.write(b"[root@bass ~]# ")
+    out.flush()

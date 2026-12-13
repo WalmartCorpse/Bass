@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Live USB only: start the Bass installer (Calamares) as root in the live
+# Plasma session. The live user has passwordless sudo; -E keeps the Wayland
+# session variables so Calamares opens on the desktop. Log: ~/bass-install.log
+log="$HOME/bass-install.log"
+{
+  echo "== Bass installer started $(date -u '+%F %T') UTC"
+  if [[ -d /sys/firmware/efi ]]; then echo "firmware: UEFI"; else echo "firmware: BIOS (not supported by Bass)"; fi
+} >>"$log"
+# dbus-run-session: Calamares gets its own session bus (root may not use the
+# live user's), as CachyOS does with dbus-launch.
+exec sudo -E env QT_QPA_PLATFORM='wayland;xcb' dbus-run-session calamares -D6 "$@" >>"$log" 2>&1
