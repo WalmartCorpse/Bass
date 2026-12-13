@@ -14,6 +14,7 @@ Environment (for tests): STEAM_DIR, BASS_COMPAT_TOOL_DIR.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -24,26 +25,35 @@ def log(msg):
     print("bass-steam-compat: " + msg)
 
 
+def delta(line):
+    """Net brace depth change of a line, ignoring braces inside quoted strings."""
+    bare = re.sub(r'"(?:[^"\\]|\\.)*"', "", line)
+    return bare.count("{") - bare.count("}")
+
+
 def block_end(lines, open_idx):
     """Index of the '}' matching the '{' on line open_idx, or None."""
     depth = 0
     for i in range(open_idx, len(lines)):
-        depth += lines[i].count("{") - lines[i].count("}")
+        depth += delta(lines[i])
         if depth == 0:
             return i
     return None
 
 
 def find_key_block(lines, key, start, end):
-    """(key_idx, open_idx, close_idx) of the first block named key in [start, end)."""
+    """(key_idx, open_idx, close_idx) of the block named key that is a direct
+    child of the scope [start, end) (nested blocks of the same name are skipped)."""
     pat = re.compile(r'^\s*"%s"\s*$' % re.escape(key))
+    depth = 0
     for i in range(start, end):
-        if pat.match(lines[i]):
+        if depth == 0 and pat.match(lines[i]):
             j = i + 1
             if j < end and lines[j].strip() == "{":
                 close = block_end(lines, j)
                 if close is not None and close < end:
                     return i, j, close
+        depth += delta(lines[i])
     return None
 
 
@@ -52,25 +62,28 @@ def has_default(lines, open_idx, close_idx):
     for i in range(open_idx, close_idx + 1):
         if depth == 1 and re.match(r'^\s*"0"\s*$', lines[i]):
             return True
-        depth += lines[i].count("{") - lines[i].count("}")
+        depth += delta(lines[i])
     return False
 
 
-def entry(indent):
+def entry(indent, eol):
     t = "\t"
     return [
-        indent + '"0"\n',
-        indent + "{\n",
-        indent + t + '"name"\t\t"%s"\n' % TOOL,
-        indent + t + '"config"\t\t""\n',
-        indent + t + '"priority"\t\t"75"\n',
-        indent + "}\n",
+        indent + '"0"' + eol,
+        indent + "{" + eol,
+        indent + t + '"name"\t\t"%s"' % TOOL + eol,
+        indent + t + '"config"\t\t""' + eol,
+        indent + t + '"priority"\t\t"75"' + eol,
+        indent + "}" + eol,
     ]
 
 
 def edit(lines):
-    """Return new lines, or None for 'leave alone'."""
+    """Return new lines, [] for 'already set', or None for 'unfamiliar, leave alone'."""
     n = len(lines)
+    eol = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    if any(l.endswith("\n") and l.endswith("\r\n") != (eol == "\r\n") for l in lines):
+        return None  # mixed line endings: not touching it
     scopes = ["InstallConfigStore", "Software", "Valve", "Steam"]
     start, end, steam_open = 0, n, None
     for key in scopes:
@@ -79,16 +92,20 @@ def edit(lines):
             return None
         _, steam_open, close = found
         start, end = steam_open + 1, close
-    indent = re.match(r"\s*", lines[steam_open]).group(0) + "\t"
+    indent = re.match(r"[ \t]*", lines[steam_open]).group(0) + "\t"
     found = find_key_block(lines, "CompatToolMapping", start, end)
     if found:
         _, op, cl = found
         if has_default(lines, op, cl):
             return []  # already has a default: leave alone
-        sub = re.match(r"\s*", lines[op]).group(0) + "\t"
-        return lines[: op + 1] + entry(sub) + lines[op + 1 :]
-    block = [indent + '"CompatToolMapping"\n', indent + "{\n"] + entry(indent + "\t") + [indent + "}\n"]
+        sub = re.match(r"[ \t]*", lines[op]).group(0) + "\t"
+        return lines[: op + 1] + entry(sub, eol) + lines[op + 1 :]
+    block = [indent + '"CompatToolMapping"' + eol, indent + "{" + eol] + entry(indent + "\t", eol) + [indent + "}" + eol]
     return lines[: steam_open + 1] + block + lines[steam_open + 1 :]
+
+
+def steam_running():
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"], stdout=subprocess.DEVNULL).returncode == 0
 
 
 def main():
@@ -101,10 +118,10 @@ def main():
     if not os.path.isfile(os.path.join(tooldir, "compatibilitytool.vdf")):
         log("Proton-GE is not installed; nothing to do")
         return 0
-    if subprocess.run(["pgrep", "-x", "steam"], stdout=subprocess.DEVNULL).returncode == 0:
+    if steam_running():
         log("Steam is running; will retry at next login")
         return 0
-    with open(cfg, encoding="utf-8") as f:
+    with open(cfg, encoding="utf-8", errors="surrogateescape", newline="") as f:
         lines = f.readlines()
     new = edit(lines)
     if new is None:
@@ -113,16 +130,23 @@ def main():
     if new == []:
         log("a default compatibility tool is already set; left unchanged")
         return 0
-    if "".join(new).count("{") != "".join(new).count("}"):
+    if sum(delta(l) for l in new) != 0:
         log("internal check failed; left unchanged")
         return 0
     backup = cfg + ".bass-backup"
     if not os.path.exists(backup):
-        with open(backup, "w", encoding="utf-8") as f:
+        with open(backup, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
             f.writelines(lines)
     tmp = cfg + ".bass-tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
         f.writelines(new)
+        f.flush()
+        os.fsync(f.fileno())
+    shutil.copymode(cfg, tmp)
+    if steam_running():  # Steam started meanwhile: it would overwrite or race us
+        os.unlink(tmp)
+        log("Steam started meanwhile; will retry at next login")
+        return 0
     os.replace(tmp, cfg)
     log("set %s as Steam's default compatibility tool" % TOOL)
     return 0

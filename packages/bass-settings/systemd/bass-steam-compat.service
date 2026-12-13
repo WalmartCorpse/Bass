@@ -1,4 +1,5 @@
 [Unit]
+After=graphical-session.target
 Description=Make Proton-GE Steam's default compatibility tool (only if none is set)
 
 [Service]

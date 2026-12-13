@@ -159,3 +159,78 @@ write_vdf() { # write_vdf <body of the Steam block>
   [ "$status" -eq 0 ]
   cmp "$VDF" "$BASS_ROOT/before"
 }
+
+# ---- realistic config.vdf ----------------------------------------------------
+
+balanced() { local t; t="$(grep -v "brace in a string" "$1")"; [ "$(tr -cd "{" <<<"$t" | wc -c)" -eq "$(tr -cd "}" <<<"$t" | wc -c)" ]; }
+
+@test "steam compat (realistic vdf): adds 0 to the real Steam block's mapping only" {
+  cp "$BASS_REPO_DIR/tests/stubs/fixtures/steam-config.vdf" "$VDF"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  balanced "$VDF"
+  [ "$(grep -c '"Proton-GE"' "$VDF")" -eq 1 ]
+  # added inside the Steam-level mapping (before "730"), not the decoy under MTBF
+  awk '/"Proton-GE"/{p=1} /"730"/{ if(!p) exit 1 }' "$VDF"
+  grep -q '"decoy"' "$VDF"
+  # everything else preserved: removing the added 6 lines gives the original
+  [ "$(wc -l <"$VDF")" -eq $(( $(wc -l <"$VDF.bass-backup") + 6 )) ]
+  grep -q 'Pre-caching enabled' "$VDF"
+  grep -q '"Valve Sibling Key"' "$VDF"
+  grep -q '{brace in a string' "$VDF"
+}
+
+@test "steam compat (realistic vdf): leaves an existing default alone" {
+  sed 's|"730"|"0"|' "$BASS_REPO_DIR/tests/stubs/fixtures/steam-config.vdf" >"$VDF"
+  cp "$VDF" "$BASS_ROOT/before"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  cmp "$VDF" "$BASS_ROOT/before"
+}
+
+@test "steam compat (CRLF): edits with CRLF endings kept on every line" {
+  sed 's/$/\r/' "$BASS_REPO_DIR/tests/stubs/fixtures/steam-config.vdf" >"$VDF"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -q '"Proton-GE"' "$VDF"
+  balanced "$VDF"
+  # no line lacks its CR
+  [ "$(grep -c -v $'\r$' "$VDF")" -eq 0 ]
+}
+
+@test "steam compat (mixed endings): refuses and leaves the file alone" {
+  cp "$BASS_REPO_DIR/tests/stubs/fixtures/steam-config.vdf" "$VDF"
+  sed -i '3s/$/\r/' "$VDF"
+  cp "$VDF" "$BASS_ROOT/before"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  cmp "$VDF" "$BASS_ROOT/before"
+}
+
+@test "steam compat: keeps file mode and non-UTF-8 bytes" {
+  cp "$BASS_REPO_DIR/tests/stubs/fixtures/steam-config.vdf" "$VDF"
+  printf '\t\t\t\t"Name"\t\t"caf\xe9"\n' >"$BASS_ROOT/odd"
+  sed -i "/\"Rate\"/r $BASS_ROOT/odd" "$VDF"
+  chmod 600 "$VDF"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$VDF")" = 600 ]
+  grep -q $'caf\xe9' "$VDF"
+  grep -q '"Proton-GE"' "$VDF"
+}
+
+@test "steam compat: only the owner's own steam process counts, and the unit waits for the session" {
+  grep -q 'pgrep.*-u' "$SCRIPT"
+  grep -qx 'After=graphical-session.target' "$SETTINGS/systemd/bass-steam-compat.service"
+}
+
+@test "steam compat: Steam starting during the edit aborts the write" {
+  cp "$BASS_REPO_DIR/tests/stubs/fixtures/steam-config.vdf" "$VDF"
+  cp "$VDF" "$BASS_ROOT/before"
+  # pgrep reports "not running" on the first call, "running" afterwards
+  printf '#!/bin/sh\nif [ -e "%s/seen" ]; then exit 0; fi; touch "%s/seen"; exit 1\n' "$BASS_ROOT" "$BASS_ROOT" >"$BASS_ROOT/bin/pgrep"
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  cmp "$VDF" "$BASS_ROOT/before"
+  [ ! -e "$VDF.bass-tmp" ]
+}

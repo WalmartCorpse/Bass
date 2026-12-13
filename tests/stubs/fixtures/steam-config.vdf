@@ -1,0 +1,56 @@
+"InstallConfigStore"
+{
+	"Software"
+	{
+		"Valve"
+		{
+			"Steam"
+			{
+				"AutoUpdateWindowStart"		"-1"
+				"AutoUpdateWindowEnd"		"-1"
+				"ipv6check_http_state"		"bad"
+				"cip"		"{brace in a string"
+				"Accounts"
+				{
+					"some account"
+					{
+						"SteamID"		"76561190000000000"
+					}
+				}
+				"MTBF"
+				{
+					"CompatToolMapping"
+					{
+						"1"
+						{
+							"name"		"decoy"
+						}
+					}
+				}
+				"ShaderCacheSettings"
+				{
+					"Pre-caching enabled"		"1"
+				}
+				"CompatToolMapping"
+				{
+					"730"
+					{
+						"name"		"proton_9"
+						"config"		""
+						"priority"		"250"
+					}
+				}
+				"Rate"		"30000"
+			}
+			"Valve Sibling Key"		"x"
+		}
+		"Microsoft"
+		{
+			"Windows"		"1"
+		}
+	}
+	"Music"
+	{
+		"CrossFade"		"1"
+	}
+}
