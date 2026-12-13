@@ -215,3 +215,26 @@ alive() {
   [ "$status" -eq 0 ]
   ! grep -q pkexec "$BASS_TEST_LOG" || false
 }
+
+@test "show power balanced keeps the power profile (quieter fans); performance is the default" {
+  run "$BASS" show power balanced
+  [ "$status" -eq 0 ]
+  run "$BASS" show on
+  [ "$status" -eq 0 ]
+  assert_called "pkexec-direct /usr/lib/bass/bass-root show-on balanced"
+  ! grep -q 'powerprofilesctl set performance' "$BASS_TEST_LOG"
+  "$BASS" show off
+  "$BASS" show power performance
+  : >"$BASS_TEST_LOG"
+  "$BASS" show on
+  assert_called "pkexec-direct /usr/lib/bass/bass-root show-on"
+  assert_called "powerprofilesctl set performance"
+  "$BASS" show off
+  run "$BASS" show power loud
+  [ "$status" -eq 2 ]
+}
+
+@test "bass-root show-on refuses an unknown power setting" {
+  run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" show-on turbo
+  [ "$status" -eq 2 ]
+}

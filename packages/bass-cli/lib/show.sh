@@ -122,7 +122,13 @@ _show_on() {
     return 0
   fi
   # Privileged half first: if auth is refused nothing user-side is touched.
-  bass_root show-on || bass_die 1 "could not enable Show Mode (privileged step failed)"
+  local power
+  power="$(bass_conf_get SHOW_POWER | tail -n1)"
+  if [[ "$power" == balanced ]]; then
+    bass_root show-on balanced || bass_die 1 "could not enable Show Mode (privileged step failed)"
+  else
+    bass_root show-on || bass_die 1 "could not enable Show Mode (privileged step failed)"
+  fi
   _show_holder_on
   echo "Show Mode: on"
 }
@@ -148,6 +154,15 @@ bass_show_main() {
   case "$action" in
     on) _show_on ;;
     off) _show_off ;;
+    power)
+      # Show Mode's power profile: performance (default, Performance fans)
+      # or balanced (quieter fans while programming).
+      local p
+      for p in "$@"; do [[ "$p" == performance || "$p" == balanced ]] && break; p=""; done
+      [[ -n "$p" ]] || { echo "Usage: bass show power performance|balanced" >&2; return 2; }
+      bass_conf_set SHOW_POWER "$p" || bass_die 1 "could not save the setting"
+      echo "Show Mode power profile: $p (used the next time Show Mode turns on)"
+      ;;
     status)
       if bass_show_is_on; then
         ((json)) && bass_json show true || echo "Show Mode: on"
@@ -156,7 +171,7 @@ bass_show_main() {
       fi
       ;;
     *)
-      echo "Usage: bass show on|off|status [--json]" >&2
+      echo "Usage: bass show on|off|status [--json] | power performance|balanced" >&2
       return 2
       ;;
   esac

@@ -134,9 +134,16 @@ do_boost_off() {
   rm -f "$d/boost" "$d/boost-nvidia"
 }
 
-# show-on: system-wide half of Show Mode (see lib/show.sh): performance profile.
+# show-on [balanced]: system-wide half of Show Mode (see lib/show.sh):
+# performance profile (and with it CoolerControl's Performance fans, see
+# bass fan link). "balanced" (SHOW_POWER=balanced in the user's bass.conf)
+# leaves the profile alone, for quieter fans while programming.
 do_show_on() {
-  _profile_performance
+  case "${1:-performance}" in
+    performance) _profile_performance ;;
+    balanced) note "Show Mode: keeping the current power profile (SHOW_POWER=balanced)" ;;
+    *) echo "bass-root: show-on: bad power setting: $1" >&2; exit 2 ;;
+  esac
   bass_state_set show on
 }
 
@@ -573,7 +580,7 @@ case "$action" in
   boost-on) do_boost_on; exit 0 ;;
   boost-off) do_boost_off; exit 0 ;;
   boost-reset) do_boost_reset; exit 0 ;;
-  show-on) do_show_on; exit 0 ;;
+  show-on) do_show_on "$@"; exit 0 ;;
   show-off) do_show_off; exit 0 ;;
   snapshot-create) do_snapshot_create "$@"; exit $? ;;
   secureboot-setup) do_secureboot_setup; exit 0 ;;
