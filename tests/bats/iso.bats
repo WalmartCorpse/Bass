@@ -318,3 +318,13 @@ assert any("tar -C out -xf out/bass-packages.tar" in s.get("run", "") for s in s
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   grep -q 'tar -C "$pkgs" -xf "$pkgs/bass-packages.tar"' "$BASS_REPO_DIR/scripts/ci-iso-job.sh"
 }
+
+@test "ISO job installs what ci-cachyos-repos.sh needs before running it (python)" {
+  local j="$BASS_REPO_DIR/scripts/ci-iso-job.sh" inst call
+  grep -q '^python - <<' "$BASS_REPO_DIR/scripts/ci-cachyos-repos.sh"
+  inst="$(grep -n '^pacman -Syu .*--needed .*\bpython\b' "$j" | head -1 | cut -d: -f1)"
+  call="$(grep -n '^scripts/ci-cachyos-repos.sh' "$j" | head -1 | cut -d: -f1)"
+  [ -n "$inst" ] && [ -n "$call" ] && [ "$inst" -lt "$call" ]
+  # the build job installs python too
+  grep -qE 'pacman -Syu .*\bpython\b' "$BASS_REPO_DIR/scripts/ci-build-job.sh"
+}

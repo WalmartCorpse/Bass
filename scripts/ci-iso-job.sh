@@ -37,7 +37,8 @@ sed -i '/^\[options\]/a DisableSandbox\nDisableSandboxNetwork\nDisableSandboxFil
 sed -i '/^#\[multilib\]/{s/^#//;n;s/^#//}' /etc/pacman.conf
 grep -q '^\[multilib\]' /etc/pacman.conf ||
   printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >>/etc/pacman.conf
-pacman -Syu --noconfirm --needed archiso
+# python: scripts/ci-cachyos-repos.sh edits pacman.conf with it
+pacman -Syu --noconfirm --needed archiso python
 scripts/ci-cachyos-repos.sh
 
 # Local [bass] repo from the build artifact
