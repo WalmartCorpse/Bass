@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# check-meta.sh <PKGBUILD>
+# Text-only check of the bass-meta PKGBUILD: every required dependency must be
+# listed, and no banned package may appear. Prints problems, exits 1 if any.
+# (Whether each name exists in the repos is checked in CI, not here.)
+set -u
+
+required=(
+  linux-cachyos linux-cachyos-nvidia-open nvidia-utils lib32-nvidia-utils
+  plasma-meta sddm konsole yakuake zsh steam vesktop wine-staging winetricks
+  proton-ge-custom protonup-qt mangohud gamemode gamescope easyeffects
+  goxlr-utility goxlr-utility-ui curseforge-bin grimoire-bin snapper snap-pac
+  limine limine-snapper-sync sbctl firewalld apparmor restic flatpak paru
+  bluez bluez-utils joycond steam-devices qrencode python-pyside6
+  bass-cli bass-settings bass-branding bass-controlcenter bass-welcome
+)
+banned_exact=(sober overwolf yabridge)
+
+if [ $# -ne 1 ] || [ ! -r "$1" ]; then
+  echo "usage: check-meta.sh <PKGBUILD>" >&2
+  exit 2
+fi
+
+# Extract the words inside depends=( ... ), ignoring comments and quotes.
+deps=$(sed 's/#.*$//' "$1" | awk '
+  /^depends=\(/ { inblock=1 }
+  inblock { print }
+  inblock && /\)/ { exit }
+' | sed -e 's/^depends=(//' -e 's/)//' | tr -d "\"'" | tr -s '[:space:]' '\n' | sed '/^$/d')
+
+fail=0
+for r in "${required[@]}"; do
+  if ! grep -qxF -- "$r" <<<"$deps"; then
+    echo "missing required dependency: $r"
+    fail=1
+  fi
+done
+
+while IFS= read -r d; do
+  [ -n "$d" ] || continue
+  for b in "${banned_exact[@]}"; do
+    if [ "$d" = "$b" ]; then echo "banned package: $d"; fail=1; fi
+  done
+  case "$d" in
+    *nvidia*dkms*) echo "banned package (NVIDIA DKMS): $d"; fail=1 ;;
+  esac
+done <<<"$deps"
+
+exit "$fail"

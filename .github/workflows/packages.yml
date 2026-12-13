@@ -1,0 +1,139 @@
+name: packages
+
+# Builds every package dir (packages/aur/* and packages/bass-*), runs the tests,
+# and publishes the signed pacman repo "bass" to the `repo` release:
+#   https://github.com/WalmartCorpse/bass/releases/download/repo/
+# Publishing only happens when the BASS_SIGNING_KEY secret exists. Without it the
+# packages are uploaded as a workflow artifact and nothing is published, so no
+# unsigned package is ever released.
+
+on:
+  push:
+    branches: [main, bass-1.0]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    env:
+      HAS_SIGNING_KEY: ${{ secrets.BASS_SIGNING_KEY != '' }}
+    steps:
+      - name: Base tools
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git sudo github-cli gnupg \
+            bats python python-pytest python-yaml shellcheck
+
+      - uses: actions/checkout@v4
+
+      - name: Add CachyOS x86-64-v3 repos
+        # Method from the CachyOS wiki, "Adding CachyOS Repository" (manual install
+        # for x86-64-v3): https://wiki.cachyos.org/cachyos_repositories/how_to_add_cachyos_repo/
+        # (the same steps the CachyOS/cachyos-repo-add-script automates).
+        # Import and locally sign the CachyOS key, install keyring + mirrorlists,
+        # put the v3 repo sections above the Arch ones. The package file names are
+        # pinned on that page; if one 404s, update it from the wiki.
+        run: |
+          pacman-key --recv-keys F3B607488DB35A47 --keyserver keyserver.ubuntu.com
+          pacman-key --lsign-key F3B607488DB35A47
+          base=https://mirror.cachyos.org/repo/x86_64/cachyos
+          pacman -U --noconfirm \
+            "$base/cachyos-keyring-20240331-1-any.pkg.tar.zst" \
+            "$base/cachyos-mirrorlist-18-1-any.pkg.tar.zst" \
+            "$base/cachyos-v3-mirrorlist-18-1-any.pkg.tar.zst"
+          cat > /tmp/cachyos-repos.conf <<'CONF'
+          [cachyos-v3]
+          Include = /etc/pacman.d/cachyos-v3-mirrorlist
+
+          [cachyos-core-v3]
+          Include = /etc/pacman.d/cachyos-v3-mirrorlist
+
+          [cachyos-extra-v3]
+          Include = /etc/pacman.d/cachyos-v3-mirrorlist
+
+          [cachyos]
+          Include = /etc/pacman.d/cachyos-mirrorlist
+
+          CONF
+          # insert the CachyOS sections above [core] so they take priority
+          python - <<'PY'
+          import re
+          p = "/etc/pacman.conf"
+          blk = open("/tmp/cachyos-repos.conf").read().strip() + "\n\n"
+          t = open(p).read()
+          t = re.sub(r"^\[core\]", lambda m: blk + "[core]", t, count=1, flags=re.M)
+          open(p, "w").write(t)
+          PY
+          grep -q '^\[cachyos-v3\]' /etc/pacman.conf
+          pacman -Syu --noconfirm
+          grep -n '^\[' /etc/pacman.conf
+
+      - name: Create build user
+        run: |
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chown -R builder: "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Import signing key
+        if: env.HAS_SIGNING_KEY == 'true'
+        env:
+          BASS_SIGNING_KEY: ${{ secrets.BASS_SIGNING_KEY }}
+          BASS_SIGNING_KEY_ID: ${{ secrets.BASS_SIGNING_KEY_ID }}
+        run: |
+          test -n "$BASS_SIGNING_KEY_ID" || { echo "secret BASS_SIGNING_KEY_ID is required with BASS_SIGNING_KEY" >&2; exit 1; }
+          printf '%s' "$BASS_SIGNING_KEY" | su builder -c 'gpg --batch --import'
+          su builder -c "gpg --list-secret-keys --keyid-format long '$BASS_SIGNING_KEY_ID'"
+          echo "BASS_SIGN_KEY_ID=$BASS_SIGNING_KEY_ID" >> "$GITHUB_ENV"
+
+      - name: Tests
+        run: |
+          shellcheck scripts/*.sh
+          make test
+
+      - name: Check bass-meta dependencies exist, kernel and NVIDIA module match
+        run: su builder -c "cd '$GITHUB_WORKSPACE' && scripts/ci-check-repos.sh"
+
+      - name: Build packages
+        run: scripts/ci-build.sh "$GITHUB_WORKSPACE/out"
+
+      - name: Create repo database
+        run: |
+          cd out
+          sign=()
+          if [ -n "${BASS_SIGN_KEY_ID:-}" ]; then sign=(--sign --key "$BASS_SIGN_KEY_ID"); fi
+          chown -R builder: .
+          su builder -c "cd '$PWD' && repo-add ${sign[*]} bass.db.tar.zst *.pkg.tar.zst"
+          # release assets cannot be symlinks: publish the plain names too
+          for n in db files; do
+            cp --remove-destination "bass.$n.tar.zst" "bass.$n"
+            if [ -f "bass.$n.tar.zst.sig" ]; then cp --remove-destination "bass.$n.tar.zst.sig" "bass.$n.sig"; fi
+          done
+          ls -l
+
+      - name: Upload packages as artifact (unsigned builds are never published)
+        if: env.HAS_SIGNING_KEY != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bass-packages-unsigned
+          path: out/*.pkg.tar.zst
+
+      - name: Publish to the repo release
+        if: env.HAS_SIGNING_KEY == 'true' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          gh release view repo >/dev/null 2>&1 || gh release create repo --title "Bass package repo" --notes "Signed pacman repo. Do not edit."
+          gh release upload repo --clobber ./*.pkg.tar.zst ./*.pkg.tar.zst.sig \
+            bass.db bass.db.tar.zst bass.db.tar.zst.sig bass.db.sig \
+            bass.files bass.files.tar.zst bass.files.tar.zst.sig bass.files.sig

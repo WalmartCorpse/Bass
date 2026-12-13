@@ -1,0 +1,36 @@
+# Maintainer: Bass <https://github.com/WalmartCorpse/bass>
+# Dependency list only. Installing bass-meta pulls in all of Bass.
+#
+# The NVIDIA kernel module is tied to the kernel: linux-cachyos and
+# linux-cachyos-nvidia-open both come from the same CachyOS repo snapshot, and
+# CI checks that they share a version base, so pacman cannot split them.
+pkgname=bass-meta
+pkgver=1.0
+pkgrel=1
+pkgdesc='Bass 1.0 - meta package (dependency list only)'
+arch=('x86_64')
+url='https://github.com/WalmartCorpse/bass'
+license=('GPL-3.0-or-later')
+depends=(
+  # kernel + NVIDIA (open modules, prebuilt, matched to the kernel; no DKMS)
+  'linux-cachyos' 'linux-cachyos-nvidia-open' 'nvidia-utils' 'lib32-nvidia-utils'
+  # desktop
+  'plasma-meta' 'sddm' 'konsole' 'yakuake' 'zsh'
+  # gaming
+  'steam' 'vesktop' 'wine-staging' 'winetricks' 'proton-ge-custom' 'protonup-qt'
+  'mangohud' 'gamemode' 'gamescope'
+  # audio + GoXLR
+  'easyeffects' 'goxlr-utility' 'goxlr-utility-ui'
+  # games / mods
+  'curseforge-bin' 'grimoire-bin'
+  # snapshots, boot, security
+  'snapper' 'snap-pac' 'limine' 'limine-snapper-sync' 'sbctl' 'firewalld' 'apparmor'
+  # backups, apps, tools
+  'restic' 'flatpak' 'paru'
+  # controllers
+  'bluez' 'bluez-utils' 'joycond' 'steam-devices'
+  # boot report QR + GUIs
+  'qrencode' 'python-pyside6'
+  # Bass packages
+  'bass-cli' 'bass-settings' 'bass-branding' 'bass-controlcenter' 'bass-welcome'
+)
