@@ -49,3 +49,12 @@ setup() {
   [ "$status" -eq 1 ]
   [[ "$output" == *dolphin* ]]
 }
+
+@test "limine-snapper-sync and protonup-qt come from the CachyOS repos, not AUR mirrors" {
+  [ ! -e "$BASS_REPO_DIR/packages/aur/limine-snapper-sync" ]
+  [ ! -e "$BASS_REPO_DIR/packages/aur/protonup-qt" ]
+  deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
+  [[ "$deps" == *"'limine-snapper-sync'"* ]]
+  [[ "$deps" == *"'protonup-qt'"* ]]
+  grep -q 'limine-snapper-sync' "$CHECK"
+}
