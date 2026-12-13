@@ -257,3 +257,111 @@ M
   not_grep -qi 'easyeffects' "$PW"
   not_grep -rqi 'autoload' "$SETTINGS/easyeffects"
 }
+
+# --- 1.1: extra mic options --------------------------------------------------
+
+# _mic_root: install the manifest's mic files under $BASS_ROOT.
+_mic_root() {
+  local s d m
+  while read -r s d m; do
+    case "$s" in easyeffects/input/Bass-Mic-*|goxlr/mic-profiles/*) ;; *) continue ;; esac
+    install -Dm644 "$SETTINGS/$s" "$BASS_ROOT$d"
+  done <"$SETTINGS/files.manifest"
+}
+
+@test "Bass mic presets are valid EasyEffects input presets ending in a limiter" {
+  local f
+  for f in "$SETTINGS"/easyeffects/input/Bass-Mic-*.json; do
+    python3 - "$f" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))["input"]
+order = d["plugins_order"]
+assert order and order[-1] == "limiter#0", order
+for p in order:
+    assert p in d and d[p]["bypass"] is False, p
+assert d["limiter#0"]["threshold"] <= -0.5
+PY
+  done
+  python3 -c 'import json,sys; assert "rnnoise#0" in json.load(open(sys.argv[1]))["input"]["plugins_order"]' \
+    "$SETTINGS/easyeffects/input/Bass-Mic-Clean.json"
+  [ "$(ls "$SETTINGS"/easyeffects/input/Bass-Mic-*.json | wc -l)" -eq 3 ]
+}
+
+@test "Bass GoXLR mic profiles are in range for GoXLR Utility" {
+  local f
+  for f in "$SETTINGS"/goxlr/mic-profiles/*.goxlrMicProfile; do
+    python3 - "$f" <<'PY'
+import sys, xml.etree.ElementTree as ET
+dsp = ET.parse(sys.argv[1]).getroot().find("dspTreeMicProfile").attrib
+r = lambda k: float(dsp[k])
+assert dsp["MIC_GATE_ENABLE"] == "1"
+assert -59 <= r("MIC_GATE_THRESOLD") <= 0
+assert 0 <= r("MIC_GATE_ATTEN") <= 100 and 0 <= r("MIC_GATE_RELEASE") <= 45
+assert -40 <= r("MIC_COMP_THRESHOLD") <= 0 and -6 <= r("MIC_COMP_MAKEUPGAIN") <= 24
+assert 0 <= r("MIC_COMP_RATIO") <= 14 and 0 <= r("MIC_COMP_ATTACK") <= 19 and 0 <= r("MIC_COMP_RELEASE") <= 19
+assert 0 <= r("MIC_DEESS_AMOUNT") <= 100
+for k, v in dsp.items():
+    if k.endswith("_GAIN") and k.startswith("MIC_"):
+        if "EQ" in k:
+            assert -9 <= float(v) <= 9, k
+PY
+  done
+  [ "$(ls "$SETTINGS"/goxlr/mic-profiles/*.goxlrMicProfile | wc -l)" -eq 3 ]
+}
+
+@test "mic list shows Bass presets and GoXLR profiles as JSON" {
+  _mic_root
+  run "$BASS" audio mic list --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.easyeffects == ["Bass-Mic-Broadcast","Bass-Mic-Clean","Bass-Mic-Voice"]'
+  echo "$output" | jq -e '.goxlr == ["Bass-Broadcast","Bass-Natural","Bass-Voice"]'
+}
+
+@test "mic apply starts EasyEffects in service mode only when not running, then loads" {
+  _mic_root
+  BASS_EE_START_WAIT=0 run "$BASS" audio mic apply Bass-Mic-Voice
+  [ "$status" -eq 0 ]
+  assert_called "easyeffects --service-mode --hide-window"
+  assert_called "easyeffects -l Bass-Mic-Voice"
+  : >"$BASS_TEST_LOG"
+  echo easyeffects >"$FX/pgrep.running"
+  BASS_EE_START_WAIT=0 run "$BASS" audio mic apply Bass-Mic-Clean
+  [ "$status" -eq 0 ]
+  ! grep -q -- '--service-mode' "$BASS_TEST_LOG"
+  assert_called "easyeffects -l Bass-Mic-Clean"
+}
+
+@test "mic apply rejects other names; off loads Bass-Neutral" {
+  _mic_root
+  run "$BASS" audio mic apply Bass-Neutral
+  [ "$status" -eq 2 ]
+  run "$BASS" audio mic apply 'Bass-Mic-../x'
+  [ "$status" -eq 2 ]
+  run "$BASS" audio mic apply Bass-Mic-Nope
+  [ "$status" -eq 2 ]
+  echo easyeffects >"$FX/pgrep.running"
+  run "$BASS" audio mic off
+  [ "$status" -eq 0 ]
+  assert_called "easyeffects -l Bass-Neutral"
+}
+
+@test "mic goxlr copies profiles without overwriting and loads on the device" {
+  _mic_root
+  local dst="$BASS_ROOT/home/tester/.local/share/goxlr-utility/mic-profiles"
+  mkdir -p "$dst"
+  echo mine >"$dst/Bass-Voice.goxlrMicProfile"
+  run "$BASS" audio mic goxlr Bass-Broadcast
+  [ "$status" -eq 0 ]
+  [ "$(cat "$dst/Bass-Voice.goxlrMicProfile")" = mine ]
+  [ -f "$dst/Bass-Natural.goxlrMicProfile" ] && [ -f "$dst/Bass-Broadcast.goxlrMicProfile" ]
+  assert_called "goxlr-client profiles microphone load Bass-Broadcast"
+}
+
+@test "mic goxlr without a reachable GoXLR exits 3; bad name exits 2" {
+  _mic_root
+  echo "1 *" >"$FX/goxlr-client.rc"
+  run "$BASS" audio mic goxlr Bass-Voice
+  [ "$status" -eq 3 ]
+  run "$BASS" audio mic goxlr '../etc'
+  [ "$status" -eq 2 ]
+}

@@ -1,0 +1,40 @@
+{
+  "input": {
+    "blocklist": [],
+    "plugins_order": [
+      "rnnoise#0",
+      "gate#0",
+      "limiter#0"
+    ],
+    "rnnoise#0": {
+      "bypass": false,
+      "input-gain": 0.0,
+      "output-gain": 0.0,
+      "enable-vad": true,
+      "vad-thres": 50.0,
+      "wet": 0.0,
+      "release": 20.0
+    },
+    "gate#0": {
+      "bypass": false,
+      "input-gain": 0.0,
+      "output-gain": 0.0,
+      "curve-threshold": -50.0,
+      "curve-zone": -6.0,
+      "reduction": -15.0,
+      "attack": 5.0,
+      "release": 150.0,
+      "hold": 100.0,
+      "makeup": 0.0
+    },
+    "limiter#0": {
+      "bypass": false,
+      "input-gain": 0.0,
+      "output-gain": 0.0,
+      "threshold": -1.0,
+      "lookahead": 5.0,
+      "attack": 5.0,
+      "release": 20.0
+    }
+  }
+}

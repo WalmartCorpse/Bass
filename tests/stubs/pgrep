@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Test stub: logs "pgrep <args>" to $BASS_TEST_LOG. Exits 0 ("found") only if
+# the last argument is a line of the fixture file pgrep.running, else 1.
+args="${*}"
+printf '%s\n' "pgrep${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+last="${*: -1}"
+[ -f "$fxdir/pgrep.running" ] && grep -qxF -- "$last" "$fxdir/pgrep.running"

@@ -39,3 +39,9 @@ systemd-user/bass-backup.timer /usr/lib/systemd/user/bass-backup.timer 644
 applications/grandma3.desktop /usr/share/applications/grandma3.desktop 644
 networkmanager/conf.d/60-bass-dns.conf /usr/lib/NetworkManager/conf.d/60-bass-dns.conf 644
 autostart/org.kde.plasma-welcome.desktop /etc/skel/.config/autostart/org.kde.plasma-welcome.desktop 644
+easyeffects/input/Bass-Mic-Clean.json /usr/share/easyeffects/input/Bass-Mic-Clean.json 644
+easyeffects/input/Bass-Mic-Voice.json /usr/share/easyeffects/input/Bass-Mic-Voice.json 644
+easyeffects/input/Bass-Mic-Broadcast.json /usr/share/easyeffects/input/Bass-Mic-Broadcast.json 644
+goxlr/mic-profiles/Bass-Natural.goxlrMicProfile /usr/share/bass/goxlr/mic-profiles/Bass-Natural.goxlrMicProfile 644
+goxlr/mic-profiles/Bass-Voice.goxlrMicProfile /usr/share/bass/goxlr/mic-profiles/Bass-Voice.goxlrMicProfile 644
+goxlr/mic-profiles/Bass-Broadcast.goxlrMicProfile /usr/share/bass/goxlr/mic-profiles/Bass-Broadcast.goxlrMicProfile 644

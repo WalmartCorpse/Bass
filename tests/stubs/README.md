@@ -29,3 +29,6 @@ of a command both run under bats.
 (`winetricks-env ...`). `wine --version` prints `wine-9.22 (Staging)` (or the
 `wine.version` fixture). `systemd-inhibit` stays alive as a process of that name
 until SIGTERM and does not run its wrapped command (used by the Show Mode tests).
+
+`pgrep` exits 0 ("found") only when its last argument is a line of the
+`pgrep.running` fixture, else 1 (nothing running is the default).
