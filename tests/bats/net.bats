@@ -103,7 +103,7 @@ manifest_dest() { awk -v s="$1" '$1==s {print $2}' "$SETTINGS/files.manifest"; }
   run env PATH="$BASS_ROOT/bin:$PATH" BASS_ROOT="$BASS_ROOT" bash -c '. "$1"; post_install' _ "$SETTINGS/bass-settings.install"
   [ "$status" -eq 0 ]
   [ "$(readlink "$BASS_ROOT/etc/resolv.conf")" = /run/systemd/resolve/stub-resolv.conf ]
-  assert_called "systemctl preset apparmor.service firewalld.service bass-boot-begin.service bass-boot-ok.timer bass-boot-reached.service systemd-resolved.service bluetooth.service"
+  assert_called "systemctl preset apparmor.service firewalld.service bass-boot-begin.service bass-boot-ok.timer bass-boot-reached.service systemd-resolved.service bluetooth.service nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service nvidia-suspend-then-hibernate.service"
   # already the right link: ln is not called again
   cp "$BASS_REPO_DIR/tests/stubs/systemctl" "$BASS_ROOT/bin/ln"
   : >"$BASS_TEST_LOG"

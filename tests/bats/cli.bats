@@ -25,10 +25,10 @@ teardown() { teardown_bass_env; }
   [ "$status" -eq 2 ]
 }
 
-@test "bass version prints Bass 1.1" {
+@test "bass version prints Bass 1.2" {
   run "$BASS" version
   [ "$status" -eq 0 ]
-  [ "$output" = "Bass 1.1" ]
+  [ "$output" = "Bass 1.2" ]
 }
 
 @test "dispatcher runs bass_<module>_main from BASS_LIB" {

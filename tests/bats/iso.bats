@@ -18,7 +18,7 @@ py() { python3 -I -c "$@"; }
   # shellcheck disable=SC1091
   ( declare -A file_permissions=()
     . "$ISO/profiledef.sh"
-    [ "$iso_name" = bass ] && [ "$iso_label" = BASS_1_1 ] && [ "$iso_version" = 1.1 ] &&
+    [ "$iso_name" = bass ] && [ "$iso_label" = BASS_1_2 ] && [ "$iso_version" = 1.2 ] &&
     [ "${bootmodes[*]}" = uefi.systemd-boot ] && [ "$install_dir" = arch ] )
   grep -q '"/run/archiso/bootmnt/arch/x86_64/airootfs.sfs"' "$CAL/modules/unpackfs-bass.conf"
   grep -q '"/run/archiso/bootmnt/arch/boot/x86_64/vmlinuz-linux-cachyos"' "$CAL/modules/unpackfs-bass.conf"
@@ -256,12 +256,12 @@ fake_vm() {
 }
 
 @test "boot driver passes on a VM that is Bass (fake QEMU)" {
-  printf 'NAME="Bass"\nID=bass\nPRETTY_NAME="Bass 1.1"\n' >"$BASS_ROOT/osrel"
+  printf 'NAME="Bass"\nID=bass\nPRETTY_NAME="Bass 1.2"\n' >"$BASS_ROOT/osrel"
   export FAKE_OSREL="$BASS_ROOT/osrel"
   fake_vm
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *'PASS os-release has NAME="Bass"'* ]]
-  [[ "$output" == *'PASS bass version prints "Bass 1.1"'* ]]
+  [[ "$output" == *'PASS bass version prints "Bass 1.2"'* ]]
   grep -q 'accel=kvm' "$BASS_TEST_LOG"
   grep -q 'if=pflash,format=raw,readonly=on' "$BASS_TEST_LOG"
   grep -q -- '-serial stdio' "$BASS_TEST_LOG"

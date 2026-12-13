@@ -1,6 +1,6 @@
 # Maintainer: Bass <https://github.com/WalmartCorpse/bass>
 pkgname=bass-welcome
-pkgver=1.1
+pkgver=1.2
 pkgrel=1
 pkgdesc='Bass Welcome app (autostarts once on first login)'
 arch=('any')

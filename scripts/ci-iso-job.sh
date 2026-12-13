@@ -9,7 +9,7 @@
 # file names can contain ':' (an epoch, e.g. proton-ge-custom-bin-1:...),
 # which upload-artifact refuses, so CI ships them in one tar). They become the
 # local build-time repo [bass] at file:///srv/bass-repo (see iso/pacman.conf).
-# Output: <out-dir>/bass-1.1-x86_64.iso and bass-1.1-x86_64.iso.sha256.
+# Output: <out-dir>/bass-1.2-x86_64.iso and bass-1.2-x86_64.iso.sha256.
 set -euo pipefail
 
 pkgs="${1:?usage: ci-iso-job.sh <packages-dir> <out-dir> [work-dir]}"
@@ -80,7 +80,7 @@ for try in 1 2 3; do
 done
 ((ok)) || { echo "mkarchiso failed 3 times" >&2; exit 1; }
 
-iso="bass-1.1-x86_64.iso"
+iso="bass-1.2-x86_64.iso"
 [[ -f "$out/$iso" ]] || { echo "mkarchiso did not produce $out/$iso" >&2; ls -la "$out" >&2; exit 1; }
 (cd "$out" && sha256sum "$iso" >"$iso.sha256")
 ls -la "$out"

@@ -1,4 +1,4 @@
-# Bass 1.1 live image = installed system (Calamares copies this image to the
+# Bass 1.2 live image = installed system (Calamares copies this image to the
 # disk; iso/airootfs/etc/calamares/bass/bass-post removes the live-only part).
 #
 # Everything Bass (kernel, NVIDIA, Plasma, apps, bass-* packages)

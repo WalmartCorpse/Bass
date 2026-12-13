@@ -1,6 +1,6 @@
 # Maintainer: Bass <https://github.com/WalmartCorpse/bass>
 pkgname=bass-settings
-pkgver=1.1
+pkgver=1.2
 pkgrel=1
 pkgdesc='Bass system configuration files (snapper, security, ...)'
 arch=('any')

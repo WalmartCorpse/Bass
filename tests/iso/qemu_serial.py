@@ -4,7 +4,7 @@
 Standard library only (expect-style, no pexpect). Called by tests/iso/smoke.sh.
 
   live     boot the ISO, log in as root on ttyS0, require NAME="Bass" in
-           /etc/os-release and "Bass 1.1" from `bass version`.
+           /etc/os-release and "Bass 1.2" from `bass version`.
   install  best effort: boot the ISO with a blank 64 GB disk, replay the
            Calamares job sequence with install-replay.sh (Calamares itself
            has no unattended mode), reboot from the disk, require at least
@@ -137,7 +137,7 @@ def live(a):
         rc, out = vm.run("cat /etc/os-release")
         check(rc == 0 and re.search(r'^NAME="Bass"$', out, re.M) is not None, 'os-release has NAME="Bass"', failures)
         rc, out = vm.run("bass version")
-        check(rc == 0 and "Bass 1.1" in out, 'bass version prints "Bass 1.1"', failures)
+        check(rc == 0 and "Bass 1.2" in out, 'bass version prints "Bass 1.2"', failures)
         # information only (not pass/fail): helps when the hardware test differs
         for info in ("uname -r", "systemctl is-system-running --wait", "systemctl --failed --no-legend",
                      "flatpak list --app --columns=application", "lsmod | grep -w ntsync",

@@ -16,7 +16,7 @@ def human(n: int) -> str:
 
 
 class ExtrasPage(Page):
-    """Bass 1.1 extras. Everything here is off until switched on."""
+    """Bass 1.1+ extras. Everything here is off until switched on."""
 
     title = "Extras"
 

@@ -5,7 +5,7 @@
 1. Open **https://github.com/WalmartCorpse/bass/actions** (signed in to GitHub).
 2. Click the newest run with a **green check** on branch `bass-1.0`.
 3. Scroll to **Artifacts** and download **bass-iso**. You get a .zip, about 4–6 GB.
-4. Unzip it. Inside are `bass-1.1-x86_64.iso` and a `.sha256` file.
+4. Unzip it. Inside are `bass-1.2-x86_64.iso` and a `.sha256` file.
 5. Optional check, on Nobara, in the folder you unzipped to:
    ```
    sha256sum -c *.sha256
@@ -21,7 +21,7 @@ You need a USB stick of **8 GB or more**. Everything on it gets erased.
 - **Easiest:** use **Fedora Media Writer** or **balenaEtcher**. Pick "custom image", choose the .iso, pick the USB stick, and write it.
 - **Terminal (Nobara):** find the stick with `lsblk`. Be sure: it's the one the size of your USB stick. Then run:
   ```
-  sudo dd if=bass-1.1-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+  sudo dd if=bass-1.2-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync
   ```
   Replace `sdX` with the stick, e.g. `sdb`. **Never** use your main drive here.
 

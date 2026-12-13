@@ -13,10 +13,10 @@ navigation: widget
 strings:
     productName:         Bass
     shortProductName:    Bass
-    version:             1.1
-    shortVersion:        1.1
-    versionedName:       Bass 1.1
-    shortVersionedName:  Bass 1.1
+    version:             1.2
+    shortVersion:        1.2
+    versionedName:       Bass 1.2
+    shortVersionedName:  Bass 1.2
     bootloaderEntryName: Bass
     productUrl:          https://github.com/WalmartCorpse/bass
     supportUrl:          https://github.com/WalmartCorpse/bass/issues
