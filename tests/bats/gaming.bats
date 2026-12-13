@@ -234,3 +234,20 @@ balanced() { local t; t="$(grep -v "brace in a string" "$1")"; [ "$(tr -cd "{" <
   cmp "$VDF" "$BASS_ROOT/before"
   [ ! -e "$VDF.bass-tmp" ]
 }
+
+@test "reliable sleep: NVIDIA keeps video memory across suspend (on disk) and its sleep services are enabled" {
+  local m="$SETTINGS/modprobe/bass-nvidia-sleep.conf" u
+  grep -qx 'options nvidia NVreg_PreserveVideoMemoryAllocations=1 NVreg_TemporaryFilePath=/var/tmp' "$m"
+  grep -qE '^modprobe/bass-nvidia-sleep.conf /usr/lib/modprobe.d/bass-nvidia-sleep.conf 644$' "$SETTINGS/files.manifest"
+  for u in nvidia-suspend nvidia-resume nvidia-hibernate nvidia-suspend-then-hibernate; do
+    grep -qx "enable $u.service" "$SETTINGS/systemd/81-bass-settings.preset"
+    grep -q "$u.service" "$SETTINGS/bass-settings.install"
+  done
+  # no option repeats a key CachyOS-Settings' nvidia.conf sets
+  ! grep -q 'NVreg_InitializeSystemMemoryAllocations\|NVreg_DynamicPowerManagement' "$m"
+}
+
+@test "Show Mode still blocks sleep" {
+  grep -q 'systemd-inhibit' "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-show-hold"
+  grep -q 'sleep' "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-show-hold"
+}

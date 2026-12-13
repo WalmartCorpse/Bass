@@ -5,3 +5,7 @@ enable bass-boot-ok.timer
 enable bass-boot-reached.service
 enable systemd-resolved.service
 enable bluetooth.service
+enable nvidia-suspend.service
+enable nvidia-resume.service
+enable nvidia-hibernate.service
+enable nvidia-suspend-then-hibernate.service

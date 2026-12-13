@@ -174,5 +174,8 @@ teardown() {
   assert_called "systemctl --global preset bass-clean-reminder.timer"
   : >"$BASS_TEST_LOG"
   post_upgrade 1.2-1 1.1-1
+  ! grep -q 'bass-clean-reminder' "$BASS_TEST_LOG"
+  : >"$BASS_TEST_LOG"
+  post_upgrade 1.3-1 1.2-1
   ! grep -q preset "$BASS_TEST_LOG"
 }
