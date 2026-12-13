@@ -4,7 +4,8 @@
 #
 #  status  iface      first wired NIC with a link: /sys/class/net/<if>/device
 #                     exists, no wireless/ or phy80211, type 1 (ethernet),
-#                     carrier 1. None: exit 3 ("no wired network link").
+#                     carrier 1. None: exit 3; with --json stdout is
+#                     {"available":false,"reason":"no wired network link"}.
 #          speed_mbps from `ethtool <if>` (null when unknown)
 #          speed_ok   true at 1000 Mb/s or more; only below 1000 warns
 #          eee        true if `ethtool --show-eee <if>` says "EEE status: enabled"
@@ -54,7 +55,14 @@ _net_global() {
 
 _net_status() {
   local json="$1" iface speed ok=false eee dns_line dot=false dns_json="" s
-  iface="$(_net_wired_iface)" || bass_die 3 "no wired network link"
+  if ! iface="$(_net_wired_iface)"; then
+    # unavailable is not an error: --json still prints one object
+    if ((json)); then
+      bass_json available false reason "no wired network link"
+      exit 3
+    fi
+    bass_die 3 "no wired network link"
+  fi
   speed="$(_net_speed "$iface")"
   [[ "$speed" =~ ^[0-9]+$ ]] && ((speed >= _NET_MIN_MBPS)) && ok=true
   eee="$(_net_eee "$iface")"

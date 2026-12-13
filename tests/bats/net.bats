@@ -44,22 +44,54 @@ manifest_dest() { awk -v s="$1" '$1==s {print $2}' "$SETTINGS/files.manifest"; }
   [ "$(manifest_dest sysctl/91-bass-net.conf)" = /usr/lib/sysctl.d/91-bass-net.conf ]
 }
 
-@test "DNS over TLS to Cloudflare and Quad9" {
+@test "DNS over TLS (opportunistic) to Cloudflare and Quad9" {
   f="$SETTINGS/resolved/bass-dns.conf"
   grep -qx 'DNS=1.1.1.1#cloudflare-dns.com 9.9.9.9#dns.quad9.net' "$f"
-  grep -qx 'DNSOverTLS=yes' "$f"
+  grep -qx 'DNSOverTLS=opportunistic' "$f"
   [ "$(manifest_dest resolved/bass-dns.conf)" = /usr/lib/systemd/resolved.conf.d/bass-dns.conf ]
 }
 
 @test "NetworkManager uses resolved via cachyos-settings; Bass does not ship a second dns= key" {
   grep -qx 'dns=systemd-resolved' "$FIXD/cachyos-settings-nm-dns.conf"
-  ! grep -q 'NetworkManager' "$SETTINGS/files.manifest" || false
+  ! grep -q 'NetworkManager/conf.d' "$SETTINGS/files.manifest" || false
   grep -q "'cachyos-settings'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
 }
 
 @test "systemd-resolved is enabled by preset and the install script" {
   grep -qx 'enable systemd-resolved.service' "$SETTINGS/systemd/81-bass-settings.preset"
   grep -q 'systemctl preset .*systemd-resolved.service' "$SETTINGS/bass-settings.install"
+}
+
+@test "post_install still succeeds when ln fails (bind-mounted resolv.conf in a chroot)" {
+  mkdir -p "$BASS_ROOT/bin"
+  printf '#!/bin/sh\nexit 1\n' >"$BASS_ROOT/bin/ln"
+  chmod +x "$BASS_ROOT/bin/ln"
+  run env PATH="$BASS_ROOT/bin:$PATH" BASS_ROOT="$BASS_ROOT" bash -c '. "$1"; post_install' _ "$SETTINGS/bass-settings.install"
+  [ "$status" -eq 0 ]
+}
+
+@test "iso ships resolv.conf as the resolved stub link and enables resolved in the live image" {
+  ISO="$BASS_REPO_DIR/iso/airootfs"
+  [ "$(readlink "$ISO/etc/resolv.conf")" = /run/systemd/resolve/stub-resolv.conf ]
+  [ "$(readlink "$ISO/etc/systemd/system/multi-user.target.wants/systemd-resolved.service")" = /usr/lib/systemd/system/systemd-resolved.service ]
+}
+
+@test "NetworkManager dispatcher calls bass-eee-off on up for the interface" {
+  d="$SETTINGS/networkmanager/50-bass-eee-off"
+  [ -x "$d" ]
+  [ "$(manifest_dest networkmanager/50-bass-eee-off)" = /usr/lib/NetworkManager/dispatcher.d/50-bass-eee-off ]
+  grep -q '^networkmanager/50-bass-eee-off .* 755$' "$SETTINGS/files.manifest"
+  # run it with a fake helper in place of /usr/lib/bass/bass-eee-off
+  sed "s#/usr/lib/bass/bass-eee-off#$BASS_ROOT/helper#" "$d" >"$BASS_ROOT/disp"
+  printf '#!/bin/sh\necho "helper $*" >>"%s"\n' "$BASS_TEST_LOG" >"$BASS_ROOT/helper"
+  chmod +x "$BASS_ROOT/helper" "$BASS_ROOT/disp"
+  run "$BASS_ROOT/disp" enp6s0 up
+  [ "$status" -eq 0 ]
+  assert_called "helper enp6s0"
+  : >"$BASS_TEST_LOG"
+  run "$BASS_ROOT/disp" enp6s0 down
+  [ "$status" -eq 0 ]
+  [ ! -s "$BASS_TEST_LOG" ]
 }
 
 @test "post_install points resolv.conf at the resolved stub, and leaves a correct link alone" {
@@ -170,7 +202,7 @@ manifest_dest() { awk -v s="$1" '$1==s {print $2}' "$SETTINGS/files.manifest"; }
   mkdir -p "$BASS_ROOT/sys/class/net/lo" "$BASS_ROOT/sys/class/net/docker0"
   run "$BASS" net status --json
   [ "$status" -eq 3 ]
-  [[ "$output" == *"no wired"* ]]
+  [ "$output" = '{"available":false,"reason":"no wired network link"}' ]
   run "$BASS" net status
   [ "$status" -eq 3 ]
 }

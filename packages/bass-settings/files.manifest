@@ -32,3 +32,4 @@ systemd/bass-boot-reached.service /usr/lib/systemd/system/bass-boot-reached.serv
 sysctl/91-bass-net.conf /usr/lib/sysctl.d/91-bass-net.conf 644
 resolved/bass-dns.conf /usr/lib/systemd/resolved.conf.d/bass-dns.conf 644
 udev/70-bass-eee-off.rules /usr/lib/udev/rules.d/70-bass-eee-off.rules 644
+networkmanager/50-bass-eee-off /usr/lib/NetworkManager/dispatcher.d/50-bass-eee-off 755

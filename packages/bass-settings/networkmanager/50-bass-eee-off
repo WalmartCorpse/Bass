@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# NetworkManager dispatcher: EEE off again whenever a wired link comes up.
+# (r8169 only attaches its PHY when the interface opens, so the udev "add" run
+# can be too early.) NM's dispatcher is D-Bus activated, nothing stays resident.
+# bass-eee-off re-checks that the NIC is wired and never fails.
+case "${2:-}" in
+  up | dhcp4-change) /usr/lib/bass/bass-eee-off "${1:-}" ;;
+esac
+exit 0
