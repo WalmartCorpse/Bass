@@ -107,10 +107,11 @@ do_boost_reset() {
   marker="$(bass_path /var/lib/bass)/boost-profile-set"
   [[ -f "$marker" ]] || return 0
   [[ "$(bass_state_get boost)" == "on" ]] && return 0
-  if command -v powerprofilesctl >/dev/null 2>&1; then
-    powerprofilesctl set balanced || note "could not set balanced profile"
+  if command -v powerprofilesctl >/dev/null 2>&1 && powerprofilesctl set balanced; then
+    rm -f "$marker"
+  else
+    note "could not set balanced profile, keeping marker for next boot"
   fi
-  rm -f "$marker"
 }
 
 case "$action" in

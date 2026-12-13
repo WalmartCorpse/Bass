@@ -81,8 +81,7 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   rm -f "$BASS_ROOT/run/user/1000/bass/boost-gamemode.pid"
   : > "$BASS_TEST_LOG"
   run "$BASS" boost on
-  run "$BASS" boost on
-  [ "$(grep -cxF 'gamemoderun sleep infinity' "$BASS_TEST_LOG")" -ge 1 ]
+  [ "$(grep -cxF 'gamemoderun sleep infinity' "$BASS_TEST_LOG")" -eq 1 ]
 }
 
 @test "boost on applies KDE effect reduction and remembers previous value" {
@@ -318,4 +317,25 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   grep -q 'restore-session' "$d/systemd/bass-boost-restore.service"
   grep -q 'bass-boost-reset.service' "$d/PKGBUILD"
   grep -q 'bass-boost-restore.service' "$d/PKGBUILD"
+}
+
+@test "boost-reset keeps the marker when setting balanced fails" {
+  "$BASS" boost on
+  rm -rf "$BASS_ROOT/run"
+  echo "1 set balanced" >"$FX/powerprofilesctl.rc"
+  run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" boost-reset
+  [ "$status" -eq 0 ]
+  [ -f "$BASS_ROOT/var/lib/bass/boost-profile-set" ]
+}
+
+@test "preset files enable the units and PKGBUILD installs them plus the .install" {
+  local d="$BASS_REPO_DIR/packages/bass-cli"
+  grep -qxF 'enable bass-boost-reset.service' "$d/systemd/80-bass.preset"
+  grep -qxF 'enable bass-boost-restore.service' "$d/systemd/80-bass-user.preset"
+  grep -q 'system-preset/80-bass.preset' "$d/PKGBUILD"
+  grep -q 'user-preset/80-bass.preset' "$d/PKGBUILD"
+  grep -q "^install=bass-cli.install" "$d/PKGBUILD"
+  grep -q 'systemctl preset bass-boost-reset.service' "$d/bass-cli.install"
+  grep -q 'systemctl --global preset bass-boost-restore.service' "$d/bass-cli.install"
+  grep -q 'post_upgrade' "$d/bass-cli.install"
 }
