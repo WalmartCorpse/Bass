@@ -194,3 +194,25 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   grep -qE 'snapshot "list create restore"' "$BASS_REPO_DIR/packages/bass-cli/completion/_bass"
   if command -v zsh >/dev/null; then zsh -n "$BASS_REPO_DIR/packages/bass-cli/completion/_bass"; fi
 }
+
+@test "every bass module has a completion entry and every completed module exists" {
+  local c="$BASS_REPO_DIR/packages/bass-cli/completion/_bass" f m mods
+  mods="$(sed -n 's/^modules=(\(.*\))$/\1/p' "$c")"
+  for f in "$BASS_REPO_DIR"/packages/bass-cli/lib/*.sh; do
+    m="$(basename "$f" .sh)"
+    [ "$m" = common ] && continue
+    [[ " $mods " == *" $m "* ]] || { echo "no completion for $m" >&2; return 1; }
+  done
+  for m in $mods; do
+    [ "$m" = version ] || [ -f "$BASS_REPO_DIR/packages/bass-cli/lib/$m.sh" ] || { echo "no module $m" >&2; return 1; }
+  done
+}
+
+@test "1.1 modules print usage and exit 2 on a bad action" {
+  local m
+  for m in obs sound wallpaper fan discord startup clean; do
+    run "$BASS_REPO_DIR/packages/bass-cli/bin/bass" "$m" bogus
+    [ "$status" -eq 2 ] || { echo "$m exited $status" >&2; return 1; }
+    [[ "$output" == *Usage* ]]
+  done
+}

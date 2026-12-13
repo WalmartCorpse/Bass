@@ -98,6 +98,45 @@ class Ma3Status:
     version: str | None = None
 
 
+@dataclass
+class SoundStatus:
+    available: bool = True
+    theme: str = "Bass"
+    boot_sound: bool = True
+    custom: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FanStatus:
+    available: bool = True
+    control: bool = False
+    daemon: bool = False
+    driver: bool = False
+
+
+@dataclass
+class StartupApp:
+    name: str
+    label: str
+    on: bool
+
+
+@dataclass
+class CleanItem:
+    id: str
+    bytes: int
+    detail: str
+
+
+@dataclass
+class CleanReport:
+    items: list[CleanItem] = field(default_factory=list)
+    total_bytes: int = 0
+
+
+STARTUP_APPS = ("steam", "vesktop", "easyeffects", "goxlr")
+
+
 def _pick(cls, data: dict, **overrides):
     names = cls.__dataclass_fields__.keys()
     kw = {k: v for k, v in data.items() if k in names}
@@ -205,3 +244,60 @@ class BassClient:
     def ma3(self) -> Ma3Status:
         rc, d = self._json("ma3", "status")
         return Ma3Status(available=False) if rc == 3 else _pick(Ma3Status, d)
+
+    # -- 1.1 extras --------------------------------------------------------
+    def sound(self) -> SoundStatus:
+        rc, d = self._json("sound", "status")
+        return SoundStatus(available=False) if rc == 3 else _pick(SoundStatus, d)
+
+    def set_boot_sound(self, on: bool) -> None:
+        self._do("sound", "boot", "on" if on else "off")
+
+    def discord_rpc(self) -> bool:
+        rc, d = self._json("discord", "status")
+        return rc == 0 and bool(d.get("rpc", False))
+
+    def set_discord_rpc(self, on: bool) -> None:
+        """Raises BassError while Vesktop runs (it would overwrite the setting)."""
+        self._do("discord", "on" if on else "off")
+
+    def fan(self) -> FanStatus:
+        rc, d = self._json("fan", "status")
+        return FanStatus(available=False) if rc == 3 else _pick(FanStatus, d)
+
+    def set_fan(self, on: bool) -> None:
+        self._do("fan", "on" if on else "off")
+
+    def startup(self) -> list[StartupApp]:
+        rc, d = self._json("startup", "list")
+        if rc == 3:
+            return []
+        return [StartupApp(str(a["name"]), str(a.get("label", a["name"])), bool(a.get("on", False)))
+                for a in d.get("apps", [])]
+
+    def set_startup(self, name: str, on: bool) -> None:
+        if name not in STARTUP_APPS:
+            raise ValueError(name)
+        self._do("startup", "on" if on else "off", name)
+
+    def wallpaper_setup(self) -> None:
+        self._do("wallpaper", "setup")
+
+    def wallpaper_reset(self) -> None:
+        self._do("wallpaper", "reset")
+
+    def obs_setup(self) -> None:
+        self._do("obs", "setup")
+
+    def clean_check(self) -> CleanReport:
+        rc, d = self._json("clean", "check")
+        if rc == 3:
+            return CleanReport()
+        items = [CleanItem(str(i["id"]), int(i.get("bytes", 0)), str(i.get("detail", "")))
+                 for i in d.get("items", [])]
+        return CleanReport(items, int(d.get("total_bytes", 0)))
+
+    @staticmethod
+    def clean_run_argv() -> list[str]:
+        """Konsole running the interactive cleanup: it asks about every item."""
+        return BassClient.terminal_argv(BASS, "clean", "run")

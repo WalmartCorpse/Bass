@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QListWidget,
 from .bg import call_async
 from .client import BassClient
 from .pages.backups import BackupsPage
+from .pages.extras import ExtrasPage
 from .pages.network import NetworkPage
 from .pages.security import SecurityPage
 from .pages.shortcuts import ShortcutsPage
@@ -17,7 +18,7 @@ from .pages.snapshots import SnapshotsPage
 from .pages.toggles import TogglesPage
 from .pages.updates import UpdatesPage
 
-PAGES = [TogglesPage, SnapshotsPage, BackupsPage, UpdatesPage, SecurityPage, NetworkPage, ShortcutsPage]
+PAGES = [TogglesPage, SnapshotsPage, BackupsPage, UpdatesPage, SecurityPage, NetworkPage, ExtrasPage, ShortcutsPage]
 
 
 class ControlCenter(QMainWindow):

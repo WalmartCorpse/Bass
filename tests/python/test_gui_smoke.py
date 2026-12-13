@@ -7,7 +7,8 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
 from bass_cc.client import (AudioStatus, BackupStatus, BassClient, BootReportStatus,
-                            NetStatus, SecurityStatus, Snapshot)
+                            FanStatus, NetStatus, SecurityStatus, Snapshot, SoundStatus,
+                            StartupApp)
 
 
 class FakeClient(BassClient):
@@ -22,6 +23,10 @@ class FakeClient(BassClient):
     def net(self): return NetStatus(available=False)
     def audio(self): return AudioStatus()
     def boot_report(self): return BootReportStatus(previous_boot_failed=self.failed, code="BASS-1")
+    def sound(self): return SoundStatus()
+    def discord_rpc(self): return True
+    def fan(self): return FanStatus()
+    def startup(self): return [StartupApp("steam", "Steam", False), StartupApp("goxlr", "GoXLR Utility", True)]
 
 
 @pytest.fixture(scope="module")
@@ -89,3 +94,15 @@ def test_welcome_slow_probes_do_not_block_the_step(qapp, tmp_path):
     gate.set()
     _wait(qapp, lambda: w.extra["display"].text() != "Checking...")
     assert "DP-1" in w.extra["display"].text()
+
+
+def test_extras_page_shows_state_and_startup_apps(qapp):
+    from bass_cc.app import ControlCenter
+    from bass_cc.pages.extras import ExtrasPage
+    w = ControlCenter(FakeClient())
+    i = next(n for n, p in enumerate(w.pages) if isinstance(p, ExtrasPage))
+    w.nav.setCurrentRow(i)
+    page = w.pages[i]
+    _wait(qapp, lambda: len(page.startup) == 2)
+    assert page.boot_sound.isChecked() and page.discord.isChecked() and not page.fan.isChecked()
+    assert page.startup["goxlr"].isChecked() and not page.startup["steam"].isChecked()

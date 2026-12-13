@@ -23,6 +23,9 @@ class ShortcutsPage(Page):
             ("GoXLR Utility", ["goxlr-utility-ui"]),
             ("EasyEffects", ["easyeffects"]),
             ("ProtonUp-Qt", ["protonup-qt"]),
+            ("OBS Studio", ["obs"]),
+            ("CoolerControl (fans)", ["coolercontrol"]),
+            ("Cameractrls (webcam)", ["cameractrlsgtk4"]),
             ("MangoHud settings (edit file)", None),
             ("Welcome tour", ["bass-welcome"]),
         ]

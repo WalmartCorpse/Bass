@@ -106,3 +106,56 @@ def test_update_command_uses_repos_only():
     pytest.importorskip("PySide6")
     from bass_cc.pages.updates import UPDATE_CMD
     assert UPDATE_CMD[:2] == ("paru", "-Syu") and "--repo" in UPDATE_CMD
+
+
+def test_extras_parse_and_commands():
+    run = fake({
+        ("bass", "sound", "status", "--json"): (0, J({"theme": "Bass", "boot_sound": False, "custom": ["bell"]})),
+        ("bass", "discord", "status", "--json"): (0, J({"rpc": True})),
+        ("bass", "fan", "status", "--json"): (0, J({"control": True, "daemon": True, "driver": False})),
+        ("bass", "startup", "list", "--json"): (0, J({"apps": [{"name": "steam", "label": "Steam", "on": False},
+                                                              {"name": "goxlr", "label": "GoXLR Utility", "on": True}]})),
+        ("bass", "clean", "check", "--json"): (0, J({"items": [{"id": "pkgcache", "bytes": 10, "detail": "x"}],
+                                                    "total_bytes": 10})),
+    })
+    c = BassClient(run)
+    s = c.sound()
+    assert s.boot_sound is False and s.custom == ["bell"]
+    assert c.discord_rpc() is True
+    f = c.fan()
+    assert f.control and not f.driver
+    apps = c.startup()
+    assert [(a.name, a.on) for a in apps] == [("steam", False), ("goxlr", True)]
+    rep = c.clean_check()
+    assert rep.total_bytes == 10 and rep.items[0].id == "pkgcache"
+    c.set_boot_sound(False)
+    c.set_discord_rpc(True)
+    c.set_fan(True)
+    c.set_startup("steam", True)
+    c.wallpaper_reset()
+    assert ["bass", "sound", "boot", "off"] in run.calls
+    assert ["bass", "discord", "on"] in run.calls
+    assert ["bass", "fan", "on"] in run.calls
+    assert ["bass", "startup", "on", "steam"] in run.calls
+    assert ["bass", "wallpaper", "reset"] in run.calls
+
+
+def test_extras_refuse_unknown_startup_app_and_report_vesktop_running():
+    run = fake({("bass", "discord", "on"): (1, "")})
+    c = BassClient(run)
+    with pytest.raises(ValueError):
+        c.set_startup("../evil", True)
+    with pytest.raises(BassError):
+        c.set_discord_rpc(True)
+
+
+def test_cleanup_runs_interactively_in_a_terminal():
+    argv = BassClient.clean_run_argv()
+    assert argv[:3] == ["konsole", "--hold", "-e"] and argv[3:] == ["bass", "clean", "run"]
+    assert "--yes" not in argv
+
+
+def test_exit_3_extras_become_unavailable():
+    run = fake({("bass", "fan", "status", "--json"): (3, ""), ("bass", "sound", "status", "--json"): (3, "")})
+    c = BassClient(run)
+    assert c.fan().available is False and c.sound().available is False
