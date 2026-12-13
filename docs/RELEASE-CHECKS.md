@@ -100,8 +100,8 @@ Install the games in Steam first. Steam's native Linux client is already install
 - [ ] **D1d. Minecraft via CurseForge.**
   Note: **CurseForge is not preinstalled in 1.0.** The package has an upstream checksum problem that we won't bypass. Use CurseForge's official Linux AppImage for now (download it from CurseForge's own site and make it executable).
   Pass: the AppImage opens and you can launch a Minecraft instance. Record the result either way.
-- [ ] **D1e. Controller pairs on demand.** (Bluetooth is deliberately not running at boot.)
-  1. Click the Bluetooth icon in the KDE tray (the applet). Bluetooth starts when you use it.
+- [ ] **D1e. Controller pairs on demand.** (Bluetooth is enabled at boot; `joycond` is deliberately not.)
+  1. Click the Bluetooth icon in the KDE tray (the applet). Bluetooth is already running (`systemctl is-enabled bluetooth` says enabled).
   2. Put the PowerA controller in pairing mode and pair it.
   3. Open Steam, Settings, Controller.
   Pass: it connects, and the buttons map Nintendo-style in Steam (A/B and X/Y in their Switch positions). Test every button and both sticks.

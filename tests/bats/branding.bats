@@ -315,11 +315,20 @@ EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.deskt
 
 # ---- controllers + Bluetooth (presets live in bass-settings) ------------------------------
 
-@test "bluetooth and joycond are NOT enabled at boot (on demand); packages stay installed" {
+@test "bluetooth is enabled at boot, joycond is not; packages stay installed" {
   p="$SETTINGS/systemd/81-bass-settings.preset"
-  ! grep -qE 'bluetooth|joycond' "$p" || false
-  ! grep -qE 'bluetooth|joycond' "$SETTINGS/bass-settings.install" || false
-  # BlueZ is D-Bus activated (org.bluez -> bluetooth.service) when the KDE applet is used
+  grep -qx 'enable bluetooth.service' "$p"
+  ! grep -qE 'joycond' "$p" || false
+  ! grep -qE 'joycond' "$SETTINGS/bass-settings.install" || false
+  grep -q 'preset .*bluetooth.service' "$SETTINGS/bass-settings.install"
+  # bluez on Arch is only D-Bus activatable once bluetooth.service is enabled
+  # (dbus-org.bluez.service alias), so it must be enabled, not left to the applet
+  C="$BASS_REPO_DIR/iso/airootfs/etc/calamares/modules/services-systemd-bass.conf"
+  grep -A2 'name: "bluetooth"' "$C" | grep -q 'action: "enable"'
+  ! grep -q joycond "$C" || false
+  R="$BASS_REPO_DIR/tests/iso/install-replay.sh"
+  grep -E 'systemctl enable' "$R" | grep -qw bluetooth
+  ! grep -E 'systemctl enable' "$R" | grep -q joycond || false
   grep -E '^depends=' "$SETTINGS/PKGBUILD" | grep -q "'bluez'"
   grep -E '^depends=' "$SETTINGS/PKGBUILD" | grep -q "'joycond-git'"
   [ ! -e "$BR/systemd" ]
