@@ -3,6 +3,8 @@ Description=Bass boot marker: graphical target reached, clean shutdown counts as
 # Wanted by graphical.target and so (implicitly) started before it completes. On
 # a clean shutdown it is stopped, and ExecStop clears the boot-in-progress
 # marker (only if the system is really stopping).
+RequiresMountsFor=/var/lib/bass
+
 [Service]
 Type=oneshot
 RemainAfterExit=yes

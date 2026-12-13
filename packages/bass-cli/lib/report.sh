@@ -262,11 +262,12 @@ _report_status() {
   marker="$(_report_dir)/boot-in-progress"
   id="$(_report_boot_id)"
   # Stale marker (not this boot's): the earlier boot failed and begin has not run yet.
-  if [[ -f "$marker" && "$(<"$marker")" != "$id" ]]; then failed=true; fi
+  if [[ -f "$marker" && "$(cat "$marker" 2>/dev/null)" != "$id" ]]; then failed=true; fi
   [[ -f "$(_report_dir)/previous-boot-failed" ]] && failed=true
   rep="$(_report_latest)"
+  [[ -n "$rep" ]] && code="$(head -1 "$rep" 2>/dev/null | awk '{print $NF}')"
+  [[ -n "$code" ]] || code=null
   if [[ -n "$rep" ]]; then
-    code="$(head -1 "$rep" | awk '{print $NF}')"
     bass_json previous_boot_failed "$failed" report "$rep" code "$code"
   else
     bass_json previous_boot_failed "$failed" report null code null
@@ -296,20 +297,22 @@ _report_boot_begin() {
   d="$(_report_dir)"
   marker="$d/boot-in-progress"
   id="$(_report_boot_id)"
-  umask 027
   mkdir -p "$d/reports" || bass_die 1 "cannot create $d"
   if [[ -f "$marker" ]]; then
     ts="$(date +%Y-%m-%dT%H-%M-%S)"
     rep="$d/reports/$ts.txt"
-    if _report_build -1 "$rep"; then
+    # Report files 0640 (group wheel below); the marker and flag stay 0644 so the
+    # user-side `bass report status` can read them.
+    if (umask 027 && _report_build -1 "$rep"); then
       # Readable by the wheel group only (the owner runs `bass report show --last`).
       chgrp wheel "$rep" "$rep.full" 2>/dev/null || true
-      printf '%s\n' "$rep" >"$d/previous-boot-failed"
+      (umask 022 && printf '%s\n' "$rep" >"$d/previous-boot-failed") &&
+        chmod 644 "$d/previous-boot-failed"
     fi
   else
     rm -f "$d/previous-boot-failed"
   fi
-  printf '%s\n' "$id" >"$marker"
+  (umask 022 && printf '%s\n' "$id" >"$marker") && chmod 644 "$marker"
 }
 
 # boot-ok: only counts once an active graphical user session exists.
@@ -342,6 +345,9 @@ _report_boot_shutdown() {
 
 # boot-ok-session: user-side; asks the root helper to clear the marker.
 _report_boot_ok_session() {
+  # Only wheel members are allowed by polkit without a password; for anyone
+  # else the call would raise an admin-password prompt at login.
+  [[ " $(id -nG) " == *" wheel "* ]] || return 0
   bass_root boot-ok
 }
 

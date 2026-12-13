@@ -1,4 +1,5 @@
 load helpers
+bats_require_minimum_version 1.5.0
 
 setup() {
   setup_bass_env
@@ -302,11 +303,38 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   grep -q '^timeout\|journalctl' "$BASS_TEST_LOG"
 }
 
-@test "report files are group wheel readable only (umask 027)" {
+@test "report files are 0640, marker and failure flag stay 0644 (user must read them)" {
   echo "old" >"$BASS_ROOT/var/lib/bass/boot-in-progress"
+  chmod 600 "$BASS_ROOT/var/lib/bass/boot-in-progress"
   "$BASS" report boot-begin
   rep="$(jq -r .report <<<"$("$BASS" report status)")"
   [ "$(stat -c %a "$rep")" = 640 ]
+  [ "$(stat -c %a "$rep.full")" = 640 ]
+  [ "$(stat -c %a "$BASS_ROOT/var/lib/bass/boot-in-progress")" = 644 ]
+  [ "$(stat -c %a "$BASS_ROOT/var/lib/bass/previous-boot-failed")" = 644 ]
+}
+
+@test "status survives an unreadable or vanished report file without stderr noise" {
+  mkdir -p "$BASS_ROOT/var/lib/bass/reports"
+  ln -s /nonexistent "$BASS_ROOT/var/lib/bass/reports/2026-01-01T00-00-00.txt"
+  run --separate-stderr "$BASS" report status
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$(jq -r .code <<<"$output")" = "null" ]
+}
+
+@test "boot-ok-session does nothing for users outside wheel" {
+  mkdir -p "$BASS_ROOT/pbin"
+  printf '#!/bin/sh\necho users video\n' >"$BASS_ROOT/pbin/id"
+  chmod +x "$BASS_ROOT/pbin/id"
+  PATH="$BASS_ROOT/pbin:$PATH" run "$BASS" report boot-ok-session
+  [ "$status" -eq 0 ]
+  ! grep -q 'bass-root boot-ok' "$BASS_TEST_LOG"
+}
+
+@test "snapper list is bounded by a timeout and boot-reached waits for /var" {
+  grep -q 'timeout 30 snapper' "$CLI/lib/snapshot.sh"
+  grep -qx 'RequiresMountsFor=/var/lib/bass' "$SETTINGS/systemd/bass-boot-reached.service"
 }
 
 @test "indented continuation lines are dropped" {
@@ -349,9 +377,11 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
 
 @test "boot-ok-session asks bass-root, which clears the marker for a graphical session" {
   echo id >"$BASS_ROOT/var/lib/bass/boot-in-progress"
-  mkdir -p "$BASS_ROOT/run/systemd/sessions"
+  mkdir -p "$BASS_ROOT/run/systemd/sessions" "$BASS_ROOT/pbin"
   printf 'STATE=active\nCLASS=user\nTYPE=x11\n' >"$BASS_ROOT/run/systemd/sessions/3"
-  run "$BASS" report boot-ok-session
+  printf '#!/bin/sh\n[ "$1" = -nG ] && echo users wheel || exec /usr/bin/id "$@"\n' >"$BASS_ROOT/pbin/id"
+  chmod +x "$BASS_ROOT/pbin/id"
+  PATH="$BASS_ROOT/pbin:$PATH" run "$BASS" report boot-ok-session
   [ "$status" -eq 0 ]
   assert_called "pkexec-direct /usr/lib/bass/bass-root boot-ok"
   [ ! -e "$BASS_ROOT/var/lib/bass/boot-in-progress" ]

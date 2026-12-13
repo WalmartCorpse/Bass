@@ -372,8 +372,13 @@ do_kernel_lsm() {
 # boot-ok: clear the boot-in-progress marker; only effective while an active
 # graphical user session exists (see lib/report.sh).
 do_boot_ok() {
+  # BASS_LIB is honoured only under the test harness, like the rest of bass-root.
   # shellcheck disable=SC1091
-  . "${BASS_LIB:-/usr/lib/bass}/report.sh" || return 1
+  if [[ -n "${BASS_ROOT:-}" ]]; then
+    . "${BASS_LIB:?}/report.sh" || return 1
+  else
+    . /usr/lib/bass/report.sh || return 1
+  fi
   _report_boot_ok
 }
 
