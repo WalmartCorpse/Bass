@@ -43,6 +43,7 @@ BASS_ROOT_ACTIONS=(
   clean-pkgcache
   clean-orphans
   clean-journal
+  hw-memory
 )
 
 if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
@@ -536,6 +537,11 @@ do_fan_link() {
   return 0
 }
 
+# hw-memory: print the memory tables (dmidecode needs root). Read only.
+do_hw_memory() {
+  dmidecode -t memory
+}
+
 # --- cleanup (lib/clean.sh) ----------------------------------------------------
 # Only ever run after the user said yes to that item (bass clean run).
 
@@ -578,6 +584,7 @@ case "$action" in
   fan-on) do_fan_on; exit $? ;;
   fan-off) do_fan_off; exit $? ;;
   fan-link) do_fan_link; exit $? ;;
+  hw-memory) do_hw_memory; exit $? ;;
   clean-pkgcache) do_clean_pkgcache; exit $? ;;
   clean-orphans) do_clean_orphans; exit $? ;;
   clean-journal) do_clean_journal; exit $? ;;

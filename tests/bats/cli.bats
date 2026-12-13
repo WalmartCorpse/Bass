@@ -216,3 +216,10 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
     [[ "$output" == *Usage* ]]
   done
 }
+
+@test "every bass-root action branch is on the allow-list and vice versa" {
+  local r="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" listed branches
+  listed="$(sed -n '/^BASS_ROOT_ACTIONS=(/,/^)/p' "$r" | sed '1d;$d' | tr -d ' ' | sort)"
+  branches="$(sed -n '/^case "\$action" in/,/^esac/p' "$r" | sed -n 's/^  \([a-z0-9-]*\))\s.*/\1/p' | sort)"
+  [ "$listed" = "$branches" ] || { diff <(echo "$listed") <(echo "$branches"); return 1; }
+}
