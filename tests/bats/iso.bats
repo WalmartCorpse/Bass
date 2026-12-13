@@ -328,3 +328,17 @@ assert any("tar -C out -xf out/bass-packages.tar" in s.get("run", "") for s in s
   # the build job installs python too (its package list continues on the next line)
   grep -A1 'pacman -Syu --noconfirm --needed base-devel' "$BASS_REPO_DIR/scripts/ci-build-job.sh" | grep -qw python
 }
+
+@test "live initramfs hooks only use binaries the image has (no memdisk without syslinux)" {
+  local h="$BASS_REPO_DIR/iso/airootfs/etc/mkinitcpio.conf.d/archiso.conf"
+  grep -q '^HOOKS=(.*\barchiso\b.*)' "$h"
+  if grep -q '^HOOKS=(.*\bmemdisk\b' "$h"; then
+    grep -qx syslinux "$BASS_REPO_DIR/iso/packages.x86_64"
+  fi
+}
+
+@test "offline package download in the image build skips pacman's free-space check" {
+  local c="$BASS_REPO_DIR/iso/airootfs/root/customize_airootfs.sh"
+  grep -q "sed -e '/^\\\\\[options\\\\\]/a DisableSandbox' -e '/^CheckSpace/d' /etc/pacman.conf" "$c"
+  grep -A1 'CheckSpace/d' "$c" | grep -q -- '--cachedir /opt/bass-offline'
+}

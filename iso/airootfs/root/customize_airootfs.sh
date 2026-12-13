@@ -46,9 +46,11 @@ done
 pacman-key --init
 pacman-key --populate archlinux cachyos
 install -d /opt/bass-offline
-# (pacman 7's download sandbox may not work in the build chroot: turn it off
-# for this one command.)
-pacman --config <(sed '/^\[options\]/a DisableSandbox' /etc/pacman.conf) \
+# (pacman 7's download sandbox may not work in the build chroot, and pacman
+# cannot find the mount point of /opt/bass-offline there for its free-space
+# check ("could not determine cachedir mount point"): turn both off for this
+# one command.)
+pacman --config <(sed -e '/^\[options\]/a DisableSandbox' -e '/^CheckSpace/d' /etc/pacman.conf) \
   -Syw --noconfirm --cachedir /opt/bass-offline limine-mkinitcpio-hook
 rm -f /opt/bass-offline/*.sig
 rm -rf /etc/pacman.d/gnupg /var/lib/pacman/sync
