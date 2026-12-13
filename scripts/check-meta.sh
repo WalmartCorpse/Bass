@@ -12,8 +12,10 @@ required=(
   goxlr-utility goxlr-utility-ui curseforge-bin grimoire-bin snapper snap-pac
   limine limine-snapper-sync sbctl firewalld apparmor restic flatpak paru
   bluez bluez-utils joycond-git steam-devices qrencode pyside6
-  bass-cli bass-settings bass-branding bass-controlcenter bass-welcome
+  bass-cli bass-settings bass-branding
 )
+# TODO(Task 14): add bass-controlcenter bass-welcome back to required (they are
+# optdepends of bass-meta until their packages exist).
 banned_exact=(sober overwolf yabridge)
 
 if [ $# -ne 1 ] || [ ! -r "$1" ]; then
