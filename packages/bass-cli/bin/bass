@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# bass - Bass command-line tool. Usage: bass <module> <action> [args] [--json]
+# Exit codes: 0 ok, 1 error, 2 bad usage, 3 not available.
+set -u
+
+BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage: bass <module> <action> [args] [--json]
+       bass version
+Exit codes: 0 ok, 1 error, 2 usage, 3 not available
+USAGE
+}
+
+if (($# == 0)); then
+  usage
+  exit 2
+fi
+
+module="$1"
+shift
+
+# shellcheck disable=SC1091
+. "$BASS_LIB/common.sh" || exit 1
+
+case "$module" in
+  version | --version)
+    echo "Bass $BASS_VERSION"
+    exit 0
+    ;;
+  help | -h | --help)
+    usage
+    exit 0
+    ;;
+esac
+
+if [[ ! "$module" =~ ^[a-z0-9]+$ ]]; then
+  echo "bass: invalid module name" >&2
+  usage
+  exit 2
+fi
+
+if [[ ! -f "$BASS_LIB/$module.sh" ]]; then
+  echo "bass: unknown module: $module" >&2
+  usage
+  exit 2
+fi
+
+# shellcheck disable=SC1090
+. "$BASS_LIB/$module.sh" || exit 1
+
+fn="bass_${module}_main"
+if ! declare -F "$fn" >/dev/null; then
+  echo "bass: module $module does not define $fn" >&2
+  exit 1
+fi
+
+"$fn" "$@"

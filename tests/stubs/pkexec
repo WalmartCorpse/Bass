@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Test stub: logs "<basename> <args>" to $BASS_TEST_LOG; prints fixture if any.
+# See README.md. Fixture dir: $BASS_STUB_FIXTURES or ./fixtures.
+name="$(basename "$0")"
+printf '%s\n' "$name${*:+ $*}" >>"${BASS_TEST_LOG:-/dev/null}"
+fx="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}/$name"
+[ -f "$fx" ] && cat "$fx"
+exit 0

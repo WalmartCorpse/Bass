@@ -26,3 +26,10 @@ assert_called() {
     return 1
   fi
 }
+
+# teardown_bass_env: remove the temp dirs made by setup_bass_env.
+teardown_bass_env() {
+  [ -n "${BASS_ROOT:-}" ] && rm -rf "$BASS_ROOT"
+  [ -n "${BASS_TEST_LOG:-}" ] && rm -rf "$(dirname "$BASS_TEST_LOG")"
+  return 0
+}

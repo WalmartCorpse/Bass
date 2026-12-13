@@ -1,0 +1,15 @@
+#compdef bass
+# zsh completion for bass: module, then action. Extend the tables as modules land.
+local -a modules
+modules=(version)
+local -A actions
+actions=()
+
+if (( CURRENT == 2 )); then
+  _describe -t modules 'bass module' modules
+elif (( CURRENT >= 3 )); then
+  local -a acts
+  acts=( ${=actions[$words[2]]} )
+  (( ${#acts} )) && _describe -t actions 'bass action' acts
+  _arguments '--json[machine-readable output]'
+fi

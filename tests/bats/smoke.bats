@@ -6,3 +6,5 @@ load helpers
   [ -z "$(ls -A "$BASS_ROOT")" ]
   [[ "$PATH" == "$(cd "$BATS_TEST_DIRNAME/../stubs" && pwd)":* ]]
 }
+
+teardown() { teardown_bass_env; }

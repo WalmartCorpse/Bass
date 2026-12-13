@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# bass-root - privileged helper, run via: pkexec /usr/lib/bass/bass-root <action>
+# Only actions in BASS_ROOT_ACTIONS are accepted; anything else exits 2.
+# Later tasks append to the array and add a case branch in run_action.
+#
+# Root check: must be root (exit 1) unless BASS_ROOT is set. BASS_ROOT is
+# only set by the test harness (a tmpdir standing in for /); in production
+# it is never set, and pkexec strips the caller's environment anyway.
+set -u
+
+BASS_ROOT_ACTIONS=(
+  noop
+)
+
+if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
+  echo "bass-root: must run as root" >&2
+  exit 1
+fi
+
+action="${1:-}"
+if [[ -z "$action" ]]; then
+  echo "bass-root: no action given" >&2
+  exit 2
+fi
+shift
+
+allowed=0
+for a in "${BASS_ROOT_ACTIONS[@]}"; do
+  if [[ "$a" == "$action" ]]; then
+    allowed=1
+    break
+  fi
+done
+if ((!allowed)); then
+  echo "bass-root: unknown action: $action" >&2
+  exit 2
+fi
+
+case "$action" in
+  noop) exit 0 ;;
+esac
+exit 2

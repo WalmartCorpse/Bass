@@ -1,0 +1,152 @@
+load helpers
+
+setup() {
+  setup_bass_env
+  BASS="$BASS_REPO_DIR/packages/bass-cli/bin/bass"
+  ROOTHELPER="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root"
+}
+teardown() { teardown_bass_env; }
+
+@test "bass with no args prints usage and exits 2" {
+  run "$BASS"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *Usage* ]]
+}
+
+@test "unknown module exits 2" {
+  run "$BASS" nosuchmodule foo
+  [ "$status" -eq 2 ]
+}
+
+@test "module name with path traversal exits 2" {
+  run "$BASS" ../common foo
+  [ "$status" -eq 2 ]
+  run "$BASS" 'Bad' foo
+  [ "$status" -eq 2 ]
+}
+
+@test "bass version prints Bass 1.0" {
+  run "$BASS" version
+  [ "$status" -eq 0 ]
+  [ "$output" = "Bass 1.0" ]
+}
+
+@test "dispatcher runs bass_<module>_main from BASS_LIB" {
+  d="$(mktemp -d)"
+  cp "$BASS_LIB/common.sh" "$d/"
+  echo 'bass_demo_main() { echo "demo $*"; return 3; }' > "$d/demo.sh"
+  BASS_LIB="$d" run "$BASS" demo a b
+  rm -rf "$d"
+  [ "$status" -eq 3 ]
+  [ "$output" = "demo a b" ]
+}
+
+@test "bass_json emits valid JSON with tricky strings" {
+  run bash -c '. "$BASS_LIB/common.sh"; bass_json name "a\"b\\c
+d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -m json.tool >/dev/null
+  v="$(echo "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["ok"], d["off"], d["n"], d["count"], d["s"], repr(d["name"]), repr(d["empty"]))')"
+  [ "$v" = "True False None 42 007 'a\"b\\\\c\nd\te' ''" ]
+}
+
+@test "bass_json with no args prints {}" {
+  run bash -c '. "$BASS_LIB/common.sh"; bass_json'
+  [ "$output" = "{}" ]
+}
+
+@test "bass_path prefixes BASS_ROOT" {
+  run bash -c '. "$BASS_LIB/common.sh"; bass_path /etc/foo'
+  [ "$output" = "$BASS_ROOT/etc/foo" ]
+}
+
+@test "bass_path is identity when BASS_ROOT empty" {
+  run env -u BASS_ROOT bash -c '. "$BASS_LIB/common.sh"; bass_path /etc/foo'
+  [ "$output" = "/etc/foo" ]
+}
+
+@test "bass_state_set/get round trip under run/bass" {
+  run bash -c '. "$BASS_LIB/common.sh"; bass_state_set boost on; bass_state_get boost'
+  [ "$output" = "on" ]
+  [ -f "$BASS_ROOT/run/bass/boost" ]
+}
+
+@test "bass_state_get of missing state is empty and succeeds" {
+  run bash -c '. "$BASS_LIB/common.sh"; bass_state_get nothing'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "bass_conf_get reads KEY=value" {
+  mkdir -p "$BASS_ROOT$HOME/.config/bass"
+  printf '# c\nA=1\nB=two words\n' > "$BASS_ROOT$HOME/.config/bass/bass.conf"
+  run bash -c '. "$BASS_LIB/common.sh"; bass_conf_get B; bass_conf_get A; bass_conf_get Z'
+  [ "$output" = "$(printf 'two words\n1')" ]
+}
+
+@test "bass_die prints to stderr and exits with code" {
+  run bash -c '. "$BASS_LIB/common.sh"; bass_die 3 "nope"'
+  [ "$status" -eq 3 ]
+  [[ "$output" == *nope* ]]
+}
+
+@test "bass_root calls pkexec with bass-root path" {
+  run bash -c '. "$BASS_LIB/common.sh"; bass_root some-action a b'
+  assert_called "pkexec /usr/lib/bass/bass-root some-action a b"
+}
+
+@test "BASS_PKEXEC overrides pkexec" {
+  run env BASS_PKEXEC=systemctl bash -c '. "$BASS_LIB/common.sh"; bass_root x'
+  assert_called "systemctl /usr/lib/bass/bass-root x"
+}
+
+@test "bass-root rejects unknown action with exit 2" {
+  run "$ROOTHELPER" definitely-not-an-action
+  [ "$status" -eq 2 ]
+  run "$ROOTHELPER"
+  [ "$status" -eq 2 ]
+}
+
+@test "bass-root refuses when not root and BASS_ROOT unset" {
+  command -v setpriv >/dev/null || skip "no setpriv"
+  run env -u BASS_ROOT setpriv --reuid=65534 --regid=65534 --clear-groups "$ROOTHELPER" anything
+  [ "$status" -eq 1 ]
+}
+
+@test "bass-root accepts the built-in noop action" {
+  run "$ROOTHELPER" noop
+  [ "$status" -eq 0 ]
+}
+
+@test "stubs log calls as basename plus args" {
+  systemctl status x
+  assert_called "systemctl status x"
+  pkexec a b
+  assert_called "pkexec a b"
+  /bin/true
+  powerprofilesctl get >/dev/null
+  assert_called "powerprofilesctl get"
+  journalctl -b >/dev/null
+  notify-send hi there
+  assert_called "notify-send hi there"
+  assert_called "journalctl -b"
+}
+
+@test "stub invoked by absolute path logs its basename" {
+  "$BASS_REPO_DIR/tests/stubs/systemctl" is-active foo
+  assert_called "systemctl is-active foo"
+}
+
+@test "stubs return fixture output when present" {
+  mkdir -p "$BASS_TEST_LOG.fx"
+  echo "performance" > "$BASS_TEST_LOG.fx/powerprofilesctl"
+  BASS_STUB_FIXTURES="$BASS_TEST_LOG.fx" run powerprofilesctl get
+  [ "$output" = "performance" ]
+  rm -rf "$BASS_TEST_LOG.fx"
+}
+
+@test "zsh completion and polkit policy are well formed" {
+  python3 -c 'import xml.dom.minidom as m; m.parse("'"$BASS_REPO_DIR"'/packages/bass-cli/polkit/org.bass.root.policy")'
+  head -1 "$BASS_REPO_DIR/packages/bass-cli/completion/_bass" | grep -q '^#compdef bass'
+  if command -v zsh >/dev/null; then zsh -n "$BASS_REPO_DIR/packages/bass-cli/completion/_bass"; fi
+}

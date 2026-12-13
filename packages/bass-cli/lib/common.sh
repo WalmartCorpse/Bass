@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Bass CLI shared helpers. Sourced by bin/bass and by every module.
+# shellcheck shell=bash
+
+export BASS_VERSION="1.0"
+
+# bass_path <abs-path>: prefix with $BASS_ROOT (empty in production).
+bass_path() {
+  printf '%s%s\n' "${BASS_ROOT:-}" "$1"
+}
+
+# bass_die <code> <msg>: print msg on stderr, exit with code.
+bass_die() {
+  local code="$1"
+  shift
+  printf 'bass: %s\n' "$*" >&2
+  exit "$code"
+}
+
+# _bass_json_str <string>: print a JSON-escaped, quoted string.
+_bass_json_str() {
+  local s="$1" out="" c i
+  local LC_ALL=C
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:i:1}"
+    # shellcheck disable=SC1003
+    case "$c" in
+      '"') out+='\"' ;;
+      '\') out+='\\' ;;
+      $'\n') out+='\n' ;;
+      $'\r') out+='\r' ;;
+      $'\t') out+='\t' ;;
+      $'\b') out+='\b' ;;
+      $'\f') out+='\f' ;;
+      [[:cntrl:]]) out+="$(printf '\\u%04x' "'$c")" ;;
+      *) out+="$c" ;;
+    esac
+  done
+  printf '"%s"' "$out"
+}
+
+# bass_json <key> <value> ...: print one JSON object. true/false/null and
+# JSON numbers are emitted raw; everything else is a quoted, escaped string.
+bass_json() {
+  local out="{" first=1 k v
+  while (($# >= 2)); do
+    k="$1"
+    v="$2"
+    shift 2
+    ((first)) || out+=","
+    first=0
+    out+="$(_bass_json_str "$k"):"
+    if [[ "$v" =~ ^(true|false|null)$ ]] ||
+      [[ "$v" =~ ^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then
+      out+="$v"
+    else
+      out+="$(_bass_json_str "$v")"
+    fi
+  done
+  printf '%s}\n' "$out"
+}
+
+# bass_root <action> [args]: run a privileged action through polkit.
+bass_root() {
+  "${BASS_PKEXEC:-pkexec}" /usr/lib/bass/bass-root "$@"
+}
+
+# bass_state_get <name>: print state value (empty if unset); always succeeds.
+bass_state_get() {
+  local f
+  f="$(bass_path /run/bass)/$1"
+  if [[ -f "$f" ]]; then
+    cat "$f"
+  fi
+  return 0
+}
+
+# bass_state_set <name> <value>
+bass_state_set() {
+  local d
+  d="$(bass_path /run/bass)"
+  mkdir -p "$d" && printf '%s\n' "$2" >"$d/$1"
+}
+
+# bass_conf_get <key>: read KEY=value from ~/.config/bass/bass.conf.
+bass_conf_get() {
+  local f line
+  f="$(bass_path "$HOME/.config/bass/bass.conf")"
+  [[ -f "$f" ]] || return 0
+  while IFS= read -r line; do
+    if [[ "$line" == "$1="* ]]; then
+      printf '%s\n' "${line#*=}"
+    fi
+  done <"$f"
+  return 0
+}
