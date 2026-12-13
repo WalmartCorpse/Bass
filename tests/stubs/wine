@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Test stub for wine: logs "<basename> <args>" like the generic stubs, plus a
+# "wine-env WINEPREFIX=... WINEARCH=..." line so tests can check the prefix.
+# `wine --version` prints a Staging version string (fixture wine.version wins).
+name="$(basename "$0")"
+args="${*}"
+printf '%s\n' "$name${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+printf 'wine-env WINEPREFIX=%s WINEARCH=%s\n' "${WINEPREFIX:-}" "${WINEARCH:-}" >>"${BASS_TEST_LOG:-/dev/null}"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+if [ "$args" = "--version" ]; then
+  if [ -f "$fxdir/wine.version" ]; then cat "$fxdir/wine.version"; else echo "wine-9.22 (Staging)"; fi
+fi
+if [ -f "$fxdir/wine.rc" ]; then
+  while read -r rc glob; do
+    [ -z "$rc" ] && continue
+    # shellcheck disable=SC2254
+    case "$args" in
+      $glob) exit "$rc" ;;
+    esac
+  done <"$fxdir/wine.rc"
+fi
+exit 0

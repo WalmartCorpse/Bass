@@ -24,3 +24,8 @@ of a command both run under bats.
 `ethtool` and `resolvectl` pick a fixture by their first argument:
 `ethtool` prints `ethtool` (link info) or `ethtool.eee` (for `--show-eee`),
 `resolvectl <verb>` prints `resolvectl.<verb>`; `ethtool.rc` works as above.
+
+`wine` and `winetricks` also log a second line, `wine-env WINEPREFIX=... WINEARCH=...`
+(`winetricks-env ...`). `wine --version` prints `wine-9.22 (Staging)` (or the
+`wine.version` fixture). `systemd-inhibit` stays alive as a process of that name
+until SIGTERM and does not run its wrapped command (used by the Show Mode tests).

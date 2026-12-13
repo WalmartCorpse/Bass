@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=grandMA3
+GenericName=Lighting console software
+Comment=Start grandMA3 onPC with Show Mode on (programming only)
+Exec=bass ma3 launch
+Icon=applications-multimedia
+Terminal=false
+Categories=AudioVideo;Utility;
+Keywords=grandMA3;MA3;lighting;show;

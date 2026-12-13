@@ -36,3 +36,4 @@ networkmanager/50-bass-eee-off /usr/lib/NetworkManager/dispatcher.d/50-bass-eee-
 backup/excludes.txt /usr/share/bass/backup-excludes.txt 644
 systemd-user/bass-backup.service /usr/lib/systemd/user/bass-backup.service 644
 systemd-user/bass-backup.timer /usr/lib/systemd/user/bass-backup.timer 644
+applications/grandma3.desktop /usr/share/applications/grandma3.desktop 644

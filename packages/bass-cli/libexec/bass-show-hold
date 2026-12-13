@@ -1,0 +1,47 @@
+#!/usr/bin/python3 -I
+"""bass-show-hold: hold KDE's Do Not Disturb for as long as this process lives.
+
+Started by `bass show on` inside the Show Mode holder chain
+(systemd-inhibit > kde-inhibit > this). It calls
+org.freedesktop.Notifications.Inhibit on the session bus (Plasma's
+notification server implements it; the inhibition lasts only while this
+process's bus connection exists, so a crash, logout or `bass show off`
+releases it automatically, nothing persistent is written to plasmanotifyrc).
+
+It must never exit early: it is the last link of the chain, and if it quit the
+sleep/idle inhibitors above it would go too. So if D-Bus or GObject is
+unavailable it just says so on stderr and keeps waiting.
+"""
+import signal
+import sys
+
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    try:
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio, GLib
+
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync(
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Inhibit",
+            GLib.Variant("(ssa{sv})", ("Bass", "Show Mode", {})),
+            GLib.VariantType("(u)"),
+            Gio.DBusCallFlags.NONE,
+            5000,
+            None,
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure must leave us waiting
+        print(f"bass-show-hold: notifications not silenced: {exc}", file=sys.stderr)
+    while True:
+        signal.pause()
+
+
+if __name__ == "__main__":
+    main()

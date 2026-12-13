@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Test stub for winetricks: logs the call plus the wine prefix environment.
+name="$(basename "$0")"
+args="${*}"
+printf '%s\n' "$name${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+printf 'winetricks-env WINEPREFIX=%s WINEARCH=%s\n' "${WINEPREFIX:-}" "${WINEARCH:-}" >>"${BASS_TEST_LOG:-/dev/null}"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+if [ -f "$fxdir/winetricks.rc" ]; then
+  while read -r rc glob; do
+    [ -z "$rc" ] && continue
+    # shellcheck disable=SC2254
+    case "$args" in
+      $glob) exit "$rc" ;;
+    esac
+  done <"$fxdir/winetricks.rc"
+fi
+exit 0

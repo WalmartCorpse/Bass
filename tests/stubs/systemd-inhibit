@@ -1,0 +1,12 @@
+#!/bin/bash
+# (shebang is /bin/bash, not env, so /proc comm is "systemd-inhibit")
+# Test stub for systemd-inhibit: logs "<basename> <args>" to $BASS_TEST_LOG,
+# then, like the real one, stays alive (as a process named systemd-inhibit)
+# until it is sent SIGTERM. Does not run the wrapped command.
+name="$(basename "$0")"
+args="${*}"
+printf '%s\n' "$name${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+sleep 300 3>&- &
+child=$!
+trap 'kill "$child" 2>/dev/null; exit 0' TERM INT
+wait "$child"
