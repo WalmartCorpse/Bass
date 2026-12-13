@@ -54,11 +54,11 @@ teardown() {
   grep -q 'keyrings+=(bass)' "$BASS_REPO_DIR/iso/airootfs/etc/calamares/bass/bass-prepare"
 }
 
-@test "sign-publish runs only for pushes to main or bass-1.0, and only with the key" {
+@test "sign-publish runs only for pushes to bass-1.0, and only with the key" {
   run python3 -c '
 import sys, yaml
 j = yaml.safe_load(open(sys.argv[1]))["jobs"]["sign-publish"]
-assert "pull_request" not in j["if"] and "refs/heads/bass-1.0" in j["if"] and "refs/heads/main" in j["if"]
+assert "pull_request" not in j["if"] and "refs/heads/bass-1.0" in j["if"] and "refs/heads/main" not in j["if"]
 assert "BASS_SIGNING_KEY" in j["env"]["HAS_SIGNING_KEY"]
 assert all(s.get("if") == "env.HAS_SIGNING_KEY == '"'"'true'"'"'" for s in j["steps"])
 ' "$BASS_REPO_DIR/.github/workflows/packages.yml"

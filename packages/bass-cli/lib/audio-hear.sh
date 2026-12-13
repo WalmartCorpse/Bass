@@ -138,11 +138,13 @@ EOF
     el=0.0
     [[ "$ch" == LFE ]] && el=-60.0
     az="${azim[$ch]}"
-    printf '                    { type = sofa label = spatializer name = sp%s config = { filename = "%s" gain = 0.5 } control = { "Azimuth" = %s.0 "Elevation" = %s "Radius" = 3.0 } }\n' \
+    printf '                    { type = sofa label = spatializer name = sp%s config = { filename = "%s" } control = { "Azimuth" = %s.0 "Elevation" = %s "Radius" = 3.0 } }\n' \
       "$ch" "$_HEAR_SOFA" "$az" "$el"
   done
-  printf '                    { type = builtin label = mixer name = mixL }\n'
-  printf '                    { type = builtin label = mixer name = mixR }\n'
+  # 8 channels add up in each mixer: 0.35 each keeps loud scenes from clipping
+  local gains='"Gain 1" = 0.35 "Gain 2" = 0.35 "Gain 3" = 0.35 "Gain 4" = 0.35 "Gain 5" = 0.35 "Gain 6" = 0.35 "Gain 7" = 0.35 "Gain 8" = 0.35'
+  printf '                    { type = builtin label = mixer name = mixL control = { %s } }\n' "$gains"
+  printf '                    { type = builtin label = mixer name = mixR control = { %s } }\n' "$gains"
   if ((eq)); then
     _hear_eq_nodes eL
     _hear_eq_nodes eR

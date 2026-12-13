@@ -69,3 +69,9 @@ bar() { printf '==============NVSMI LOG==============\n    FB Memory Usage\n    
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/hw.sh"
 }
+
+@test "dmidecode 3.x extra Size lines do not count as modules" {
+  printf 'Memory Device\n\tSize: 16 GB\n\tSpeed: 3600 MT/s\n\tConfigured Memory Speed: 3600 MT/s\n\tNon-Volatile Size: None\n\tVolatile Size: 16 GB\n\tCache Size: None\n\tLogical Size: None\n' >"$FX/dmidecode"
+  run "$BASS" hw check --json
+  echo "$output" | jq -e '.ram.modules == 1'
+}

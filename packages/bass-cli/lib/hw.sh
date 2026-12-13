@@ -19,10 +19,9 @@ _hw_ram() {
   local out speed=0 conf=0 mods=0 s c line status=unknown
   out="$(bass_root hw-memory 2>/dev/null)" || out=""
   while IFS= read -r line; do
-    case "$line" in
-      *"Size: No Module Installed"*) ;;
-      *"Size: "*[0-9]*) mods=$((mods + 1)) ;;
-    esac
+    # only the module's own "Size:" line (dmidecode 3.x also prints
+    # "Volatile Size:", "Non-Volatile Size:" ...)
+    [[ "$line" =~ ^[[:space:]]*Size:[[:space:]]*[0-9] ]] && mods=$((mods + 1))
     if [[ "$line" =~ ^[[:space:]]*Speed:[[:space:]]*([0-9]+)[[:space:]]*MT/s ]]; then
       s="${BASH_REMATCH[1]}"
       ((s > speed)) && speed=$s

@@ -26,9 +26,11 @@ req = b""
 while b"\r\n\r\n" not in req: req += c.recv(1024)
 key = [l.split(b": ")[1] for l in req.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key")][0]
 acc = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
-c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acc + b"\r\n\r\n")
 salt, chal = "c2FsdA==", "Y2hhbA=="
-tx(c, {"op": 0, "d": {"rpcVersion": 1, "authentication": {"salt": salt, "challenge": chal}}})
+hello = json.dumps({"op": 0, "d": {"rpcVersion": 1, "authentication": {"salt": salt, "challenge": chal}}}).encode()
+# Hello in the same packet as the handshake answer, as real OBS often does
+c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+          + acc + b"\r\n\r\n" + bytes([0x81, len(hello)]) + hello)
 ident = rx(c)
 secret = base64.b64encode(hashlib.sha256((pw + salt).encode()).digest()).decode()
 want = base64.b64encode(hashlib.sha256((secret + chal).encode()).digest()).decode()

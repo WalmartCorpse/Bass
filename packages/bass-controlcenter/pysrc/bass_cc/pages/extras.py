@@ -100,10 +100,11 @@ class ExtrasPage(Page):
             if err or res is None:
                 self.say(f"Could not read status: {err}")
                 return
-            snd, rpc, fan, apps, hear = res
-            self.hear.blockSignals(True)
-            self.hear.setChecked(hear.hear)
-            self.hear.blockSignals(False)
+            snd, rpc, fan, apps, hear, power = res
+            for box, v in ((self.hear, hear.hear), (self.show_quiet, power == "balanced")):
+                box.blockSignals(True)
+                box.setChecked(v)
+                box.blockSignals(False)
             for box, v in ((self.boot_sound, snd.boot_sound), (self.discord, rpc), (self.fan, fan.control)):
                 box.blockSignals(True)
                 box.setChecked(bool(v))
@@ -126,4 +127,4 @@ class ExtrasPage(Page):
                 box.setChecked(a.on)
                 box.blockSignals(False)
         call_async(lambda: (self.client.sound(), self.client.discord_rpc(), self.client.fan(), self.client.startup(),
-                            self.client.hear()), done, self)
+                            self.client.hear(), self.client.show_power()), done, self)

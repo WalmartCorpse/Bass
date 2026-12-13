@@ -6,7 +6,7 @@ wd=""
 while (($#)); do
   case "$1" in
     --die-with-parent | --new-session | --unshare-*) shift ;;
-    --proc | --tmpfs | --dir | --dev) shift 2 ;;
+    --proc | --tmpfs | --dir | --dev | --unsetenv) shift 2 ;;
     --chdir) wd="$2"; shift 2 ;;
     --ro-bind | --bind | --dev-bind | --setenv | --symlink) shift 3 ;;
     *) break ;;

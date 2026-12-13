@@ -164,10 +164,14 @@ bass_show_main() {
       echo "Show Mode power profile: $p (used the next time Show Mode turns on)"
       ;;
     status)
-      if bass_show_is_on; then
-        ((json)) && bass_json show true || echo "Show Mode: on"
+      local on=false pw
+      bass_show_is_on && on=true
+      pw="$(bass_conf_get SHOW_POWER | tail -n1)"
+      [[ "$pw" == balanced ]] || pw=performance
+      if ((json)); then
+        bass_json show "$on" power "$pw"
       else
-        ((json)) && bass_json show false || echo "Show Mode: off"
+        echo "Show Mode: $([[ "$on" == true ]] && echo on || echo off)"
       fi
       ;;
     *)

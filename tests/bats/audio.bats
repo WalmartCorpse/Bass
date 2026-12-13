@@ -477,3 +477,17 @@ PY
   jq -e '.output.plugins_order == ["compressor#0","limiter#0"] and .output["compressor#0"].ratio >= 2' "$f"
   grep -qE '^easyeffects/output/Bass-Game-Focus.json /usr/share/easyeffects/output/Bass-Game-Focus.json 644$' "$SETTINGS/files.manifest"
 }
+
+@test "virtual surround mixes 8 channels at 0.35 each so loud scenes do not clip" {
+  hear_env
+  "$BASS" audio hear on surround
+  spa "$PWF" >"$BASS_ROOT/pw.json"
+  python3 - "$BASS_ROOT/pw.json" <<'PY'
+import json, sys
+g = [m for m in json.load(open(sys.argv[1]))["context.modules"] if m["args"]["capture.props"]["node.name"] == "bass_hear_game"][0]
+mix = {n["name"]: n for n in g["args"]["filter.graph"]["nodes"] if n.get("label") == "mixer"}
+for m in mix.values():
+    assert [m["control"]["Gain %d" % i] for i in range(1, 9)] == [0.35] * 8
+assert all("gain" not in n.get("config", {}) for n in g["args"]["filter.graph"]["nodes"])
+PY
+}

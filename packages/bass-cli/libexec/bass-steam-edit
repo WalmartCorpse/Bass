@@ -2,11 +2,11 @@
 """bass-steam-edit - minimal, careful edits of Steam's text VDF files.
 
   bass-steam-edit launch-add <localconfig.vdf> <appid>
-      Make the game's launch options start with "bass-game": "" -> "bass-game
-      %command%", "X %command% Y" -> "bass-game X %command% Y", "-dx11" ->
+      Put "bass-game" right before %command%: "" -> "bass-game %command%",
+      "VAR=1 %command% -x" -> "VAR=1 bass-game %command% -x", "-dx11" ->
       "bass-game %command% -dx11". Already present: unchanged.
   bass-steam-edit launch-remove <localconfig.vdf> <appid>
-      Take "bass-game " out again (and a bare "bass-game %command%" becomes "").
+      Take "bass-game " out again (a bare "bass-game %command%" becomes "").
   bass-steam-edit launch-get <localconfig.vdf> <appid>
       Print the raw launch options (empty if none).
   bass-steam-edit proton <config.vdf> <appid> <tool-name|"">
@@ -80,7 +80,7 @@ def indent_of(line):
 def scope(lines, keys):
     start, end, op = 0, len(lines), None
     for k in keys:
-        found = find_block(lines, k, start, end)
+        found = find_block(lines, k, start, end, icase=True)
         if not found:
             return None
         _, op, close = found
@@ -123,17 +123,19 @@ def app_block(lines, appid, eol, create):
 
 
 def new_launch(raw):
-    if re.match(r"^\s*bass-game(\s|$)", raw):
+    """bass-game goes directly before %command%, so leading VAR=value
+    settings (PROTON_LOG=1 %command%) stay environment assignments."""
+    if "bass-game %command%" in raw:
         return raw
     if raw.strip() == "":
         return "bass-game %command%"
     if "%command%" in raw:
-        return "bass-game " + raw.strip()
+        return raw.strip().replace("%command%", "bass-game %command%", 1)
     return "bass-game %command% " + raw.strip()
 
 
 def old_launch(raw):
-    v = re.sub(r"^\s*bass-game\s+", "", raw)
+    v = raw.replace("bass-game %command%", "%command%", 1)
     return "" if v.strip() == "%command%" else v
 
 
@@ -180,7 +182,7 @@ def cmd_proton(path, appid, tool):
     if not sc:
         return 3
     op, start, end = sc
-    found = find_block(lines, "CompatToolMapping", start, end)
+    found = find_block(lines, "CompatToolMapping", start, end, icase=True)
     if found:
         _, cop, ccl = found
     elif tool:

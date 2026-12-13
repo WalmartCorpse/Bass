@@ -52,13 +52,15 @@ class GamesPage(Page):
         warn.setWordWrap(True)
         form.addRow(warn)
         self.save_btn = QPushButton("Save for this game")
-        self.add_btn = QPushButton("Use these settings in Steam (Steam must be closed)")
+        self.add_btn = QPushButton("Use these settings in Steam, incl. Proton version (Steam must be closed)")
         form.addRow(self.save_btn)
         form.addRow(self.add_btn)
         row.addWidget(form_w, 1)
         self.lay.addLayout(row)
         self.lay.addWidget(self.status)
         self.list.currentItemChanged.connect(self._pick)
+        self.save_btn.setEnabled(False)
+        self.add_btn.setEnabled(False)
         self.save_btn.clicked.connect(self.save)
         self.add_btn.clicked.connect(self.add)
 
@@ -76,13 +78,30 @@ class GamesPage(Page):
                 self.say("No Steam games installed yet.")
         call_async(self.client.games, done, self)
 
+    def _reset_form(self):
+        """Bass defaults (everything off), so nothing from the previous game
+        can be saved into this one."""
+        self.args.clear()
+        self.ultrawide.setCurrentIndex(0)
+        for box in (self.boost, self.mangohud, self.framegen, self.dlss):
+            box.setChecked(False)
+        self.mult.setCurrentIndex(0)
+        self.proton.clear()
+
     def _pick(self, item, _prev=None):
+        self.save_btn.setEnabled(False)
+        self.add_btn.setEnabled(False)
+        self._reset_form()
         if item is None:
+            self.current = None
             return
         appid = item.data(256)
         self.current = appid
+        self.say("Loading...")
 
         def done(p, err):
+            if self.current != appid:
+                return  # the user picked another game meanwhile
             if err or p is None:
                 self.say(f"Could not read the profile: {err}")
                 return
@@ -95,6 +114,8 @@ class GamesPage(Page):
             self.mult.setCurrentIndex(max(self.mult.findData(p.framegen_mult), 0))
             self.dlss.setChecked(p.dlss)
             self.proton.setText(p.proton)
+            self.save_btn.setEnabled(True)
+            self.add_btn.setEnabled(True)
             self.say("")
         call_async(lambda: self.client.game(appid), done, self)
 
@@ -110,7 +131,8 @@ class GamesPage(Page):
         appid, vals = self.current, self.values()
 
         def done(_r, err):
-            self.say(f"That did not work: {err}" if err else "Saved. It applies the next time the game starts.")
+            self.say(f"That did not work: {err}" if err else
+                     "Saved. It applies the next time the game starts (a new Proton version: press the Steam button below).")
         call_async(lambda: self.client.set_game(appid, **vals), done, self)
 
     def add(self):

@@ -226,3 +226,77 @@ SH
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/game.sh" "$GAME"
 }
+
+@test "game add keeps leading VAR=value launch settings as environment (bass-game goes before %command%)" {
+  sed -i 's/"-novid"/"PROTON_LOG=1 %command% -console"/' "$STEAM/userdata/123/config/localconfig.vdf"
+  run "$BASS" game add 570
+  [ "$status" -eq 0 ]
+  run "$BASS_STEAM_EDIT" launch-get "$STEAM/userdata/123/config/localconfig.vdf" 570
+  [ "$output" = "PROTON_LOG=1 bass-game %command% -console" ]
+  run "$BASS" game add 570
+  run "$BASS_STEAM_EDIT" launch-get "$STEAM/userdata/123/config/localconfig.vdf" 570
+  [ "$output" = "PROTON_LOG=1 bass-game %command% -console" ]
+  run "$BASS" game remove 570
+  run "$BASS_STEAM_EDIT" launch-get "$STEAM/userdata/123/config/localconfig.vdf" 570
+  [ "$output" = "PROTON_LOG=1 %command% -console" ]
+}
+
+@test "steam edit finds Steam's sections whatever their case (valve/Valve, Apps/apps)" {
+  sed -i 's/"Valve"/"valve"/; s/"apps"/"Apps"/' "$STEAM/userdata/123/config/localconfig.vdf"
+  run "$BASS" game add 570
+  [ "$status" -eq 0 ]
+  run "$BASS_STEAM_EDIT" launch-get "$STEAM/userdata/123/config/localconfig.vdf" 570
+  [ "$output" = "bass-game %command% -novid" ]
+}
+
+@test "two Boost games: the first to quit does not switch Boost off under the second" {
+  export XDG_RUNTIME_DIR=/run/user/1000
+  cat >"$BASS_ROOT/bin/waitgame" <<SH
+#!/usr/bin/env bash
+while [ ! -e "$BASS_ROOT/stop-\$1" ]; do sleep 0.1; done
+SH
+  chmod +x "$BASS_ROOT/bin/waitgame"
+  # the bass stub does not keep state: make "boost on" visible to bass_boost_is_on
+  mkdir -p "$FX"; printf '#!/usr/bin/env bash\nprintf "bass %%s\\n" "$*" >>"%s"\nmkdir -p "%s/run/bass"\n[ "$2" = on ] && echo on >"%s/run/bass/boost"\n[ "$2" = off ] && rm -f "%s/run/bass/boost"\nexit 0\n' \
+    "$BASS_TEST_LOG" "$BASS_ROOT" "$BASS_ROOT" "$BASS_ROOT" >"$BASS_ROOT/bin/bass"
+  chmod +x "$BASS_ROOT/bin/bass"
+  SteamAppId=1422450 "$GAME" waitgame a & local p1=$!
+  for _ in $(seq 50); do [ -e "$BASS_ROOT/run/bass/boost" ] && break; sleep 0.1; done
+  SteamAppId=1422450 "$GAME" waitgame b & local p2=$!
+  sleep 0.5
+  touch "$BASS_ROOT/stop-a"; wait "$p1"
+  ! grep -q 'bass boost off' "$BASS_TEST_LOG"
+  touch "$BASS_ROOT/stop-b"; wait "$p2"
+  [ "$(grep -c 'bass boost on' "$BASS_TEST_LOG")" -eq 1 ]
+  [ "$(grep -c 'bass boost off' "$BASS_TEST_LOG")" -eq 1 ]
+}
+
+@test "a watcher outside Steam turns Boost off if bass-game itself is killed" {
+  export XDG_RUNTIME_DIR=/run/user/1000
+  mkdir -p "$BASS_ROOT/run/user/1000/bass/game-boost"
+  : >"$BASS_ROOT/run/user/1000/bass/game-boost.owned"
+  sleep 30 & local dead=$!
+  : >"$BASS_ROOT/run/user/1000/bass/game-boost/$dead"
+  kill "$dead"; wait "$dead" 2>/dev/null || true
+  run "$GAME" --watch "$dead"
+  [ "$status" -eq 0 ]
+  assert_called "bass boost off"
+  [ ! -e "$BASS_ROOT/run/user/1000/bass/game-boost.owned" ]
+  # and the wrapper starts that watcher with systemd-run
+  SteamAppId=1422450 run "$GAME" fakegame
+  grep -q '^systemd-run --user --quiet --collect --unit=bass-game-boost-[0-9]* /usr/bin/bass-game --watch [0-9]*$' "$BASS_TEST_LOG"
+}
+
+@test "bass-game VAR=1 %command% takes the setting as environment" {
+  SteamAppId=570 run "$GAME" PROTON_LOG=1 fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  grep -qx 'PROTON_LOG=1' "$BASS_ROOT/game-env"
+}
+
+@test "game add also applies the profile's Proton version" {
+  "$BASS" game set 570 proton=GE-Proton11-18
+  run "$BASS" game add 570
+  [ "$status" -eq 0 ]
+  grep -A3 '"570"' "$STEAM/config/config.vdf" | grep -q '"name"[[:space:]]*"GE-Proton11-18"'
+}

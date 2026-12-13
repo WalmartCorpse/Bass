@@ -18,7 +18,8 @@
 #   FRAMEGEN    0|1   lsfg-vk frame generation (needs Lossless Scaling on Steam)
 #   FRAMEGEN_MULT 2|3|4
 #   DLSS        0|1   newest DLSS presets + DLL update (CachyOS dlss-swapper set)
-#   PROTON      Steam compatibility tool name (applied with `bass game proton`)
+#   PROTON      Steam compatibility tool name (applied by `bass game add` and
+#               `bass game proton`, while Steam is closed)
 # Ban safety: FRAMEGEN and DLSS hook into the game, so they are only ever on
 # for a game whose profile turns them on; bass-game sets DISABLE_LSFGVK=1
 # otherwise. Nothing here touches game files or memory.
@@ -209,6 +210,10 @@ _game_launch() {
   ((n)) || bass_die 3 "no Steam user found; start Steam and log in once first"
   if [[ "$mode" == add ]]; then
     echo "Game $id now starts through Bass (launch option: bass-game %command%)."
+    bass_game_load "$id"
+    if [[ -n "$G_PROTON" ]]; then
+      _game_proton "$id" || return $?
+    fi
   else
     echo "Game $id starts without Bass again."
   fi

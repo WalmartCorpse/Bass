@@ -72,14 +72,15 @@ jobs:
 
   # Signs and publishes. Separate job = fresh container and fresh checkout, so
   # nothing the build job did to its filesystem can run here. Only this job
-  # gets the signing secret. Runs only on push to main or bass-1.0 (never PRs),
+  # gets the signing secret. Runs only on push to bass-1.0, the branch Bass is
+  # built from (never PRs; one branch, so two branches never overwrite the repo),
   # and only publishes when BASS_SIGNING_KEY exists: otherwise the unsigned
   # packages stay as the build job's artifact and nothing is released.
   sign-publish:
     needs: build
     permissions:
       contents: write
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/bass-1.0')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/bass-1.0'
     runs-on: ubuntu-latest
     container:
       image: archlinux:latest

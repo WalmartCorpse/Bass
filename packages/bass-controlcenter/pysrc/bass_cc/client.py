@@ -397,6 +397,10 @@ class BassClient:
     def set_hear(self, on: bool) -> None:
         self._do_strict("audio", "hear", "on" if on else "off")
 
+    def show_power(self) -> str:
+        rc, d = self._json("show", "status")
+        return "balanced" if rc == 0 and d.get("power") == "balanced" else "performance"
+
     def set_show_power(self, power: str) -> None:
         if power not in ("performance", "balanced"):
             raise ValueError(power)

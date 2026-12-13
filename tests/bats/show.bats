@@ -124,10 +124,10 @@ alive() {
 
 @test "status reports state, human and json" {
   run "$BASS" show status --json
-  [ "$output" = '{"show":false}' ]
+  [ "$output" = '{"show":false,"power":"performance"}' ]
   run "$BASS" show on
   run "$BASS" show status --json
-  [ "$output" = '{"show":true}' ]
+  [ "$output" = '{"show":true,"power":"performance"}' ]
   run "$BASS" show status
   [ "$output" = "Show Mode: on" ]
   run "$BASS" show off
@@ -139,7 +139,7 @@ alive() {
   run "$BASS" show on
   rm -rf "$BASS_ROOT/run/bass"
   run "$BASS" show status --json
-  [ "$output" = '{"show":false}' ]
+  [ "$output" = '{"show":false,"power":"performance"}' ]
 }
 
 @test "bad action exits 2" {
@@ -191,13 +191,13 @@ alive() {
 @test "stale root state with no holder (logout, no reboot): status off, on rebuilds, off cleans" {
   mkdir -p "$BASS_ROOT/run/bass"; echo on >"$BASS_ROOT/run/bass/show"
   run "$BASS" show status --json
-  [ "$output" = '{"show":false}' ]
+  [ "$output" = '{"show":false,"power":"performance"}' ]
   run "$BASS" show on
   [ "$status" -eq 0 ]
   assert_called "pkexec-direct /usr/lib/bass/bass-root show-on"
   alive "$(cat "$HOLDER")"
   run "$BASS" show status --json
-  [ "$output" = '{"show":true}' ]
+  [ "$output" = '{"show":true,"power":"performance"}' ]
   run "$BASS" show off
   [ ! -e "$BASS_ROOT/run/bass/show" ]
   # and off alone cleans stale root state
@@ -237,4 +237,12 @@ alive() {
 @test "bass-root show-on refuses an unknown power setting" {
   run "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root" show-on turbo
   [ "$status" -eq 2 ]
+}
+
+@test "show status reports the Show Mode power setting" {
+  run "$BASS" show status --json
+  echo "$output" | jq -e '.show == false and .power == "performance"'
+  "$BASS" show power balanced
+  run "$BASS" show status --json
+  echo "$output" | jq -e '.power == "balanced"'
 }

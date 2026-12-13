@@ -25,6 +25,7 @@ class FakeClient(BassClient):
     def boot_report(self): return BootReportStatus(previous_boot_failed=self.failed, code="BASS-1")
     def sound(self): return SoundStatus()
     def hear(self): return HearStatus(hear=True)
+    def show_power(self): return "balanced"
     def games(self): return [GameInfo("1422450", "Deadlock", True), GameInfo("570", "Dota 2")]
     def game(self, appid): return GameProfile(appid, boost=appid == "1422450", ultrawide="center")
     def hw_report(self): return "RAM: 3600 MT/s. Good."
@@ -112,6 +113,7 @@ def test_extras_page_shows_state_and_startup_apps(qapp):
     _wait(qapp, lambda: len(page.startup) == 2)
     assert page.boot_sound.isChecked() and page.discord.isChecked() and page.fan.isChecked()
     assert "Performance curve" in page.fan_link.text()
+    assert page.hear.isChecked() and page.show_quiet.isChecked()
     assert page.startup["goxlr"].isChecked() and not page.startup["steam"].isChecked()
 
 
@@ -140,3 +142,27 @@ def test_speed_page_shows_the_report(qapp):
     w.nav.setCurrentRow(i)
     _wait(qapp, lambda: "3600" in w.pages[i].report.text())
     assert "Good" in w.pages[i].report.text()
+
+
+def test_games_page_ignores_a_stale_profile_and_starts_from_defaults(qapp):
+    import threading
+    from bass_cc.app import ControlCenter
+    from bass_cc.pages.games import GamesPage
+    gate = threading.Event()
+
+    class Slow(FakeClient):
+        def game(self, appid):
+            if appid == "1422450":
+                gate.wait(5)
+            return GameProfile(appid, framegen=appid == "1422450", dlss=appid == "1422450")
+    w = ControlCenter(Slow())
+    page = next(p for p in w.pages if isinstance(p, GamesPage))
+    page.refresh()
+    _wait(qapp, lambda: page.list.count() == 2)
+    page.list.setCurrentRow(0)          # Deadlock: slow, framegen+dlss
+    assert not page.save_btn.isEnabled()
+    page.list.setCurrentRow(1)          # Dota 2 before Deadlock answered
+    gate.set()
+    _wait(qapp, lambda: page.save_btn.isEnabled())
+    assert page.current == "570"
+    assert not page.framegen.isChecked() and not page.dlss.isChecked()

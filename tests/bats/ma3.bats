@@ -290,11 +290,33 @@ seed_prefix() {
   [[ "$b" == *"--bind $PREFIX $PREFIX"* ]]
   [[ "$b" == *"--bind $BASS_ROOT/home/tester/Shows $BASS_ROOT/home/tester/Shows"* ]]
   [[ "$b" == *"--dev-bind /dev /dev"* ]]
+  # own PID namespace (fresh /proc works unprivileged; no /proc/<pid>/root escape)
+  [[ "$b" == *"--unshare-pid"* ]]
+  # the runtime dir is replaced; only sound/display sockets come back, never the session bus
+  [[ "$b" == *"--tmpfs /run/user"* ]]
+  [[ "$b" != *"--bind /run/user/1000 /run/user/1000"* ]]
+  [[ "$b" != *"/bus"* && "$b" != *"systemd/private"* ]]
+  [[ "$b" == *"--unsetenv DBUS_SESSION_BUS_ADDRESS"* ]]
   # nothing else from the home folder is bound back in
   [ "$(grep -o -- '--bind [^ ]*' <<<"$b" | grep -c '/home/')" -eq 2 ]
   # /home is hidden before the two binds re-add the prefix and Shows
   [[ "${b%%--tmpfs /home*}" != *"$PREFIX"* ]]
   [[ "$b" == *"wine C:\\Program Files\\MALightingTechnology\\gma3_2.4.2.2\\grandMA3.exe" ]]
+}
+
+@test "ma3 sandbox keeps the Wayland, PipeWire and Pulse sockets that exist" {
+  seed_prefix
+  run "$BASS" ma3 install "$INST"
+  mkdir -p "$BASS_ROOT/run/user/1000/pulse"
+  : >"$BASS_ROOT/run/user/1000/wayland-0"
+  : >"$BASS_ROOT/run/user/1000/pulse/native"
+  : >"$BASS_ROOT/run/user/1000/bus"
+  : >"$BASS_TEST_LOG"
+  WAYLAND_DISPLAY=wayland-0 run "$BASS" ma3 launch
+  b="$(grep '^bwrap ' "$BASS_TEST_LOG")"
+  [[ "$b" == *"--bind /run/user/1000/wayland-0 /run/user/1000/wayland-0"* ]]
+  [[ "$b" == *"--bind /run/user/1000/pulse/native /run/user/1000/pulse/native"* ]]
+  [[ "$b" != *"/run/user/1000/bus"* ]]
 }
 
 @test "MA3_SANDBOX=off runs MA3 without bubblewrap" {

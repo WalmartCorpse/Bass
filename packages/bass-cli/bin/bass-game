@@ -14,7 +14,47 @@ BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
 # shellcheck disable=SC1091
 . "$BASS_LIB/boost.sh" || exec "$@"
 
+# Per-game Bass Boost bookkeeping (see the end of this file):
+#   $XDG_RUNTIME_DIR/bass/game-boost/<pid>  one marker per running game that wants Boost
+#   $XDG_RUNTIME_DIR/bass/game-boost.owned  Boost was turned on by a game (not by hand)
+_gb_dir() { bass_path "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bass/game-boost"; }
+
+# _gb_release <pid>: drop that game's marker (and markers of games that are
+# gone); when no game wants Boost any more and a game turned it on, turn it off.
+_gb_release() {
+  local d m
+  d="$(_gb_dir)"
+  rm -f "$d/$1"
+  for m in "$d"/*; do
+    [[ -e "$m" ]] || continue
+    kill -0 "${m##*/}" 2>/dev/null || rm -f "$m"
+  done
+  if [[ -z "$(ls -A "$d" 2>/dev/null)" && -f "$d.owned" ]]; then
+    rm -f "$d.owned"
+    bass boost off >/dev/null 2>&1
+  fi
+  return 0
+}
+
+# Watcher mode (started by systemd-run outside Steam's process tree): wait
+# for the game's bass-game process to end, then release its Boost, so Boost
+# goes off even when Steam kills bass-game itself.
+if [[ "${1:-}" == --watch ]]; then
+  [[ "${2:-}" =~ ^[0-9]+$ ]] || exit 2
+  while kill -0 "$2" 2>/dev/null; do sleep 5; done
+  _gb_release "$2"
+  exit 0
+fi
+
 (($#)) || { echo "usage (Steam launch option): bass-game %command%" >&2; exit 2; }
+
+# Launch options typed as "bass-game VAR=1 %command%": take the settings as
+# environment (after a command name they would be plain arguments).
+while (($#)) && [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
+  export "${1?}"
+  shift
+done
+(($#)) || { echo "bass-game: no game command" >&2; exit 2; }
 
 appid="${SteamAppId:-${SteamGameId:-}}"
 _game_valid_id "$appid" || appid=""
@@ -76,23 +116,31 @@ case "$G_ULTRAWIDE" in
   native) cmd=(gamescope -W 2560 -H 1080 -w 2560 -h 1080 -f -- "${cmd[@]}") ;;
 esac
 
-if [[ "$G_BOOST" != 1 ]] || bass_boost_is_on; then
+# Boost wanted by this game? Not if it is off in the profile, or if Boost was
+# turned on by hand (then it stays as the owner left it).
+d="$(_gb_dir)"
+if [[ "$G_BOOST" != 1 ]] || { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; then
   exec "${cmd[@]}"
 fi
 
-# Per-game Bass Boost: on now, off when the game exits (also on crash or when
-# Steam stops it), unless the game failed to start Boost.
-boosted=0
-if bass boost on >/dev/null 2>&1; then
-  boosted=1
-else
-  echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2
+# Per-game Bass Boost: on while any game that wants it runs. Each game leaves
+# a marker; the last one to exit turns Boost off (two Boost games at once do
+# not switch it off under each other). A watcher outside Steam's process tree
+# does the same if this wrapper is killed. Boost also resets at reboot.
+mkdir -p "$d"
+: >"$d/$$"
+if ! bass_boost_is_on; then
+  if bass boost on >/dev/null 2>&1; then
+    : >"$d.owned"
+  else
+    echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2
+  fi
+fi
+if command -v systemd-run >/dev/null 2>&1; then
+  systemd-run --user --quiet --collect --unit="bass-game-boost-$$" \
+    "${BASS_GAME_SELF:-/usr/bin/bass-game}" --watch "$$" >/dev/null 2>&1 || true
 fi
 child=""
-finish() {
-  ((boosted)) && bass boost off >/dev/null 2>&1
-  boosted=0
-}
 # shellcheck disable=SC2329  # used by the trap below
 forward() {
   [[ -n "$child" ]] && kill -TERM "$child" 2>/dev/null
@@ -106,5 +154,5 @@ while :; do
   rc=$?
   kill -0 "$child" 2>/dev/null || break
 done
-finish
+_gb_release "$$"
 exit "$rc"

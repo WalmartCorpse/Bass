@@ -163,12 +163,16 @@ _ma3_install() {
   echo "grandMA3 ${ver:-} installed. Shows folder: ~/Shows (drive S:)."
 }
 
-# _ma3_sandbox <workdir> <command...>: run inside bubblewrap. Kept: the GPU
-# (/dev), /tmp (X11 socket, wineserver), the user's runtime dir (Wayland,
-# PipeWire), the network (MA3 talks to itself over it). Hidden: all of /home
-# except the prefix and ~/Shows.
+# _ma3_sandbox <workdir> <command...>: run inside bubblewrap, in its own PID
+# namespace (needed for the fresh /proc, and so /proc/<pid>/root of the
+# user's other programs cannot be used to reach the home folder). Kept: the
+# GPU (/dev), /tmp (X11 socket, wineserver), and from the user's runtime dir
+# only the sound and display sockets (no session D-Bus or systemd user
+# manager, which could start programs outside the sandbox). Hidden: all of
+# /home except the prefix and ~/Shows.
 _ma3_sandbox() {
-  local wd="$1" shows rt
+  local wd="$1" shows rt s
+  local -a keep=()
   shift
   if [[ "$(bass_conf_get MA3_SANDBOX | tail -n1)" == off ]]; then
     (cd "$wd" && "$@")
@@ -181,18 +185,27 @@ _ma3_sandbox() {
   fi
   shows="$(bass_path "$HOME/Shows")"
   rt="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-  bwrap --die-with-parent \
+  for s in "${WAYLAND_DISPLAY:-wayland-0}" pipewire-0 pulse/native; do
+    [[ -e "$(bass_path "$rt/$s")" ]] && keep+=(--bind "$rt/$s" "$rt/$s")
+  done
+  if [[ -n "${XAUTHORITY:-}" && -e "$(bass_path "$XAUTHORITY")" ]]; then
+    keep+=(--ro-bind "$XAUTHORITY" "$XAUTHORITY")
+  fi
+  bwrap --die-with-parent --new-session --unshare-pid \
     --ro-bind / / \
     --dev-bind /dev /dev \
     --proc /proc \
     --bind /tmp /tmp \
-    --bind "$rt" "$rt" \
+    --tmpfs /run/user \
+    --dir "$rt" \
+    "${keep[@]}" \
     --tmpfs /home \
     --dir "$HOME" \
     --bind "$WINEPREFIX" "$WINEPREFIX" \
     --bind "$shows" "$shows" \
     --setenv HOME "$HOME" \
     --setenv WINEPREFIX "$WINEPREFIX" \
+    --unsetenv DBUS_SESSION_BUS_ADDRESS \
     --chdir "$wd" \
     "$@"
 }
