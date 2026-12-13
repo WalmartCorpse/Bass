@@ -104,13 +104,14 @@ _sound_play_boot() {
 }
 
 # _sound_kind <file>: print the extension for a supported audio file, by magic.
+# KDE plays theme sounds through libcanberra, which decodes Ogg Vorbis and WAV
+# only; an Opus or FLAC file would make that event silent, so they are refused.
 _sound_kind() {
   local a b
   a="$(head -c 4 -- "$1" 2>/dev/null | tr -d '\0')"
   b="$(tail -c +9 -- "$1" 2>/dev/null | head -c 4 | tr -d '\0')"
   case "$a" in
-    OggS) echo oga ;;
-    fLaC) echo flac ;;
+    OggS) head -c 64 -- "$1" | LC_ALL=C grep -qa 'vorbis' && echo oga || return 1 ;;
     RIFF) [[ "$b" == WAVE ]] && echo wav || return 1 ;;
     *) return 1 ;;
   esac
@@ -124,7 +125,7 @@ _sound_set() {
   }
   [[ -f "$file" ]] || { echo "bass sound: no such file: $file" >&2; return 2; }
   kind="$(_sound_kind "$file")" || {
-    echo "bass sound: $file is not an Ogg, WAV or FLAC file" >&2
+    echo "bass sound: $file is not an Ogg Vorbis or WAV file (convert it, e.g. ffmpeg -i in.mp3 -c:a libvorbis out.ogg)" >&2
     return 2
   }
   dir="$(_sound_custom)"

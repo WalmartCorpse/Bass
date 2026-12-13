@@ -123,7 +123,14 @@ line_no() { grep -nxF -- "$1" "$BASS_TEST_LOG" | head -n 1 | cut -d: -f1; }
 
 @test "install script sets presets and zone on install only" {
   grep -q '^post_install()' "$SETTINGS/bass-settings.install"
-  ! grep -q 'post_upgrade' "$SETTINGS/bass-settings.install" || false
+  # post_upgrade (1.1+) may only preset units that are new in that version,
+  # gated by version: never the zone, never the units from the first install.
+  local up
+  up="$(sed -n '/^post_upgrade()/,/^}/p' "$SETTINGS/bass-settings.install")"
+  if [ -n "$up" ]; then
+    ! grep -qE 'firewall|bass-update-reminder|bass-backup|bass-steam-compat|apparmor|resolved' <<<"$up" || false
+    grep -q 'vercmp' <<<"$up"
+  fi
 }
 
 @test "sbctl and jq are bass-cli dependencies, not bass-settings" {

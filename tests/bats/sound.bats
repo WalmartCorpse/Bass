@@ -137,3 +137,13 @@ EVENTS="desktop-login desktop-logout dialog-information dialog-warning dialog-er
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/sound.sh"
 }
+
+@test "sound set refuses Opus and FLAC (KDE would play nothing)" {
+  printf 'OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x13OpusHead' >"$BASS_ROOT/a.opus"
+  run "$BASS" sound set bell "$BASS_ROOT/a.opus"
+  [ "$status" -eq 2 ]
+  printf 'fLaC\x00\x00\x00\x22' >"$BASS_ROOT/a.flac"
+  run "$BASS" sound set bell "$BASS_ROOT/a.flac"
+  [ "$status" -eq 2 ]
+  [ ! -d "$CUSTOM" ]
+}

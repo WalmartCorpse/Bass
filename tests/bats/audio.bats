@@ -272,7 +272,7 @@ _mic_root() {
 
 @test "Bass mic presets are valid EasyEffects input presets ending in a limiter" {
   local f
-  for f in "$SETTINGS"/easyeffects/input/Bass-Mic-*.json; do
+  for f in "$SETTINGS"/easyeffects/input/Bass-Mic-{Clean,Voice,Broadcast}.json; do
     python3 - "$f" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))["input"]
@@ -285,7 +285,11 @@ PY
   done
   python3 -c 'import json,sys; assert "rnnoise#0" in json.load(open(sys.argv[1]))["input"]["plugins_order"]' \
     "$SETTINGS/easyeffects/input/Bass-Mic-Clean.json"
-  [ "$(ls "$SETTINGS"/easyeffects/input/Bass-Mic-*.json | wc -l)" -eq 3 ]
+  [ "$(ls "$SETTINGS"/easyeffects/input/Bass-Mic-*.json | wc -l)" -eq 4 ]
+  # "off" is an empty input chain under an input-only name (no output preset
+  # of the same name, so loading it never touches the output effects)
+  jq -e '.input.plugins_order == [] and (has("output") | not)' "$SETTINGS/easyeffects/input/Bass-Mic-Off.json"
+  [ ! -e "$SETTINGS/easyeffects/output/Bass-Mic-Off.json" ]
 }
 
 @test "Bass GoXLR mic profiles are in range for GoXLR Utility" {
@@ -314,7 +318,7 @@ PY
   _mic_root
   run "$BASS" audio mic list --json
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.easyeffects == ["Bass-Mic-Broadcast","Bass-Mic-Clean","Bass-Mic-Voice"]'
+  echo "$output" | jq -e '.easyeffects == ["Bass-Mic-Broadcast","Bass-Mic-Clean","Bass-Mic-Off","Bass-Mic-Voice"]'
   echo "$output" | jq -e '.goxlr == ["Bass-Broadcast","Bass-Natural","Bass-Voice"]'
 }
 
@@ -332,7 +336,7 @@ PY
   assert_called "easyeffects -l Bass-Mic-Clean"
 }
 
-@test "mic apply rejects other names; off loads Bass-Neutral" {
+@test "mic apply rejects other names; off loads the input-only Bass-Mic-Off" {
   _mic_root
   run "$BASS" audio mic apply Bass-Neutral
   [ "$status" -eq 2 ]
@@ -343,7 +347,8 @@ PY
   echo easyeffects >"$FX/pgrep.running"
   run "$BASS" audio mic off
   [ "$status" -eq 0 ]
-  assert_called "easyeffects -l Bass-Neutral"
+  assert_called "easyeffects -l Bass-Mic-Off"
+  ! grep -q 'Bass-Neutral' "$BASS_TEST_LOG"
 }
 
 @test "mic goxlr copies profiles without overwriting and loads on the device" {

@@ -292,3 +292,13 @@ fake_vm() {
     "$BASS_REPO_DIR"/tests/iso/*.sh "$ISO/profiledef.sh" "$ISO/airootfs/root/customize_airootfs.sh" \
     "$ISO/airootfs/usr/local/bin/bass-install"
 }
+
+@test "installer branding carries the same version as os-release" {
+  local v d="$BASS_REPO_DIR/iso/airootfs/etc/calamares/branding/bass/branding.desc"
+  v="$(sed -n 's/^VERSION_ID=//p' "$BASS_REPO_DIR/packages/bass-branding/os-release")"
+  grep -qE "^    version: +$v$" "$d"
+  grep -qE "^    shortVersion: +$v$" "$d"
+  grep -qE "^    versionedName: +Bass $v$" "$d"
+  grep -q "iso_version=\"$v\"" "$BASS_REPO_DIR/iso/profiledef.sh"
+  grep -q "BASS_VERSION=\"$v\"" "$BASS_REPO_DIR/packages/bass-cli/lib/common.sh"
+}

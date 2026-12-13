@@ -172,6 +172,15 @@ class BassClient:
         if rc not in (0, 3):
             raise BassError(f"bass {' '.join(args)} failed (exit {rc})")
 
+    def _do_strict(self, *args: str) -> None:
+        """Like _do, but exit 3 (not available) is an error: for actions whose
+        whole point is to set something up."""
+        rc, _ = self._run([BASS, *args])
+        if rc == 3:
+            raise BassError(f"bass {' '.join(args)}: not available right now")
+        if rc != 0:
+            raise BassError(f"bass {' '.join(args)} failed (exit {rc})")
+
     # -- argv builders for the GUI's own QProcess runs ---------------------
     @staticmethod
     def argv(*args: str) -> list[str]:
@@ -266,7 +275,7 @@ class BassClient:
         return FanStatus(available=False) if rc == 3 else _pick(FanStatus, d)
 
     def set_fan(self, on: bool) -> None:
-        self._do("fan", "on" if on else "off")
+        self._do_strict("fan", "on" if on else "off")
 
     def startup(self) -> list[StartupApp]:
         rc, d = self._json("startup", "list")
@@ -281,13 +290,13 @@ class BassClient:
         self._do("startup", "on" if on else "off", name)
 
     def wallpaper_setup(self) -> None:
-        self._do("wallpaper", "setup")
+        self._do_strict("wallpaper", "setup")
 
     def wallpaper_reset(self) -> None:
         self._do("wallpaper", "reset")
 
     def obs_setup(self) -> None:
-        self._do("obs", "setup")
+        self._do_strict("obs", "setup")
 
     def clean_check(self) -> CleanReport:
         rc, d = self._json("clean", "check")

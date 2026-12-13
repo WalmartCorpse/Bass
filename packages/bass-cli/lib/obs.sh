@@ -27,6 +27,10 @@ _obs_setup() {
   local force="$1" src dst p s kept=0
   src="$(bass_path "$_OBS_SRC")"
   [[ -f "$src/basic.ini" ]] || bass_die 3 "the Bass OBS preset is not installed ($_OBS_SRC)"
+  # OBS writes its profile and scene collection back when it quits.
+  if pgrep -u "$(id -u)" -x obs >/dev/null 2>&1; then
+    bass_die 1 "OBS is running; quit OBS and try again"
+  fi
   dst="$(_obs_dir)"
   p="$dst/basic/profiles/Bass"
   s="$dst/basic/scenes"

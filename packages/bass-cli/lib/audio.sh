@@ -17,7 +17,8 @@
 #           apply <name>   load a Bass-Mic-* EasyEffects input preset (starts
 #                          EasyEffects in service mode if it is not running).
 #                          Apps then pick "Easy Effects Source" as their mic.
-#           off            load Bass-Neutral (EasyEffects passes the mic through)
+#           off            load Bass-Mic-Off (empty input chain; an input-only
+#                          name, so the output effects are left alone)
 #           goxlr <name>   copy Bass mic profiles into GoXLR Utility's folder
 #                          (never overwriting) and load <name> on the GoXLR's
 #                          own DSP (zero CPU, zero latency).
@@ -156,8 +157,8 @@ _audio_mic() {
     list) _audio_mic_list "$json" ;;
     apply) _audio_mic_apply "${2:-}" ;;
     off)
-      _audio_ee_load Bass-Neutral
-      echo "Mic preset: off (Bass-Neutral)"
+      _audio_ee_load Bass-Mic-Off
+      echo "Mic preset: off (Bass-Mic-Off)"
       ;;
     goxlr) _audio_mic_goxlr "${2:-}" ;;
     *)

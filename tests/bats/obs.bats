@@ -96,3 +96,13 @@ ini() { awk -F= -v g="[$2]" -v k="$3" '/^\[/ {s=($0==g)} s && $1==k {print subst
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/obs.sh"
 }
+
+@test "obs setup refuses while OBS runs (it would write its own copy back)" {
+  FX="$(mktemp -d)"
+  export BASS_STUB_FIXTURES="$FX"
+  echo obs >"$FX/pgrep.running"
+  run "$BASS" obs setup
+  [ "$status" -eq 1 ]
+  [ ! -e "$CONF/basic/profiles/Bass" ]
+  rm -rf "$FX"
+}

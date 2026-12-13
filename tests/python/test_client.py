@@ -159,3 +159,12 @@ def test_exit_3_extras_become_unavailable():
     run = fake({("bass", "fan", "status", "--json"): (3, ""), ("bass", "sound", "status", "--json"): (3, "")})
     c = BassClient(run)
     assert c.fan().available is False and c.sound().available is False
+
+
+def test_setup_actions_report_not_available_as_failure():
+    run = fake({("bass", "wallpaper", "setup"): (3, ""), ("bass", "obs", "setup"): (3, "")})
+    c = BassClient(run)
+    with pytest.raises(BassError):
+        c.wallpaper_setup()
+    with pytest.raises(BassError):
+        c.obs_setup()

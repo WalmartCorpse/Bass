@@ -492,7 +492,8 @@ do_clean_pkgcache() {
 }
 
 # clean-orphans: remove packages nothing depends on any more (not explicitly
-# installed). Takes the list from pacman itself at the moment of removal.
+# installed) and their own unneeded dependencies: exactly the list that
+# `bass clean check` showed (pacman -Rnsp of the same orphans).
 do_clean_orphans() {
   local orphans
   orphans="$(pacman -Qdtq 2>/dev/null)" || true

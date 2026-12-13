@@ -17,7 +17,9 @@ setup() {
 printf 'pacman %s\n' "\$*" >>"$BASS_TEST_LOG"
 case "\$1" in
   -Qdtq) [ -e "$BASS_ROOT/no-orphans" ] || printf 'libfoo\nlibbar\n' ;;
-  -Qi) printf 'Name            : libfoo\nInstalled Size  : 2.00 MiB\n\nName            : libbar\nInstalled Size  : 1.00 MiB\n' ;;
+  -Rnsp) printf 'libfoo\nlibbar\nlibdep\n' ;;
+  -Qi) if [ -e "$BASS_ROOT/tiny" ]; then printf 'Installed Size  : 0.00 B\nInstalled Size  : 1536.00 B\nInstalled Size  : 0.00 B\n';
+       else printf 'Name            : libfoo\nInstalled Size  : 2.00 MiB\n\nName            : libbar\nInstalled Size  : 1.00 MiB\n\nName            : libdep\nInstalled Size  : 1.00 MiB\n'; fi ;;
 esac
 exit 0
 SH
@@ -51,7 +53,7 @@ teardown() {
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '[.items[].id] == ["pkgcache","orphans","journal","shadercache"]'
   echo "$output" | jq -e '.items[0].bytes == 1610612736'
-  echo "$output" | jq -e '.items[1].bytes == 3145728 and (.items[1].detail | test("libfoo"))'
+  echo "$output" | jq -e '.items[1].bytes == 4194304 and (.items[1].detail | test("3 unused packages: libfoo libbar libdep"))'
   echo "$output" | jq -e '.items[2].bytes == (1610612736 - 524288000)'
   echo "$output" | jq -e '.items[3].bytes > 0 and (.items[3].detail | test("1 uninstalled"))'
   ! grep -q 'pkexec-direct' "$BASS_TEST_LOG"
@@ -138,4 +140,39 @@ teardown() {
 @test "clean.sh passes shellcheck" {
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/clean.sh"
+}
+
+@test "orphans the prompt lists include their own dependencies (what pacman -Rns removes)" {
+  run "$BASS" clean check --json
+  assert_called "pacman -Rnsp --print-format %n libfoo libbar"
+  echo "$output" | jq -e '.items[1].detail | test("libdep")'
+}
+
+@test "tiny packages (sizes in bytes) still give valid JSON and a named prompt" {
+  touch "$BASS_ROOT/tiny"
+  run "$BASS" clean check --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.items[1].bytes == 1536 and (.items[1].detail | test("libfoo"))'
+  run "$BASS" clean run <<<$'n\nn\nn\nn\n'
+  [[ "$output" == *"Clean orphans (3 unused packages: libfoo libbar libdep"* ]]
+}
+
+@test "non-Steam shortcut shader caches are not called uninstalled games" {
+  mkdir -p "$STEAM/shadercache/3000000000"
+  head -c 4096 /dev/zero >"$STEAM/shadercache/3000000000/x"
+  run "$BASS" clean check --json
+  echo "$output" | jq -e '.items[3].detail | test("of 1 uninstalled")'
+  run "$BASS" clean run --yes shadercache
+  [ -d "$STEAM/shadercache/3000000000" ]
+}
+
+@test "upgrading from 1.0 turns on the monthly reminder once; later upgrades leave it alone" {
+  vercmp() { python3 -c 'import sys; a,b=[tuple(map(int,x.split("-")[0].split("."))) for x in sys.argv[1:]]; print((a>b)-(a<b))' "$1" "$2"; }
+  # shellcheck disable=SC1091
+  . "$SETTINGS/bass-settings.install"
+  post_upgrade 1.1-1 1.0-1
+  assert_called "systemctl --global preset bass-clean-reminder.timer"
+  : >"$BASS_TEST_LOG"
+  post_upgrade 1.2-1 1.1-1
+  ! grep -q preset "$BASS_TEST_LOG"
 }

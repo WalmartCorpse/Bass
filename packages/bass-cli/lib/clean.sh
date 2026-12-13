@@ -29,8 +29,9 @@ _clean_bytes() {
   s="${s%B}"
   s="${s%i}"
   [[ "$s" =~ ^([0-9]+(\.[0-9]+)?)([KMGT]?)$ ]] || { echo 0; return 0; }
-  n="$(numfmt --from=iec "${BASH_REMATCH[1]}${BASH_REMATCH[3]}" 2>/dev/null)" || n=0
-  echo "${n:-0}"
+  n="$(numfmt --from=iec --format=%.0f "${BASH_REMATCH[1]}${BASH_REMATCH[3]}" 2>/dev/null)" || n=0
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  echo "$n"
 }
 
 _clean_human() {
@@ -53,8 +54,15 @@ _clean_pkgcache_scan() {
   printf '%s\t%s\n' "$total" "$n old package downloads"
 }
 
+# _clean_orphans_list: every package `pacman -Rns <orphans>` would remove
+# (the orphans plus their own no-longer-needed dependencies), so the prompt
+# shows exactly what bass-root clean-orphans removes.
 _clean_orphans_list() {
-  pacman -Qdtq 2>/dev/null || true
+  local o
+  o="$(pacman -Qdtq 2>/dev/null)" || true
+  [[ -n "$o" ]] || return 0
+  # shellcheck disable=SC2086
+  pacman -Rnsp --print-format '%n' $o 2>/dev/null || true
 }
 
 _clean_orphans_scan() {
@@ -70,7 +78,7 @@ _clean_orphans_scan() {
     [[ "$line" =~ ^Installed\ Size[[:space:]]*:[[:space:]]*(.*)$ ]] &&
       total=$((total + $(_clean_bytes "${BASH_REMATCH[1]}")))
   done < <(pacman -Qi $list 2>/dev/null)
-  printf '%s\t%s\n' "$total" "$n unused packages: $(head -n 8 <<<"$list" | paste -sd ' ')$( ((n > 8)) && echo " ...")"
+  printf '%s\t%s\n' "$total" "$n unused packages: $(paste -sd ' ' <<<"$list")"
 }
 
 _clean_journal_scan() {
@@ -109,7 +117,10 @@ _clean_stale_shadercaches() {
     for d in "$lib"/shadercache/*/; do
       d="${d%/}"
       id="${d##*/}"
-      [[ -d "$d" && "$id" =~ ^[0-9]+$ ]] || continue
+      # Non-Steam shortcuts have ids >= 2^31 and no appmanifest: not "uninstalled".
+      if [[ ! -d "$d" || ! "$id" =~ ^[0-9]{1,10}$ ]] || ((10#$id >= 2147483648)); then
+        continue
+      fi
       installed=0
       while IFS= read -r l; do
         [[ -f "$l/appmanifest_$id.acf" ]] && { installed=1; break; }
@@ -143,6 +154,8 @@ _clean_check() {
   local json="$1" notify="$2" scan id bytes detail total=0 items="" found=0
   scan="$(_clean_scan_all)"
   while IFS=$'\t' read -r id bytes detail; do
+    [[ "$bytes" =~ ^[0-9]+$ ]] || bytes=0
+    [[ -n "$detail" ]] || detail="could not read"
     total=$((total + bytes))
     [[ "$id" == orphans && "$detail" != "no unused packages" ]] && found=1
     ((bytes > 0)) && found=1
@@ -198,6 +211,8 @@ _clean_run() {
   fi
   scan="$(_clean_scan_all)"
   while IFS=$'\t' read -r -u 3 id bytes detail; do
+    # Never ask about (or clean) an item whose scan did not say what it is.
+    [[ "$bytes" =~ ^[0-9]+$ && -n "$detail" ]] || { echo "  skipped $id (could not read its size)"; continue; }
     if ((${#want[@]})); then
       [[ " ${want[*]} " == *" $id "* ]] || continue
     fi

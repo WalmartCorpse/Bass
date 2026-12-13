@@ -16,3 +16,11 @@ post_install() {
   fi
   sysctl --system >/dev/null 2>&1 || true
 }
+
+post_upgrade() {
+  # Units added after the first install get their preset once, on the upgrade
+  # that brings them. Earlier choices are never redone.
+  if [[ "$(vercmp "${2:-0}" 1.1)" -lt 0 ]]; then
+    systemctl --global preset bass-clean-reminder.timer >/dev/null 2>&1 || true
+  fi
+}
