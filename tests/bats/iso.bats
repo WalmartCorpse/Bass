@@ -342,3 +342,10 @@ assert any("tar -C out -xf out/bass-packages.tar" in s.get("run", "") for s in s
   grep -q "sed -e '/^\\\\\[options\\\\\]/a DisableSandbox' -e '/^CheckSpace/d' /etc/pacman.conf" "$c"
   grep -A1 'CheckSpace/d' "$c" | grep -q -- '--cachedir /opt/bass-offline'
 }
+
+@test "ISO job retries mkarchiso from a clean work dir (CachyOS mirror sync 404s)" {
+  local j="$BASS_REPO_DIR/scripts/ci-iso-job.sh"
+  grep -q 'for try in 1 2 3; do' "$j"
+  grep -A2 'for try in 1 2 3; do' "$j" | grep -q 'rm -rf "$work"'
+  grep -q 'mkarchiso failed 3 times' "$j"
+}

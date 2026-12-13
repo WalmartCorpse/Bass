@@ -52,8 +52,21 @@ for p in bass-meta bass-cli bass-settings bass-branding; do
 done
 
 df -h "$work" "$out" 2>/dev/null || df -h
-mkdir -p "$out" "$work"
-mkarchiso -v -r -w "$work" -o "$out" iso
+mkdir -p "$out"
+# CachyOS mirrors are sometimes briefly out of sync (the database lists a
+# package whose file or .sig is still 404), which fails pacstrap. Try up to
+# 3 times, a few minutes apart, from a clean work dir.
+ok=0
+for try in 1 2 3; do
+  rm -rf "$work" && mkdir -p "$work"
+  if mkarchiso -v -r -w "$work" -o "$out" iso; then
+    ok=1
+    break
+  fi
+  echo "mkarchiso failed (try $try of 3)" >&2
+  ((try < 3)) && sleep "${BASS_MIRROR_RETRY_WAIT:-180}"
+done
+((ok)) || { echo "mkarchiso failed 3 times" >&2; exit 1; }
 
 iso="bass-1.1-x86_64.iso"
 [[ -f "$out/$iso" ]] || { echo "mkarchiso did not produce $out/$iso" >&2; ls -la "$out" >&2; exit 1; }
