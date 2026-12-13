@@ -349,3 +349,11 @@ assert any("tar -C out -xf out/bass-packages.tar" in s.get("run", "") for s in s
   grep -A2 'for try in 1 2 3; do' "$j" | grep -q 'rm -rf "$work"'
   grep -q 'mkarchiso failed 3 times' "$j"
 }
+
+@test "live image is marked up to date at build time and the boot test allows 15 min" {
+  local c="$BASS_REPO_DIR/iso/airootfs/root/customize_airootfs.sh"
+  grep -qx 'ldconfig' "$c"
+  grep -qx 'touch /etc/.updated /var/.updated' "$c"
+  [ "$(tail -n 1 "$c")" = 'touch /etc/.updated /var/.updated' ]
+  grep -q 'default=900' "$BASS_REPO_DIR/tests/iso/qemu_serial.py"
+}

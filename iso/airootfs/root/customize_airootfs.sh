@@ -55,3 +55,11 @@ pacman --config <(sed -e '/^\[options\]/a DisableSandbox' -e '/^CheckSpace/d' /e
 rm -f /opt/bass-offline/*.sig
 rm -rf /etc/pacman.d/gnupg /var/lib/pacman/sync
 ls /opt/bass-offline/*.pkg.tar.zst
+
+# First-boot "update" jobs (ldconfig, journal catalog, ...) run when /usr is
+# newer than /etc/.updated. Every live boot is a first boot, so do the work
+# here once and mark the image up to date (the CI boot test timed out while
+# the live system was still rebuilding the linker cache).
+ldconfig
+journalctl --update-catalog || true
+touch /etc/.updated /var/.updated

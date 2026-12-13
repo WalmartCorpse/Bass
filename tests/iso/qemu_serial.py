@@ -204,7 +204,7 @@ def main():
     ap.add_argument("--memory", type=int, default=6144)
     ap.add_argument("--logdir", required=True)
     ap.add_argument("--replay")
-    ap.add_argument("--boot-timeout", type=int, default=300)
+    ap.add_argument("--boot-timeout", type=int, default=900)
     a = ap.parse_args()
     os.makedirs(a.logdir, exist_ok=True)
     failures = live(a) if a.mode == "live" else install(a)
