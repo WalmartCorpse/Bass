@@ -325,6 +325,6 @@ assert any("tar -C out -xf out/bass-packages.tar" in s.get("run", "") for s in s
   inst="$(grep -n '^pacman -Syu .*--needed .*\bpython\b' "$j" | head -1 | cut -d: -f1)"
   call="$(grep -n '^scripts/ci-cachyos-repos.sh' "$j" | head -1 | cut -d: -f1)"
   [ -n "$inst" ] && [ -n "$call" ] && [ "$inst" -lt "$call" ]
-  # the build job installs python too
-  grep -qE 'pacman -Syu .*\bpython\b' "$BASS_REPO_DIR/scripts/ci-build-job.sh"
+  # the build job installs python too (its package list continues on the next line)
+  grep -A1 'pacman -Syu --noconfirm --needed base-devel' "$BASS_REPO_DIR/scripts/ci-build-job.sh" | grep -qw python
 }
