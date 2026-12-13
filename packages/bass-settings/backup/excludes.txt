@@ -1,0 +1,25 @@
+# Bass backup excludes (restic --exclude-file). Everything under $HOME is
+# backed up except what is listed here. Patterns without a leading slash
+# match at any depth.
+#
+# Never exclude: ~/.config/bass, GoXLR profiles, EasyEffects presets, the
+# Shows folder, or Steam's Proton prefixes (they hold save games for Windows
+# games). Only re-downloadable Steam content is excluded below.
+
+# Caches
+.cache
+.var/app/*/cache
+.local/share/baloo
+
+# Trash
+.local/share/Trash
+
+# Steam game installs and re-downloadable data (not the Proton prefixes)
+.local/share/Steam/steamapps/common
+.local/share/Steam/steamapps/shadercache
+.local/share/Steam/steamapps/downloading
+.local/share/Steam/steamapps/temp
+.local/share/Steam/steamapps/workshop/content
+.local/share/Steam/appcache
+.local/share/Steam/logs
+.local/share/Steam/config/htmlcache

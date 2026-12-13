@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Test stub for restic: logs like the generic stubs, and also records the
+# password command it was given in "$BASS_TEST_LOG.env" (one line per call).
+name="$(basename "$0")"
+args="${*}"
+printf '%s\n' "$name${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+printf '%s\n' "RESTIC_PASSWORD_COMMAND=${RESTIC_PASSWORD_COMMAND:-}" >>"${BASS_TEST_LOG:-/dev/null}.env"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+[ -f "$fxdir/$name" ] && cat "$fxdir/$name"
+if [ -f "$fxdir/$name.rc" ]; then
+  while read -r rc glob; do
+    [ -z "$rc" ] && continue
+    # shellcheck disable=SC2254
+    case "$args" in
+      $glob) exit "$rc" ;;
+    esac
+  done <"$fxdir/$name.rc"
+fi
+exit 0

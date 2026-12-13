@@ -1,0 +1,8 @@
+[Unit]
+Description=Bass weekly backup (restic)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bass backup run
+Nice=19
+IOSchedulingClass=idle

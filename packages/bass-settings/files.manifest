@@ -33,3 +33,6 @@ sysctl/91-bass-net.conf /usr/lib/sysctl.d/91-bass-net.conf 644
 resolved/bass-dns.conf /usr/lib/systemd/resolved.conf.d/bass-dns.conf 644
 udev/70-bass-eee-off.rules /usr/lib/udev/rules.d/70-bass-eee-off.rules 644
 networkmanager/50-bass-eee-off /usr/lib/NetworkManager/dispatcher.d/50-bass-eee-off 755
+backup/excludes.txt /usr/share/bass/backup-excludes.txt 644
+systemd-user/bass-backup.service /usr/lib/systemd/user/bass-backup.service 644
+systemd-user/bass-backup.timer /usr/lib/systemd/user/bass-backup.timer 644
