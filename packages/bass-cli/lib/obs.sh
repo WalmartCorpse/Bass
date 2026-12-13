@@ -13,6 +13,12 @@
 #     GoXLR's broadcast mix, also the streaming track), 2 Game (Line1),
 #     3 Chat (Headphones), 4 Music (Line2), 5 System (Speaker), 6 Mic (Headset =
 #     the GoXLR's hardware-processed Chat Mic).
+#   - Instant replay: a 60 s replay buffer (RecRB). `bass obs replay
+#     start|save|stop` talks to OBS over its built-in websocket on 127.0.0.1
+#     (libexec/bass-obs-ws); setup turns that server on with a random
+#     password, unless the user already configured it. The firewall blocks
+#     it from the network anyway. Bind "bass obs replay save" to a key in
+#     System Settings > Keyboard > Shortcuts > Add New > Command.
 # setup copies it into ~/.config/obs-studio for users that existed before
 # Bass 1.1. It never overwrites an existing Bass profile or scene collection
 # unless --force is given, and never touches the user's other profiles.
@@ -49,11 +55,47 @@ _obs_setup() {
   fi
   # A first OBS start: make Bass the active profile and skip the wizard.
   [[ -f "$dst/user.ini" ]] || cp -- "$src/user.ini" "$dst/user.ini"
+  _obs_websocket_setup "$dst" || echo "bass obs: could not set up the websocket (instant replay save)" >&2
   if ((kept)); then
     echo "OBS: the Bass profile/scenes already exist and were kept (use --force to replace them)."
   else
     echo "OBS: Bass profile and scene collection installed. In OBS pick Profile > Bass and Scene Collection > Bass."
   fi
+}
+
+# _obs_websocket_setup <obs-config-dir>: local websocket for `bass obs replay`.
+# Never replaces a websocket config the user (or OBS) already has.
+_obs_websocket_setup() {
+  local f pw
+  f="$1/plugin_config/obs-websocket/config.json"
+  [[ -f "$f" ]] && return 0
+  mkdir -p "${f%/*}" || return 1
+  pw="$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | head -c 20)"
+  [[ -n "$pw" ]] || return 1
+  (umask 077 && jq -n --arg p "$pw" '{alerts_enabled: false, auth_required: true, first_load: false,
+    server_enabled: true, server_password: $p, server_port: 4455}' >"$f")
+}
+
+_obs_ws() { "${BASS_OBS_WS:-/usr/lib/bass/bass-obs-ws}" "$@"; }
+
+_obs_replay() {
+  local rc=0
+  case "${1:-}" in
+    save)
+      _obs_ws SaveReplayBuffer >/dev/null || rc=$?
+      case $rc in
+        0) echo "Replay saved (last 60 s), in OBS's recording folder." ;;
+        1) bass_die 1 "OBS did not save: start the replay buffer first (bass obs replay start)" ;;
+        *) bass_die 3 "OBS is not running (or its websocket is off: bass obs setup)" ;;
+      esac
+      ;;
+    start | stop)
+      if [[ "$1" == start ]]; then _obs_ws StartReplayBuffer >/dev/null || rc=$?; else _obs_ws StopReplayBuffer >/dev/null || rc=$?; fi
+      ((rc == 0)) || bass_die "$((rc == 1 ? 1 : 3))" "OBS could not $1 the replay buffer"
+      echo "Replay buffer: $1ed"
+      ;;
+    *) echo "Usage: bass obs replay start|save|stop" >&2; return 2 ;;
+  esac
 }
 
 _obs_status() {
@@ -69,19 +111,20 @@ _obs_status() {
 }
 
 bass_obs_main() {
-  local action="" json=0 force=0 a
+  local action="" json=0 force=0 a rest=""
   for a in "$@"; do
     case "$a" in
       --json) json=1 ;;
       --force) force=1 ;;
-      *) [[ -z "$action" ]] && action="$a" ;;
+      *) if [[ -z "$action" ]]; then action="$a"; elif [[ -z "$rest" ]]; then rest="$a"; fi ;;
     esac
   done
   case "$action" in
     setup) _obs_setup "$force" ;;
     status) _obs_status "$json" ;;
+    replay) _obs_replay "${rest:-}" ;;
     *)
-      echo "Usage: bass obs setup [--force] | status [--json]" >&2
+      echo "Usage: bass obs setup [--force] | status [--json] | replay start|save|stop" >&2
       return 2
       ;;
   esac

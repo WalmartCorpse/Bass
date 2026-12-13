@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""bass-obs-ws <request> - send one request to OBS over its built-in
+obs-websocket (protocol v5) on 127.0.0.1, using only the Python standard
+library. Used by `bass obs replay save|start|stop`.
+
+  request: SaveReplayBuffer | StartReplayBuffer | StopReplayBuffer | GetReplayBufferStatus
+Reads the port and password from OBS's own websocket config
+(~/.config/obs-studio/plugin_config/obs-websocket/config.json).
+Exit: 0 ok (prints the response data as JSON), 1 OBS said no, 3 OBS not running
+or the websocket server is off.
+"""
+import base64
+import hashlib
+import json
+import os
+import socket
+import struct
+import sys
+
+ALLOWED = {"SaveReplayBuffer", "StartReplayBuffer", "StopReplayBuffer", "GetReplayBufferStatus"}
+
+
+def conf():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    p = os.environ.get("BASS_ROOT", "") + os.path.join(
+        base, "obs-studio", "plugin_config", "obs-websocket", "config.json")
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def send(sock, text):
+    data = text.encode()
+    head = bytearray([0x81])
+    n = len(data)
+    if n < 126:
+        head.append(0x80 | n)
+    elif n < 65536:
+        head += bytes([0x80 | 126]) + struct.pack(">H", n)
+    else:
+        head += bytes([0x80 | 127]) + struct.pack(">Q", n)
+    mask = os.urandom(4)
+    head += mask
+    sock.sendall(bytes(head) + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+
+def recv_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("closed")
+        buf += chunk
+    return buf
+
+
+def recv(sock):
+    while True:
+        b0, b1 = recv_exact(sock, 2)
+        n = b1 & 0x7F
+        if n == 126:
+            n = struct.unpack(">H", recv_exact(sock, 2))[0]
+        elif n == 127:
+            n = struct.unpack(">Q", recv_exact(sock, 8))[0]
+        payload = recv_exact(sock, n)
+        op = b0 & 0x0F
+        if op == 0x8:
+            raise ConnectionError("closed by OBS")
+        if op == 0x9:  # ping -> pong
+            continue
+        if op in (0x1, 0x2):
+            return json.loads(payload.decode())
+
+
+def main(argv):
+    if len(argv) != 1 or argv[0] not in ALLOWED:
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        c = conf()
+    except (OSError, ValueError):
+        print("bass-obs-ws: OBS's websocket is not set up (run: bass obs setup)", file=sys.stderr)
+        return 3
+    if not c.get("server_enabled", False):
+        print("bass-obs-ws: OBS's websocket server is off", file=sys.stderr)
+        return 3
+    port = int(c.get("server_port", 4455))
+    try:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+    except OSError:
+        print("bass-obs-ws: OBS is not running", file=sys.stderr)
+        return 3
+    with sock:
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall((
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: obswebsocket.json\r\n\r\n"
+            % (port, key)).encode())
+        resp = b""
+        while b"\r\n\r\n" not in resp:
+            chunk = sock.recv(1024)
+            if not chunk:
+                return 3
+            resp += chunk
+        if b" 101 " not in resp.split(b"\r\n", 1)[0]:
+            print("bass-obs-ws: OBS refused the connection", file=sys.stderr)
+            return 3
+        hello = recv(sock)
+        ident = {"rpcVersion": 1}
+        auth = hello.get("d", {}).get("authentication")
+        if auth:
+            pw = c.get("server_password", "")
+            secret = base64.b64encode(hashlib.sha256((pw + auth["salt"]).encode()).digest()).decode()
+            ident["authentication"] = base64.b64encode(
+                hashlib.sha256((secret + auth["challenge"]).encode()).digest()).decode()
+        send(sock, json.dumps({"op": 1, "d": ident}))
+        if recv(sock).get("op") != 2:
+            print("bass-obs-ws: OBS did not accept the password", file=sys.stderr)
+            return 1
+        send(sock, json.dumps({"op": 6, "d": {"requestType": argv[0], "requestId": "bass"}}))
+        while True:
+            m = recv(sock)
+            if m.get("op") == 7:
+                st = m["d"].get("requestStatus", {})
+                if st.get("result"):
+                    print(json.dumps(m["d"].get("responseData") or {}))
+                    return 0
+                print("bass-obs-ws: OBS: %s" % (st.get("comment") or st.get("code")), file=sys.stderr)
+                return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

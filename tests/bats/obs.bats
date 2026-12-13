@@ -106,3 +106,59 @@ ini() { awk -F= -v g="[$2]" -v k="$3" '/^\[/ {s=($0==g)} s && $1==k {print subst
   [ ! -e "$CONF/basic/profiles/Bass" ]
   rm -rf "$FX"
 }
+
+@test "OBS profile keeps a 60 s replay buffer" {
+  [ "$(ini "$OBS/basic.ini" AdvOut RecRB)" = true ]
+  [ "$(ini "$OBS/basic.ini" AdvOut RecRBTime)" = 60 ]
+}
+
+@test "obs setup turns on OBS's local websocket with a random password, once" {
+  run "$BASS" obs setup
+  local w="$CONF/plugin_config/obs-websocket/config.json"
+  jq -e '.server_enabled and .auth_required and (.server_password | length) >= 16 and .server_port == 4455' "$w"
+  [ "$(stat -c %a "$w")" = 600 ]
+  cp "$w" "$BASS_ROOT/before"
+  run "$BASS" obs setup --force
+  cmp "$BASS_ROOT/before" "$w"
+}
+
+ws_mock() { # ws_mock <port> [fail]
+  local log="$BASS_ROOT/ws.log"
+  python3 "$BASS_REPO_DIR/tests/bats/obsws_mock.py" "$1" "$(jq -r .server_password "$CONF/plugin_config/obs-websocket/config.json")" "$log" ${2:+fail} &
+  MOCK=$!
+  for _ in $(seq 50); do [ -e "$log.ready" ] && break; sleep 0.1; done
+}
+
+@test "obs replay save asks OBS over the websocket with the right password" {
+  run "$BASS" obs setup
+  local port=$((20000 + RANDOM % 20000))
+  jq --argjson p "$port" '.server_port = $p' "$CONF/plugin_config/obs-websocket/config.json" >"$BASS_ROOT/c" &&
+    cat "$BASS_ROOT/c" >"$CONF/plugin_config/obs-websocket/config.json"
+  ws_mock "$port"
+  BASS_OBS_WS="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-obs-ws" run "$BASS" obs replay save
+  wait "$MOCK" || true
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BASS_ROOT/ws.log")" = SaveReplayBuffer ]
+}
+
+@test "obs replay save when the buffer is not running says how to start it (exit 1)" {
+  run "$BASS" obs setup
+  local port=$((20000 + RANDOM % 20000))
+  jq --argjson p "$port" '.server_port = $p' "$CONF/plugin_config/obs-websocket/config.json" >"$BASS_ROOT/c" &&
+    cat "$BASS_ROOT/c" >"$CONF/plugin_config/obs-websocket/config.json"
+  ws_mock "$port" fail
+  BASS_OBS_WS="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-obs-ws" run "$BASS" obs replay save
+  wait "$MOCK" || true
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"bass obs replay start"* ]]
+}
+
+@test "obs replay with OBS closed exits 3" {
+  run "$BASS" obs setup
+  jq '.server_port = 1' "$CONF/plugin_config/obs-websocket/config.json" >"$BASS_ROOT/c" &&
+    cat "$BASS_ROOT/c" >"$CONF/plugin_config/obs-websocket/config.json"
+  BASS_OBS_WS="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-obs-ws" run "$BASS" obs replay save
+  [ "$status" -eq 3 ]
+  run "$BASS" obs replay rewind
+  [ "$status" -eq 2 ]
+}
