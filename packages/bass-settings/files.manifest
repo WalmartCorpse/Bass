@@ -2,3 +2,12 @@
 # Every file under bass-settings (except PKGBUILD and this manifest) must be
 # listed; tests/bats/snapshot.bats checks it. Later tasks only append lines.
 snapper/root /etc/snapper/configs/root 644
+sysctl/90-bass-hardening.conf /usr/lib/sysctl.d/90-bass-hardening.conf 644
+firewalld/zones/bass.xml /usr/lib/firewalld/zones/bass.xml 644
+kernel-cmdline/bass-lsm.conf /usr/share/bass/limine/bass-lsm.conf 644
+paru/paru.conf /etc/skel/.config/paru/paru.conf 644
+zen/policies.json /usr/share/bass/zen/policies.json 644
+systemd/81-bass-settings.preset /usr/lib/systemd/system-preset/81-bass-settings.preset 644
+systemd/81-bass-settings-user.preset /usr/lib/systemd/user-preset/81-bass-settings.preset 644
+systemd/bass-update-reminder.service /usr/lib/systemd/user/bass-update-reminder.service 644
+systemd/bass-update-reminder.timer /usr/lib/systemd/user/bass-update-reminder.timer 644

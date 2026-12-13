@@ -1,0 +1,6 @@
+[Unit]
+Description=Weekly reminder to install system updates
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/notify-send --app-name=Bass --icon=system-software-update "Time for system updates" "Open Discover, or run paru in a terminal. Bass takes a snapshot first, so you can undo an update that goes wrong."

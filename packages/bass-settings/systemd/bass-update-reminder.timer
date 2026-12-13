@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly reminder to install system updates
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

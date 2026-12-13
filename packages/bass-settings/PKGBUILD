@@ -2,11 +2,12 @@
 pkgname=bass-settings
 pkgver=1.0
 pkgrel=1
-pkgdesc='Bass system configuration files (snapper, ...)'
+pkgdesc='Bass system configuration files (snapper, security, ...)'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
 license=('GPL-3.0-or-later')
-depends=('snapper' 'snap-pac')
+depends=('snapper' 'snap-pac' 'firewalld' 'apparmor' 'sbctl' 'libnotify' 'jq')
+install=bass-settings.install
 source=()
 
 # Files are installed from files.manifest:

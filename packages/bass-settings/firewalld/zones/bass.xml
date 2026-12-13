@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Bass firewall zone: drop all inbound traffic except Steam Remote Play and
+  Steam LAN game transfer. Outbound traffic and replies to it are unaffected
+  (connection tracking). Made the default zone by bass-settings.install.
+  Steam ports (from firewalld's own service definitions): streaming
+  27031-27036/udp and 27036-27037/tcp, LAN transfer 27040/tcp. The services
+  are referenced by name so firewalld keeps the port lists current.
+  Discord needs no inbound ports. Show Mode (MA3 networking) opens its own
+  ports at runtime, not here.
+-->
+<zone target="DROP">
+  <short>Bass</short>
+  <description>Drops all incoming connections except Steam Remote Play and Steam LAN game transfer.</description>
+  <service name="steam-streaming"/>
+  <service name="steam-lan-transfer"/>
+</zone>

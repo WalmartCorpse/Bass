@@ -1,9 +1,9 @@
 #compdef bass
 # zsh completion for bass: module, then action. Extend the tables as modules land.
 local -a modules
-modules=(version)
+modules=(version security)
 local -A actions
-actions=()
+actions=(security "status secureboot-setup")
 
 if (( CURRENT == 2 )); then
   _describe -t modules 'bass module' modules

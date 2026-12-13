@@ -30,6 +30,8 @@ BASS_ROOT_ACTIONS=(
   boost-off
   boost-reset
   snapshot-create
+  secureboot-setup
+  kernel-lsm
 )
 
 if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
@@ -125,11 +127,110 @@ do_snapshot_create() {
   snapper -c root create --description "$d"
 }
 
+# --- security set -----------------------------------------------------------
+
+# _limine_set <KEY> <value>: make /etc/default/limine contain exactly one
+# active `KEY=value` line (replace in place, else append). The file is created
+# if absent; that is safe for these keys (it is only KERNEL_CMDLINE that must
+# never be set alone, see do_kernel_lsm).
+_limine_set() {
+  local f tmp line found=0
+  f="$(bass_path /etc/default/limine)"
+  mkdir -p "${f%/*}"
+  [[ -f "$f" ]] || : >"$f"
+  tmp="$(mktemp "${f}.XXXXXX")" || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == "$1="* ]]; then
+      ((found)) || printf '%s=%s\n' "$1" "$2" >>"$tmp"
+      found=1
+    else
+      printf '%s\n' "$line" >>"$tmp"
+    fi
+  done <"$f"
+  ((found)) || printf '%s=%s\n' "$1" "$2" >>"$tmp"
+  cat "$tmp" >"$f" && rm -f "$tmp"
+}
+
+# secureboot-setup: Secure Boot on Limine.
+# Sources: CachyOS wiki "Secure Boot Setup" (Limine section) and CachyOS forum
+# "Limine and Secure Boot Step-by-step instructions?" (thread 32468) and
+# "Secure boot not working with limine ..." (thread 26442).
+#  - sbctl owns the keys; Microsoft's keys are enrolled with `-m` (RTX 4070
+#    option ROM). Not --firmware-builtin: the CachyOS wiki says it causes
+#    duplicate entries / a Secure Boot violation on some Gigabyte boards.
+#  - Limine (>= 11.2) verifies every path in limine.conf by BLAKE2 hash, so
+#    kernels and initramfs images (snapshot ones too) are NOT signed with
+#    sbctl; signing them would break the hashes. Only the Limine EFI binary
+#    is signed, and the hash of limine.conf is enrolled into it.
+#    `limine-enroll-config` does both (it calls sbctl internally).
+#  - ENABLE_ENROLL_LIMINE_CONFIG=yes makes limine-entry-tool re-enroll after
+#    every config change. limine-snapper-sync rewrites limine.conf for each
+#    snapshot, so it must reset and re-enroll around its save:
+#    COMMANDS_BEFORE_SAVE=limine-reset-enroll, COMMANDS_AFTER_SAVE=limine-enroll-config.
+do_secureboot_setup() {
+  local st
+  st="$(sbctl status --json 2>/dev/null)" || st=""
+  if ! jq -e '.setup_mode == true' <<<"$st" >/dev/null 2>&1; then
+    echo "bass-root: the firmware is not in Setup Mode; clear the Secure Boot keys in the firmware settings first" >&2
+    exit 3
+  fi
+  if ! jq -e '.installed == true' <<<"$st" >/dev/null 2>&1; then
+    sbctl create-keys || exit 1
+  fi
+  sbctl enroll-keys -m || exit 1
+  _limine_set ENABLE_ENROLL_LIMINE_CONFIG yes || exit 1
+  _limine_set COMMANDS_BEFORE_SAVE '"limine-reset-enroll"' || exit 1
+  _limine_set COMMANDS_AFTER_SAVE '"limine-enroll-config"' || exit 1
+  limine-enroll-config || exit 1
+  limine-update || exit 1
+}
+
+# kernel-lsm: add lsm=landlock,lockdown,yama,integrity,apparmor,bpf to the
+# Limine kernel command line without losing the existing parameters.
+# limine-entry-tool reads /etc/default/limine; KERNEL_CMDLINE[default]+="..."
+# appends. If KERNEL_CMDLINE is set in that file the tool no longer falls back
+# to /etc/kernel/cmdline or /proc/cmdline (CachyOS forum, "Adding kernel
+# parameters to Limine"), so adding only our line would drop root=. Therefore:
+# append only after an existing KERNEL_CMDLINE[default] assignment; if there is
+# none, seed one from /etc/kernel/cmdline; if neither exists, refuse (exit 3).
+do_kernel_lsm() {
+  local f snip cmdline ck="" line
+  f="$(bass_path /etc/default/limine)"
+  snip="$(bass_path /usr/share/bass/limine/bass-lsm.conf)"
+  [[ -f "$snip" ]] || { echo "bass-root: $snip is missing" >&2; exit 1; }
+  if [[ -f "$f" ]] && grep -q 'lsm=landlock,lockdown,yama,integrity,apparmor,bpf' "$f"; then
+    return 0
+  fi
+  if [[ ! -f "$f" ]] || ! grep -q '^KERNEL_CMDLINE\[default\]' "$f"; then
+    ck="$(bass_path /etc/kernel/cmdline)"
+    if [[ ! -s "$ck" ]]; then
+      echo "bass-root: no kernel command line is set in /etc/default/limine or /etc/kernel/cmdline; refusing to create one that would replace the running parameters" >&2
+      exit 3
+    fi
+    IFS= read -r cmdline <"$ck"
+    if [[ "$cmdline" == *[\"\$\`]* ]]; then
+      echo "bass-root: /etc/kernel/cmdline has characters I will not copy" >&2
+      exit 1
+    fi
+    mkdir -p "${f%/*}"
+    printf 'KERNEL_CMDLINE[default]="%s"\n' "$cmdline" >>"$f"
+  fi
+  {
+    echo "# Bass: LSM list (AppArmor active)"
+    while IFS= read -r line; do
+      [[ -z "$line" || "$line" == \#* ]] || printf '%s\n' "$line"
+    done <"$snip"
+  } >>"$f"
+  limine-update || exit 1
+}
+
 case "$action" in
   noop) exit 0 ;;
   boost-on) do_boost_on; exit 0 ;;
   boost-off) do_boost_off; exit 0 ;;
   boost-reset) do_boost_reset; exit 0 ;;
   snapshot-create) do_snapshot_create "$@"; exit $? ;;
+  secureboot-setup) do_secureboot_setup; exit 0 ;;
+  kernel-lsm) do_kernel_lsm; exit 0 ;;
 esac
 exit 2
