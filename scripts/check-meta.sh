@@ -9,7 +9,7 @@ required=(
   cachyos-settings   linux-cachyos linux-cachyos-nvidia-open nvidia-utils lib32-nvidia-utils
   plasma-meta sddm konsole yakuake zsh dolphin ark steam vesktop wine-staging winetricks
   proton-ge-custom protonup-qt mangohud gamemode gamescope easyeffects obs-studio
-  goxlr-utility goxlr-utility-ui grimoire-bin snapper snap-pac
+  goxlr-utility goxlr-utility-ui grimoire-bin snapper snap-pac wallpaper-engine-kde-plugin-git
   limine limine-snapper-sync sbctl firewalld apparmor restic flatpak paru
   linux-firmware bluez bluez-utils joycond-git steam-devices qrencode pyside6
   bass-cli bass-settings bass-branding bass-controlcenter bass-welcome

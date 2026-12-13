@@ -23,6 +23,8 @@ depends=(
   'mangohud' 'gamemode' 'gamescope'
   # streaming / recording (Bass OBS preset: bass obs setup)
   'obs-studio'
+  # Wallpaper Engine on the KDE desktop (bass wallpaper setup|reset)
+  'wallpaper-engine-kde-plugin-git'
   # audio + GoXLR
   'easyeffects' 'goxlr-utility' 'goxlr-utility-ui'
   # games / mods (curseforge-bin is an optdepends, see below)
