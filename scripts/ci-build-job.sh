@@ -28,9 +28,9 @@ grep -A1 '^\[multilib\]' /etc/pacman.conf
 # A mirror can be briefly out of sync (404 on one package): refresh the
 # databases forcibly and retry once.
 pacman -Syu --noconfirm --needed base-devel git sudo gnupg file \
-  bats jq python python-pytest python-yaml python-pillow imagemagick shellcheck ||
+  bats jq python python-pytest python-yaml python-pillow python-numpy nodejs imagemagick shellcheck ||
   { pacman -Syy && pacman -Syu --noconfirm --needed base-devel git sudo gnupg file \
-    bats jq python python-pytest python-yaml python-pillow imagemagick shellcheck; }
+    bats jq python python-pytest python-yaml python-pillow python-numpy nodejs imagemagick shellcheck; }
 
 # CachyOS x86-64-v3 repos; method and file-name resolution in the script
 scripts/ci-cachyos-repos.sh
