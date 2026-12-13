@@ -111,7 +111,7 @@ Install the games in Steam first. Steam's native Linux client is already install
 - [ ] **D1b. One DirectX 12 game runs.** Same pass condition.
 - [ ] **D1c. Deadlock runs with Grimoire mods.** Open Grimoire, install a mod, start Deadlock. Pass: the game starts and the mod shows in-game. (No game files are changed by Bass.)
 - [ ] **D1d. Minecraft via CurseForge.**
-  Note: **CurseForge is not preinstalled in 1.0.** The package has an upstream checksum problem that we won't bypass. Use CurseForge's official Linux AppImage for now (download it from CurseForge's own site and make it executable).
+  Note: **CurseForge is not preinstalled.** Upstream only offers an always-changing download that can't be checked, so Bass uses CurseForge's official Linux AppImage (steps in `docs/INSTALL.md`).
   Pass: the AppImage opens and you can launch a Minecraft instance. Record the result either way.
 - [ ] **D1e. Controller pairs on demand.** (Bluetooth is enabled at boot; `joycond` is deliberately not.)
   1. Click the Bluetooth icon in the KDE tray (the applet). Bluetooth is already running (`systemctl is-enabled bluetooth` says enabled).
@@ -269,6 +269,18 @@ Do this once the backup drive arrives.
 - [ ] **D9b. Do it twice,** once from idle and once with a game running in the background.
 
 ---
+
+### D10. Bass 1.1 extras
+
+- [ ] **D10a. Wallpaper Engine.** `bass wallpaper setup`, pick a video and a scene wallpaper on each monitor. Pass: they play; start a fullscreen game and `bass boost on`: the wallpaper pauses (GPU use drops). `bass wallpaper reset` brings back the Bass image.
+- [ ] **D10b. OBS.** Open OBS, Profile **Bass**. Record 30 s of a game with Discord and music playing. Pass: encoder is NVENC, no FPS loss you can feel, the .mkv has 6 audio tracks (check in a video player or `ffprobe`), each with the right GoXLR channel.
+- [ ] **D10c. Fans.** `bass fan on`, then `sensors`. Pass: an `it8688` section with fan speeds shows; CoolerControl lists the motherboard fans and the GPU. Make a curve and hear it change. `bass fan off`: fans go back to the BIOS curve. Record if it87 fails to load (photo of `sudo dmesg | grep it87`).
+- [ ] **D10d. Boot sound and sounds.** Reboot: the bass hit plays once at the desktop. Log out and in: no sound. Plug in a USB stick: a "device added" sound. `bass sound boot off`, reboot: silence.
+- [ ] **D10e. Webcam.** Cameractrls: lock exposure and white balance, save preset 1, turn on *Start with Systemd*, unplug and replug the webcam. Pass: the settings come back.
+- [ ] **D10f. Mic options.** `bass audio mic goxlr Bass-Voice`: GoXLR Utility shows the profile and the mic sounds right. `bass audio mic apply Bass-Mic-Clean`, pick **Easy Effects Source** in Discord: background noise is gone. `bass audio mic off`.
+- [ ] **D10g. Discord game status.** Quit Vesktop, `bass discord on`, start Vesktop and a Proton game. Pass: Discord shows "Playing ...".
+- [ ] **D10h. Startup apps.** `bass startup on steam`, log out and in. Pass: Steam is in the tray, no window. `bass startup off steam`.
+- [ ] **D10i. Cleanup asks first.** `bass clean check`, then `bass clean run` and answer **n** to everything. Pass: nothing was deleted (`bass clean check` shows the same numbers).
 
 ## E. Safety checks
 
