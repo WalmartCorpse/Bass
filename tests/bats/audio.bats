@@ -228,8 +228,9 @@ M
     done
 }
 
-@test "OBS Line4 capture is deferred to 1.1 and documented" {
+@test "OBS captures Line4 from its own preset, not via a routing rule" {
   grep -qi 'OBS' "$RT"
+  grep -q 'Line4' "$SETTINGS/obs/Bass.json"
   grep -q 'Line4' "$RT"
   not_grep -q 'target.object = "alsa_input[^"]*Line4' "$RT"
 }

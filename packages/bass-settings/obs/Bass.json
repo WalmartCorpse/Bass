@@ -1,0 +1,260 @@
+{
+  "name": "Bass",
+  "current_scene": "Bass",
+  "current_program_scene": "Bass",
+  "scene_order": [
+    {
+      "name": "Bass"
+    }
+  ],
+  "sources": [
+    {
+      "name": "Bass",
+      "id": "scene",
+      "versioned_id": "scene",
+      "settings": {
+        "id_counter": 7,
+        "custom_size": false,
+        "items": [
+          {
+            "name": "Screen",
+            "visible": true,
+            "locked": false,
+            "id": 1,
+            "pos": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "scale": {
+              "x": 1.0,
+              "y": 1.0
+            },
+            "align": 5,
+            "bounds_type": 2,
+            "bounds": {
+              "x": 2560.0,
+              "y": 1080.0
+            },
+            "bounds_align": 0
+          },
+          {
+            "name": "GoXLR Stream Mix",
+            "visible": true,
+            "locked": false,
+            "id": 2,
+            "pos": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "scale": {
+              "x": 1.0,
+              "y": 1.0
+            },
+            "align": 5,
+            "bounds_type": 0,
+            "bounds": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "bounds_align": 0
+          },
+          {
+            "name": "GoXLR Game",
+            "visible": true,
+            "locked": false,
+            "id": 3,
+            "pos": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "scale": {
+              "x": 1.0,
+              "y": 1.0
+            },
+            "align": 5,
+            "bounds_type": 0,
+            "bounds": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "bounds_align": 0
+          },
+          {
+            "name": "GoXLR Chat",
+            "visible": true,
+            "locked": false,
+            "id": 4,
+            "pos": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "scale": {
+              "x": 1.0,
+              "y": 1.0
+            },
+            "align": 5,
+            "bounds_type": 0,
+            "bounds": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "bounds_align": 0
+          },
+          {
+            "name": "GoXLR Music",
+            "visible": true,
+            "locked": false,
+            "id": 5,
+            "pos": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "scale": {
+              "x": 1.0,
+              "y": 1.0
+            },
+            "align": 5,
+            "bounds_type": 0,
+            "bounds": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "bounds_align": 0
+          },
+          {
+            "name": "GoXLR System",
+            "visible": true,
+            "locked": false,
+            "id": 6,
+            "pos": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "scale": {
+              "x": 1.0,
+              "y": 1.0
+            },
+            "align": 5,
+            "bounds_type": 0,
+            "bounds": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "bounds_align": 0
+          },
+          {
+            "name": "GoXLR Mic",
+            "visible": true,
+            "locked": false,
+            "id": 7,
+            "pos": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "scale": {
+              "x": 1.0,
+              "y": 1.0
+            },
+            "align": 5,
+            "bounds_type": 0,
+            "bounds": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "bounds_align": 0
+          }
+        ]
+      },
+      "mixers": 0
+    },
+    {
+      "name": "Screen",
+      "id": "pipewire-screen-capture-source",
+      "versioned_id": "pipewire-screen-capture-source",
+      "settings": {
+        "ShowCursor": true
+      },
+      "mixers": 0
+    },
+    {
+      "name": "GoXLR Stream Mix",
+      "id": "pulse_input_capture",
+      "versioned_id": "pulse_input_capture",
+      "settings": {
+        "device_id": "alsa_input.usb-TC-Helicon_GoXLRMini-00.HiFi__Line4__source"
+      },
+      "mixers": 1,
+      "volume": 1.0,
+      "muted": false,
+      "monitoring_type": 0
+    },
+    {
+      "name": "GoXLR Game",
+      "id": "pulse_output_capture",
+      "versioned_id": "pulse_output_capture",
+      "settings": {
+        "device_id": "alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Line1__sink.monitor"
+      },
+      "mixers": 2,
+      "volume": 1.0,
+      "muted": false,
+      "monitoring_type": 0
+    },
+    {
+      "name": "GoXLR Chat",
+      "id": "pulse_output_capture",
+      "versioned_id": "pulse_output_capture",
+      "settings": {
+        "device_id": "alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Headphones__sink.monitor"
+      },
+      "mixers": 4,
+      "volume": 1.0,
+      "muted": false,
+      "monitoring_type": 0
+    },
+    {
+      "name": "GoXLR Music",
+      "id": "pulse_output_capture",
+      "versioned_id": "pulse_output_capture",
+      "settings": {
+        "device_id": "alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Line2__sink.monitor"
+      },
+      "mixers": 8,
+      "volume": 1.0,
+      "muted": false,
+      "monitoring_type": 0
+    },
+    {
+      "name": "GoXLR System",
+      "id": "pulse_output_capture",
+      "versioned_id": "pulse_output_capture",
+      "settings": {
+        "device_id": "alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__Speaker__sink.monitor"
+      },
+      "mixers": 16,
+      "volume": 1.0,
+      "muted": false,
+      "monitoring_type": 0
+    },
+    {
+      "name": "GoXLR Mic",
+      "id": "pulse_input_capture",
+      "versioned_id": "pulse_input_capture",
+      "settings": {
+        "device_id": "alsa_input.usb-TC-Helicon_GoXLRMini-00.HiFi__Headset__source"
+      },
+      "mixers": 32,
+      "volume": 1.0,
+      "muted": false,
+      "monitoring_type": 0
+    }
+  ],
+  "groups": [],
+  "transitions": [],
+  "current_transition": "Fade",
+  "transition_duration": 300,
+  "quick_transitions": [],
+  "saved_projectors": [],
+  "preview_locked": false,
+  "scaling_enabled": false
+}

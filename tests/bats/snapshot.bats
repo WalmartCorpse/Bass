@@ -109,7 +109,7 @@ teardown() { teardown_bass_env; }
     [[ "$mode" =~ ^[0-7]{3,4}$ ]] || { echo "bad mode: $mode" >&2; exit 1; }
     [ -f "$SETTINGS/$src" ] || { echo "missing source: $src" >&2; exit 1; }
     echo "$src"
-  done | LC_ALL=C sort)"
+  done | LC_ALL=C sort -u)"
   actual="$(cd "$SETTINGS" && find . -type f ! -name PKGBUILD ! -name files.manifest ! -name bass-settings.install | sed 's|^\./||' | LC_ALL=C sort)"
   [ "$listed" = "$actual" ]
 }

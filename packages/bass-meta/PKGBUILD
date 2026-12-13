@@ -21,6 +21,8 @@ depends=(
   # gaming
   'steam' 'vesktop' 'wine-staging' 'winetricks' 'proton-ge-custom' 'protonup-qt'
   'mangohud' 'gamemode' 'gamescope'
+  # streaming / recording (Bass OBS preset: bass obs setup)
+  'obs-studio'
   # audio + GoXLR
   'easyeffects' 'goxlr-utility' 'goxlr-utility-ui'
   # games / mods (curseforge-bin is an optdepends, see below)

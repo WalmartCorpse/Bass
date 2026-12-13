@@ -45,3 +45,13 @@ easyeffects/input/Bass-Mic-Broadcast.json /usr/share/easyeffects/input/Bass-Mic-
 goxlr/mic-profiles/Bass-Natural.goxlrMicProfile /usr/share/bass/goxlr/mic-profiles/Bass-Natural.goxlrMicProfile 644
 goxlr/mic-profiles/Bass-Voice.goxlrMicProfile /usr/share/bass/goxlr/mic-profiles/Bass-Voice.goxlrMicProfile 644
 goxlr/mic-profiles/Bass-Broadcast.goxlrMicProfile /usr/share/bass/goxlr/mic-profiles/Bass-Broadcast.goxlrMicProfile 644
+obs/user.ini /usr/share/bass/obs/user.ini 644
+obs/basic.ini /usr/share/bass/obs/basic.ini 644
+obs/recordEncoder.json /usr/share/bass/obs/recordEncoder.json 644
+obs/streamEncoder.json /usr/share/bass/obs/streamEncoder.json 644
+obs/Bass.json /usr/share/bass/obs/Bass.json 644
+obs/user.ini /etc/skel/.config/obs-studio/user.ini 644
+obs/basic.ini /etc/skel/.config/obs-studio/basic/profiles/Bass/basic.ini 644
+obs/recordEncoder.json /etc/skel/.config/obs-studio/basic/profiles/Bass/recordEncoder.json 644
+obs/streamEncoder.json /etc/skel/.config/obs-studio/basic/profiles/Bass/streamEncoder.json 644
+obs/Bass.json /etc/skel/.config/obs-studio/basic/scenes/Bass.json 644
