@@ -43,6 +43,9 @@ _bass_json_str() {
 # JSON numbers are emitted raw; everything else is a quoted, escaped string.
 bass_json() {
   local out="{" first=1 k v
+  if (($# % 2)); then
+    bass_die 2 "bass_json: odd number of arguments"
+  fi
   while (($# >= 2)); do
     k="$1"
     v="$2"
@@ -65,9 +68,16 @@ bass_root() {
   "${BASS_PKEXEC:-pkexec}" /usr/lib/bass/bass-root "$@"
 }
 
+# State lives in /run/bass, which is root-owned (tmpfiles.d). The user-side
+# bass only reads it; bass_state_set is for use inside bass-root actions.
+_bass_state_name() {
+  [[ "$1" =~ ^[a-z0-9-]+$ ]] || bass_die 2 "invalid state name: $1"
+}
+
 # bass_state_get <name>: print state value (empty if unset); always succeeds.
 bass_state_get() {
   local f
+  _bass_state_name "$1"
   f="$(bass_path /run/bass)/$1"
   if [[ -f "$f" ]]; then
     cat "$f"
@@ -75,9 +85,10 @@ bass_state_get() {
   return 0
 }
 
-# bass_state_set <name> <value>
+# bass_state_set <name> <value>  (call only from bass-root actions)
 bass_state_set() {
   local d
+  _bass_state_name "$1"
   d="$(bass_path /run/bass)"
   mkdir -p "$d" && printf '%s\n' "$2" >"$d/$1"
 }

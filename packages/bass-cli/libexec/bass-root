@@ -7,6 +7,9 @@
 # only set by the test harness (a tmpdir standing in for /); in production
 # it is never set, and pkexec strips the caller's environment anyway.
 set -u
+umask 022
+PATH=/usr/bin:/usr/sbin
+export PATH
 
 BASS_ROOT_ACTIONS=(
   noop

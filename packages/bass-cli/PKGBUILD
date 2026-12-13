@@ -21,4 +21,8 @@ package() {
     "$pkgdir/usr/share/polkit-1/actions/org.bass.root.policy"
   install -Dm644 "$src/completion/_bass" \
     "$pkgdir/usr/share/zsh/site-functions/_bass"
+  install -Dm644 "$src/polkit/49-bass.rules" \
+    "$pkgdir/usr/share/polkit-1/rules.d/49-bass.rules"
+  install -Dm644 "$src/tmpfiles/bass.conf" \
+    "$pkgdir/usr/lib/tmpfiles.d/bass.conf"
 }

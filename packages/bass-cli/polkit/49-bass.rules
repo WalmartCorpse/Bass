@@ -1,0 +1,9 @@
+// Bass: local, active users in group wheel may run bass-root without a password.
+// Everyone else falls back to the policy default (auth_admin).
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.bass.root" &&
+        subject.local && subject.active && subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

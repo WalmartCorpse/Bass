@@ -71,6 +71,24 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   [ -f "$BASS_ROOT/run/bass/boost" ]
 }
 
+@test "bass_state names are validated" {
+  run bash -c '. "$BASS_LIB/common.sh"; bass_state_set ../x 1'
+  [ "$status" -eq 2 ]
+  run bash -c '. "$BASS_LIB/common.sh"; bass_state_get ../x'
+  [ "$status" -eq 2 ]
+  [ ! -e "$BASS_ROOT/x" ]
+}
+
+@test "bass_json with odd args exits 2" {
+  run bash -c '. "$BASS_LIB/common.sh"; bass_json a 1 b'
+  [ "$status" -eq 2 ]
+}
+
+@test "bass-root pins PATH and umask" {
+  grep -q '^PATH=/usr/bin:/usr/sbin' "$ROOTHELPER"
+  grep -q '^umask 022' "$ROOTHELPER"
+}
+
 @test "bass_state_get of missing state is empty and succeeds" {
   run bash -c '. "$BASS_LIB/common.sh"; bass_state_get nothing'
   [ "$status" -eq 0 ]
@@ -123,7 +141,6 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   assert_called "systemctl status x"
   pkexec a b
   assert_called "pkexec a b"
-  /bin/true
   powerprofilesctl get >/dev/null
   assert_called "powerprofilesctl get"
   journalctl -b >/dev/null
@@ -143,6 +160,18 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   BASS_STUB_FIXTURES="$BASS_TEST_LOG.fx" run powerprofilesctl get
   [ "$output" = "performance" ]
   rm -rf "$BASS_TEST_LOG.fx"
+}
+
+@test "polkit rule restricts yes to local active wheel; tmpfiles and PKGBUILD ship them" {
+  d="$BASS_REPO_DIR/packages/bass-cli"
+  grep -q 'org.bass.root' "$d/polkit/49-bass.rules"
+  grep -q 'subject.local' "$d/polkit/49-bass.rules"
+  grep -q 'subject.active' "$d/polkit/49-bass.rules"
+  grep -q 'isInGroup("wheel")' "$d/polkit/49-bass.rules"
+  grep -q '<allow_active>auth_admin</allow_active>' "$d/polkit/org.bass.root.policy"
+  grep -qx 'd /run/bass 0755 root root -' "$d/tmpfiles/bass.conf"
+  grep -q 'rules.d/49-bass.rules' "$d/PKGBUILD"
+  grep -q 'tmpfiles.d/bass.conf' "$d/PKGBUILD"
 }
 
 @test "zsh completion and polkit policy are well formed" {
