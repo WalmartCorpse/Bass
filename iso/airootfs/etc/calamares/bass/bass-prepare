@@ -49,8 +49,11 @@ for pb in "$R"/usr/lib/modules/*/pkgbase; do
   fi
 done
 
-# Fresh pacman keyring for this machine.
-if ! { pacman-key --init && pacman-key --populate archlinux cachyos; }; then
+# Fresh pacman keyring for this machine (plus Bass's own key once the owner
+# has made one: package bass-keyring, see docs/SIGNING.md).
+keyrings=(archlinux cachyos)
+[[ -f "$R/usr/share/pacman/keyrings/bass.gpg" ]] && keyrings+=(bass)
+if ! { pacman-key --init && pacman-key --populate "${keyrings[@]}"; }; then
   warn "pacman keyring setup failed; run 'sudo pacman-key --init && sudo pacman-key --populate' after booting"
 fi
 

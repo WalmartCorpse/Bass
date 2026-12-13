@@ -1,0 +1,19 @@
+# Maintainer: Bass <https://github.com/WalmartCorpse/bass>
+# Made by scripts/make-signing-key.sh. Carries the public half of the owner's
+# Bass package signing key, so pacman trusts packages from the [bass] repo.
+pkgname=bass-keyring
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc='Bass package signing key (public)'
+arch=('any')
+url='https://github.com/WalmartCorpse/bass'
+license=('GPL-3.0-or-later')
+install=bass-keyring.install
+source=()
+
+package() {
+  local src="$startdir"
+  install -Dm644 "$src/bass.gpg" "$pkgdir/usr/share/pacman/keyrings/bass.gpg"
+  install -Dm644 "$src/bass-trusted" "$pkgdir/usr/share/pacman/keyrings/bass-trusted"
+  install -Dm644 "$src/bass-revoked" "$pkgdir/usr/share/pacman/keyrings/bass-revoked"
+}

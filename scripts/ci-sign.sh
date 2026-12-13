@@ -19,6 +19,13 @@ gpg --list-secret-keys --keyid-format long "$BASS_SIGNING_KEY_ID" >/dev/null
 
 cd "$out"
 shopt -s nullglob
+# GitHub release assets cannot contain ':' (epoch versions such as
+# proton-ge-custom-bin-1:GE_Proton...); it would rename them and pacman would
+# 404. Rename first: repo-add records the new file name, pacman downloads by
+# it, and the version itself lives inside the package.
+for p in ./*:*.pkg.tar.zst; do
+  mv -- "$p" "${p//:/.}"
+done
 pkgs=(./*.pkg.tar.zst)
 [ ${#pkgs[@]} -gt 0 ] || { echo "no packages to sign" >&2; exit 1; }
 for p in "${pkgs[@]}"; do

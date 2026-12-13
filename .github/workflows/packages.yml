@@ -72,14 +72,14 @@ jobs:
 
   # Signs and publishes. Separate job = fresh container and fresh checkout, so
   # nothing the build job did to its filesystem can run here. Only this job
-  # gets the signing secret. Runs only on push to main (never PRs or bass-1.0),
+  # gets the signing secret. Runs only on push to main or bass-1.0 (never PRs),
   # and only publishes when BASS_SIGNING_KEY exists: otherwise the unsigned
   # packages stay as the build job's artifact and nothing is released.
   sign-publish:
     needs: build
     permissions:
       contents: write
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/bass-1.0')
     runs-on: ubuntu-latest
     container:
       image: archlinux:latest
@@ -123,9 +123,7 @@ jobs:
           gh release view repo >/dev/null 2>&1 || gh release create repo --title "Bass package repo" --notes "Signed pacman repo. Do not edit."
           # packages and their signatures first, database last, so the db never
           # points at a package that is not uploaded yet
-          # Known gap: GitHub renames ':' in asset names (epoch packages such as
-          # proton-ge-custom-bin-1:...), so those need a rename + repo-add
-          # before the release repo is switched on.
+          # (scripts/ci-sign.sh already renamed epoch ':' file names)
           gh release upload repo --clobber ./*.pkg.tar.zst ./*.pkg.tar.zst.sig
           gh release upload repo --clobber \
             bass.db bass.db.tar.zst bass.db.tar.zst.sig bass.db.sig \

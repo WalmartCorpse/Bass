@@ -47,6 +47,18 @@ rm -rf "$repo"
 install -d "$repo"
 cp -- "${files[@]}" "$repo/"
 repo-add "$repo/bass.db.tar.zst" "$repo"/*.pkg.tar.zst
+# Updates without reinstalling: once the owner has made the signing key
+# (packages/bass-keyring, docs/SIGNING.md), the image carries Bass's public key
+# and the [bass] repo on GitHub is switched on, so `pacman -Syu` (Control
+# Center > Updates) updates Bass itself too. Without it the entry stays off.
+if ls "$repo"/bass-keyring-[0-9]*.pkg.tar.zst >/dev/null 2>&1; then
+  grep -qx 'bass-keyring' iso/packages.x86_64 || echo 'bass-keyring' >>iso/packages.x86_64
+  sed -i -e 's/^#\[bass\]$/[bass]/' -e 's/^#SigLevel = Required$/SigLevel = Required/' \
+    -e 's|^#Server = https://github.com/WalmartCorpse/bass/releases/download/repo$|Server = https://github.com/WalmartCorpse/bass/releases/download/repo|' \
+    iso/airootfs/etc/pacman.conf
+  grep -q '^\[bass\]' iso/airootfs/etc/pacman.conf || { echo "could not enable [bass] in the image" >&2; exit 1; }
+  echo "signed Bass repo: enabled in the image"
+fi
 for p in bass-meta bass-cli bass-settings bass-branding; do
   ls "$repo/$p"-[0-9]*.pkg.tar.zst >/dev/null 2>&1 || { echo "package $p missing from $pkgs" >&2; exit 1; }
 done
