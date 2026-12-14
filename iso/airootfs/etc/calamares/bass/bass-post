@@ -32,7 +32,7 @@ R="${BASS_ROOT:-}"
 rc=0
 warn() { echo "bass-post: WARNING: $*" >&2; }
 
-live_packages=(cachyos-calamares mkinitcpio-archiso)
+live_packages=(bass-calamares mkinitcpio-archiso)
 
 # Package changes happen before snapper is configured; SNAP_PAC_SKIP=y also
 # keeps snap-pac from trying to snapshot them.

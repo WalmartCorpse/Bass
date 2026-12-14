@@ -126,7 +126,7 @@ installed_tree() {
   installed_tree
   run "$SCRIPTS/bass-post"
   [ "$status" -eq 0 ]
-  assert_called "pacman -Rns --noconfirm cachyos-calamares"
+  assert_called "pacman -Rns --noconfirm bass-calamares"
   assert_called "pacman -Rns --noconfirm mkinitcpio-archiso"
   rm_line="$(grep -n '^pacman -Rns' "$BASS_TEST_LOG" | tail -1 | cut -d: -f1)"
   snap_line="$(grep -n '^btrfs subvolume create' "$BASS_TEST_LOG" | cut -d: -f1)"
@@ -217,7 +217,7 @@ EOF2
   chmod +x "$FAKEBIN/pacman"
   run "$SCRIPTS/bass-post"
   [ "$status" -eq 0 ]
-  grep -q '^pacman -Rns --noconfirm cachyos-calamares SNAP_PAC_SKIP=y$' "$BASS_TEST_LOG"
+  grep -q '^pacman -Rns --noconfirm bass-calamares SNAP_PAC_SKIP=y$' "$BASS_TEST_LOG"
   grep -q '^pacman -U .* SNAP_PAC_SKIP=y$' "$BASS_TEST_LOG"
 }
 

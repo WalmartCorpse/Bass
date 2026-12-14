@@ -24,9 +24,10 @@ py() { python3 -I -c "$@"; }
   grep -q '"/run/archiso/bootmnt/arch/boot/x86_64/vmlinuz-linux-cachyos"' "$CAL/modules/unpackfs-bass.conf"
 }
 
-@test "packages: bass-meta, CachyOS Calamares, archiso hooks, firmware; nothing banned" {
+@test "packages: bass-meta, Bass-built Calamares, archiso hooks, firmware; nothing banned" {
   pk="$(grep -v '^#' "$ISO/packages.x86_64" | sed '/^$/d')"
-  for p in bass-meta cachyos-calamares mkinitcpio-archiso linux-firmware amd-ucode base btrfs-progs \
+  ! grep -qx 'cachyos-calamares' <<<"$pk" || false
+  for p in bass-meta bass-calamares mkinitcpio-archiso linux-firmware amd-ucode base btrfs-progs \
     networkmanager arch-install-scripts limine-entry-tool cachyos-v3-mirrorlist; do
     grep -qx "$p" <<<"$pk" || { echo "missing $p"; return 1; }
   done
@@ -268,6 +269,7 @@ fake_vm() {
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *'PASS os-release has NAME="Bass"'* ]]
   [[ "$output" == *'PASS bass version prints "Bass 1.2"'* ]]
+  [[ "$output" == *'PASS installer (Calamares) finds all its libraries'* ]]
   grep -q 'accel=kvm' "$BASS_TEST_LOG"
   grep -q 'if=pflash,format=raw,readonly=on' "$BASS_TEST_LOG"
   grep -q -- '-serial stdio' "$BASS_TEST_LOG"
@@ -370,4 +372,23 @@ assert any("tar -C out -xf out/bass-packages.tar" in s.get("run", "") for s in s
   [ "$(readlink "$m")" = /dev/null ]
   # bass-prepare/bass-post must not unmask it on the installed system
   ! grep -q 'systemd-firstboot' "$BASS_REPO_DIR/iso/airootfs/etc/calamares/bass/bass-prepare" "$BASS_REPO_DIR/iso/airootfs/etc/calamares/bass/bass-post"
+}
+
+@test "boot driver fails when the installer is missing a library (fake QEMU)" {
+  printf 'NAME="Bass"\nID=bass\n' >"$BASS_ROOT/osrel"
+  export FAKE_OSREL="$BASS_ROOT/osrel" FAKE_LDD_MISSING=libkpmcore.so.13
+  fake_vm
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'FAIL installer (Calamares) finds all its libraries'* ]]
+  [[ "$output" == *'libkpmcore.so.13 => not found'* ]]
+}
+
+@test "Calamares is built by Bass from CachyOS's fork, pinned, replacing cachyos-calamares" {
+  P="$BASS_REPO_DIR/packages/aur/bass-calamares/PKGBUILD"
+  grep -qx 'pkgname=bass-calamares' "$P"
+  grep -q "provides=('calamares' 'cachyos-calamares')" "$P"
+  grep -q "conflicts=('calamares' 'cachyos-calamares')" "$P"
+  grep -qE 'source=\(calamares::"git\+https://github.com/CachyOS/cachyos-calamares.git#commit=[0-9a-f]{40}"\)' "$P"
+  grep -q "'kpmcore'" "$P"
+  grep -q 'bass-calamares' "$ISO/airootfs/etc/calamares/bass/bass-post"
 }

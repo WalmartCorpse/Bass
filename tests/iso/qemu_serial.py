@@ -140,6 +140,12 @@ def live(a):
         check(rc == 0 and re.search(r'^NAME="Bass"$', out, re.M) is not None, 'os-release has NAME="Bass"', failures)
         rc, out = vm.run("bass version")
         check(rc == 0 and "Bass 1.2" in out, 'bass version prints "Bass 1.2"', failures)
+        # the installer must be able to start: no library it links is missing
+        rc, out = vm.run("ldd /usr/bin/calamares")
+        missing = [l.strip() for l in out.splitlines() if "not found" in l]
+        for l in missing:
+            print("  " + l)
+        check(rc == 0 and "=>" in out and not missing, "installer (Calamares) finds all its libraries", failures)
         # information only (not pass/fail): helps when the hardware test differs
         for info in ("uname -r", "systemctl is-system-running --wait", "systemctl --failed --no-legend",
                      "flatpak list --app --columns=application", "lsmod | grep -w ntsync",

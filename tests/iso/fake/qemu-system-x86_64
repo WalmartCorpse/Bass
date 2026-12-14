@@ -4,7 +4,8 @@ VM on a serial console. Prints a login prompt, then runs each input line in
 bash with stand-ins for Bass commands, echoing input like a tty.
 Like systemd >= 258, it wraps each command's output in OSC 3008 context
 markers (ESC ] 3008;... ESC \\), which the driver must strip.
-Env: FAKE_OSREL (file shown as /etc/os-release), FAKE_BASS_VERSION."""
+Env: FAKE_OSREL (file shown as /etc/os-release), FAKE_BASS_VERSION,
+FAKE_LDD_MISSING (a library `ldd` reports as not found)."""
 import os, subprocess, sys
 out = sys.stdout.buffer
 with open(os.environ["BASS_TEST_LOG"], "a") as f:
@@ -15,6 +16,7 @@ prelude = r'''
 cat() { if [ "$1" = /etc/os-release ]; then command cat "$FAKE_OSREL"; else command cat "$@"; fi; }
 bass() { echo "${FAKE_BASS_VERSION:-Bass 1.2}"; }
 systemctl() { [ "$1" = poweroff ] && exit 99; return 0; }
+ldd() { echo "	libQt6Core.so.6 => /usr/lib/libQt6Core.so.6 (0x7f00)"; [ -n "${FAKE_LDD_MISSING:-}" ] && echo "	$FAKE_LDD_MISSING => not found"; return 0; }
 dmesg() { :; }; stty() { :; }; flatpak() { :; }; lsmod() { :; }; uname() { echo 6.18-cachyos; }
 '''
 logged_in = False

@@ -3,9 +3,10 @@
 #
 # Everything Bass (kernel, NVIDIA, Plasma, apps, bass-* packages)
 bass-meta
-# Installer (CachyOS's Calamares fork with the Limine bootloader module;
-# provides=calamares in the CachyOS repo). Live-only: removed after install.
-cachyos-calamares
+# Installer: CachyOS's Calamares fork with the Limine bootloader module, built
+# by Bass (packages/aur/bass-calamares) against the kpmcore in this image.
+# Live-only: removed after install.
+bass-calamares
 # Live boot (live-only: removed after install)
 mkinitcpio-archiso
 # Base system the installed PC keeps

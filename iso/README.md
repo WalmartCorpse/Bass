@@ -42,7 +42,8 @@ desktop (Calamares). The USB stick doubles as the rescue drive (`bass rescue`).
 
 ## How the install works (offline)
 
-Calamares (`cachyos-calamares`, CachyOS's fork with the Limine module) copies
+Calamares (CachyOS's fork with the Limine module, built by Bass as
+`bass-calamares` so it links the kpmcore in the image) copies
 the live image to the disk (`unpackfs`): the live image *is* the installed
 system. Config: `airootfs/etc/calamares/` (based on CachyOS's
 `settings_offline.conf`; Bass-specific module configs are instances named
