@@ -231,6 +231,15 @@ _hear_restart() {
   command -v systemctl >/dev/null 2>&1 || return 0
   systemctl --user restart pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null ||
     echo "bass audio: restart PipeWire (or log out and in) to apply" >&2
+  # Vesktop (Electron) keeps a device list from before the restart and then
+  # shows "No Input Devices" until it is restarted itself (seen on the owner's
+  # PC). Not restarted for him: he may be in a call.
+  if pgrep -u "$(id -u)" -x vesktop >/dev/null 2>&1; then
+    echo "Vesktop is open: restart it so it sees the new sound devices (tray icon > Quit, then start it again)."
+    notify-send --app-name=Bass --icon=audio-headphones "Restart Vesktop" \
+      "Sound was restarted. Quit Vesktop (tray icon > Quit) and start it again so Discord finds your mic and headphones." \
+      >/dev/null 2>&1 || true
+  fi
 }
 
 _hear_on() {

@@ -68,7 +68,8 @@ class ExtrasPage(Page):
                                                           fail="Quit Vesktop (tray icon > Quit) and try again."))
         self.fan.clicked.connect(lambda on: self._run(lambda: self.client.set_fan(on)))
         self.hear.clicked.connect(lambda on: self._run(lambda: self.client.set_hear(on),
-                                                       "Sound restarted with the new setting."))
+                                                       "Sound restarted with the new setting. If Vesktop is open, restart it "
+                                                       "(tray icon > Quit) so Discord finds your devices."))
         self.show_quiet.clicked.connect(lambda on: self._run(
             lambda: self.client.set_show_power("balanced" if on else "performance")))
 

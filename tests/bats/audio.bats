@@ -491,3 +491,25 @@ for m in mix.values():
 assert all("gain" not in n.get("config", {}) for n in g["args"]["filter.graph"]["nodes"])
 PY
 }
+
+@test "hear on/off tells you to restart Vesktop when it is open (it loses its devices)" {
+  hear_env
+  mkdir -p "$BASS_ROOT/fx"
+  echo vesktop >"$BASS_ROOT/fx/pgrep.running"
+  BASS_STUB_FIXTURES="$BASS_ROOT/fx" run "$BASS" audio hear on
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Vesktop"*"tray icon > Quit"* ]]
+  grep -q '^notify-send .*Vesktop' "$BASS_TEST_LOG"
+  : >"$BASS_TEST_LOG"
+  BASS_STUB_FIXTURES="$BASS_ROOT/fx" run "$BASS" audio hear off
+  [[ "$output" == *"Vesktop"* ]]
+  grep -q '^notify-send .*Vesktop' "$BASS_TEST_LOG"
+}
+
+@test "hear on says nothing about Vesktop when it is not running" {
+  hear_env
+  run "$BASS" audio hear on
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Vesktop"* ]]
+  ! grep -q '^notify-send' "$BASS_TEST_LOG" || false
+}
