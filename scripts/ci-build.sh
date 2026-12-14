@@ -14,6 +14,10 @@ out=$(cd "$out" && pwd)
 chown builder: "$out"
 df -h /
 
+# Build for x86-64-v3, not for this runner's CPU (CachyOS's makepkg.conf says
+# -march=native / target-cpu=native); fails if anything still says native.
+"$src/scripts/ci-portable-flags.sh" /etc/makepkg.conf
+
 # Builds are always unsigned: build code (including mirrored AUR PKGBUILDs) must
 # never run with the signing key present. scripts/ci-sign.sh signs afterwards.
 

@@ -143,6 +143,36 @@ if ((${#uunits[@]})); then
   systemctl --global preset "${uunits[@]}" || warn "systemctl --global preset failed for: ${uunits[*]}"
 fi
 
+# 6a. Btrfs layout. Calamares (CachyOS fork, kpmcore 26.12) can install into
+# the subvolumes yet write neither subvol= in /etc/fstab nor rootflags= on the
+# kernel command line: the system then stops in the initramfs (emergency
+# mode, seen on the owner's PC). Calamares still has every subvolume of the
+# Bass layout (mount-bass.conf) mounted here, so write what is mounted. A
+# correct fstab or an existing rootflags= is left alone.
+btrfs_layout() {
+  local fstab="$R/etc/fstab" lim="$R/etc/default/limine" uuid root_sub u sub t opts out=""
+  [[ "$(findmnt -no FSTYPE / 2>/dev/null)" == btrfs ]] || return 0
+  read -r uuid root_sub < <(findmnt -no UUID,FSROOT --mountpoint / 2>/dev/null) || return 0
+  [[ "$uuid" =~ ^[0-9a-fA-F-]{8,}$ && "$root_sub" == /?* ]] || return 0
+  if [[ -f "$fstab" ]] && ! awk '$2 == "/" && $4 ~ /(^|,)subvol=/ { f = 1 } END { exit !f }' "$fstab"; then
+    opts="$(awk '$2 == "/" { print $4; exit }' "$fstab" | tr ',' '\n' | grep -vE '^subvol(id)?=' | paste -sd, -)"
+    [[ -n "$opts" ]] || opts="noatime,compress=zstd:1"
+    for t in / /home /root /srv /var/cache /var/tmp /var/log; do
+      read -r u sub < <(findmnt -no UUID,FSROOT --mountpoint "$t" 2>/dev/null) || continue
+      [[ "$u" == "$uuid" && "$sub" == /?* ]] || continue
+      out+="UUID=$uuid $t btrfs subvol=$sub,$opts 0 0"$'\n'
+    done
+    if [[ -n "$out" ]]; then
+      { awk -v u="UUID=$uuid" '!($1 == u && $3 == "btrfs")' "$fstab"; printf '%s' "$out"; } >"$fstab.bass-new" &&
+        mv -f "$fstab.bass-new" "$fstab" && warn "wrote the btrfs subvolumes into /etc/fstab (the installer had left them out)"
+    fi
+  fi
+  if [[ -f "$lim" ]] && grep -q '^KERNEL_CMDLINE\[default\]' "$lim" && ! grep -q 'rootflags=' "$lim"; then
+    echo "KERNEL_CMDLINE[default]+=\" rootflags=subvol=$root_sub\"" >>"$lim"
+  fi
+}
+btrfs_layout
+
 # 6. kernel command line, then Limine
 lim="$R/etc/default/limine"
 if [[ -f "$lim" ]] && grep -q '^KERNEL_CMDLINE\[default\]' "$lim"; then

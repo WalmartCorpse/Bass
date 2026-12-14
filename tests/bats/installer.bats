@@ -327,3 +327,70 @@ EOF
 @test "installer scripts pass shellcheck" {
   shellcheck -x "$SCRIPTS/bass-prepare" "$SCRIPTS/bass-post"
 }
+
+# --- btrfs layout (Calamares + kpmcore 26.12 left fstab and rootflags out) ---
+
+# fake_findmnt: the target as Calamares has it mounted (Bass layout on btrfs).
+fake_findmnt() {
+  cat >"$FAKEBIN/findmnt" <<'EOF2'
+#!/usr/bin/env bash
+printf 'findmnt %s\n' "$*" >>"$BASS_TEST_LOG"
+U=42cffd84-9c09-4fae-a3ff-75549eb9a0a9
+case "$*" in
+  "-no FSTYPE /") echo btrfs ;;
+  "-no UUID,FSROOT --mountpoint /") echo "$U /@" ;;
+  "-no UUID,FSROOT --mountpoint /home") echo "$U /@home" ;;
+  "-no UUID,FSROOT --mountpoint /var/log") echo "$U /@log" ;;
+  "-no UUID,FSROOT --mountpoint /var/cache") echo "$U /@cache" ;;
+  *) exit 1 ;;
+esac
+EOF2
+  chmod +x "$FAKEBIN/findmnt"
+}
+
+@test "post writes the btrfs subvolumes into fstab and rootflags onto the kernel command line" {
+  installed_tree
+  fake_findmnt
+  U=42cffd84-9c09-4fae-a3ff-75549eb9a0a9
+  printf 'UUID=7AFB-2A01 /boot vfat defaults,umask=0077 0 2\nUUID=%s / btrfs defaults,noatime,compress=zstd:1 0 0\ntmpfs /tmp tmpfs defaults,noatime,mode=1777 0 0\n' "$U" >"$R/etc/fstab"
+  printf 'ESP_PATH="/boot"\nKERNEL_CMDLINE[default]+="quiet nowatchdog splash rw root=UUID=%s"\n' "$U" >"$R/etc/default/limine"
+  run "$SCRIPTS/bass-post"
+  [ "$status" -eq 0 ]
+  grep -qx "UUID=$U / btrfs subvol=/@,defaults,noatime,compress=zstd:1 0 0" "$R/etc/fstab"
+  grep -qx "UUID=$U /home btrfs subvol=/@home,defaults,noatime,compress=zstd:1 0 0" "$R/etc/fstab"
+  grep -qx "UUID=$U /var/log btrfs subvol=/@log,defaults,noatime,compress=zstd:1 0 0" "$R/etc/fstab"
+  grep -qx "UUID=$U /var/cache btrfs subvol=/@cache,defaults,noatime,compress=zstd:1 0 0" "$R/etc/fstab"
+  # not mounted during the install: not invented
+  ! grep -q ' /srv ' "$R/etc/fstab" || false
+  # other entries kept; exactly one root line
+  grep -qx 'UUID=7AFB-2A01 /boot vfat defaults,umask=0077 0 2' "$R/etc/fstab"
+  grep -q '^tmpfs /tmp ' "$R/etc/fstab"
+  [ "$(awk '$2=="/"' "$R/etc/fstab" | wc -l)" -eq 1 ]
+  [ "$(grep -c 'rootflags=subvol=/@"' "$R/etc/default/limine")" -eq 1 ]
+  # before the boot menu is written
+  cmd_line="$(grep -n '^limine-update' "$BASS_TEST_LOG" | head -1 | cut -d: -f1)"
+  [ -n "$cmd_line" ]
+}
+
+@test "post leaves a correct btrfs fstab and an existing rootflags alone" {
+  installed_tree
+  fake_findmnt
+  U=42cffd84-9c09-4fae-a3ff-75549eb9a0a9
+  printf 'UUID=%s / btrfs subvol=/@,noatime 0 0\nUUID=%s /home btrfs subvol=/@home,noatime 0 0\n' "$U" "$U" >"$R/etc/fstab"
+  cp "$R/etc/fstab" "$R/fstab.before"
+  cp "$R/etc/default/limine" "$R/limine.before"
+  run "$SCRIPTS/bass-post"
+  [ "$status" -eq 0 ]
+  cmp "$R/etc/fstab" "$R/fstab.before"
+  cmp "$R/etc/default/limine" "$R/limine.before"
+}
+
+@test "post changes nothing about mounts when / is not btrfs" {
+  installed_tree
+  echo ext4 >"$FX/findmnt"
+  printf 'UUID=abcd / ext4 defaults 0 1\n' >"$R/etc/fstab"
+  printf 'ESP_PATH="/boot"\nKERNEL_CMDLINE[default]+="quiet rw root=UUID=abcd"\n' >"$R/etc/default/limine"
+  run "$SCRIPTS/bass-post"
+  grep -qx 'UUID=abcd / ext4 defaults 0 1' "$R/etc/fstab"
+  ! grep -q rootflags "$R/etc/default/limine" || false
+}

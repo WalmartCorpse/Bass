@@ -1,0 +1,23 @@
+diff --git a/src/modules/partition/Config.cpp b/src/modules/partition/Config.cpp
+index 2cb53d9..dcae418 100644
+--- a/src/modules/partition/Config.cpp
++++ b/src/modules/partition/Config.cpp
+@@ -367,7 +367,17 @@ Config::fillConfigurationFSTypes( const QVariantMap& configurationMap )
+         {
+             cWarning() << "Partition-module setting *defaultFileSystemType* is bad (" << fsName
+                        << ") using ext4 instead";
+-            fsRealName = PartUtils::canonicalFilesystemName( QStringLiteral( "ext4" ), &fsType );
++            // Bass: kpmcore 26.12 does not resolve "btrfs" here, so the
++            // erase page defaulted to ext4; keep btrfs (Bass needs it).
++            if ( fsName.compare( QStringLiteral( "btrfs" ), Qt::CaseInsensitive ) == 0 )
++            {
++                fsRealName = QStringLiteral( "btrfs" );
++                fsType = FileSystem::Btrfs;
++            }
++            else
++            {
++                fsRealName = PartUtils::canonicalFilesystemName( QStringLiteral( "ext4" ), &fsType );
++            }
+         }
+         else if ( fsRealName != fsName )
+         {

@@ -61,13 +61,17 @@ makedepends=(
   python-unidecode
   qt6-tools
 )
-sha256sums=('SKIP')
+sha256sums=('SKIP'
+            'a80272abb85b73b0917e6d4eee38f5e5886210b817e8cb78687cddca0cc14720')
 # Bootloader
-source=(calamares::"git+https://github.com/CachyOS/cachyos-calamares.git#commit=2462d7a6124a1989d0d9747f67a0e97376e18f3d")
+source=(calamares::"git+https://github.com/CachyOS/cachyos-calamares.git#commit=2462d7a6124a1989d0d9747f67a0e97376e18f3d"
+        bass-default-btrfs.patch)
 options=('!emptydirs')
 
 prepare() {
     cd ${srcdir}/calamares
+    # Bass: keep the configured btrfs default (kpmcore 26.12 made it fall back to ext4)
+    patch -Np1 -i "${srcdir}/bass-default-btrfs.patch"
     # change version
     _ver="$(cat CMakeLists.txt | grep -m3 -e "  VERSION" | grep -o "[[:digit:]]*" | xargs | sed s'/ /./g')"
     _ver="$pkgver"

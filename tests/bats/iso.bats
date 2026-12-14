@@ -388,7 +388,13 @@ assert any("tar -C out -xf out/bass-packages.tar" in s.get("run", "") for s in s
   grep -qx 'pkgname=bass-calamares' "$P"
   grep -q "provides=('calamares' 'cachyos-calamares')" "$P"
   grep -q "conflicts=('calamares' 'cachyos-calamares')" "$P"
-  grep -qE 'source=\(calamares::"git\+https://github.com/CachyOS/cachyos-calamares.git#commit=[0-9a-f]{40}"\)' "$P"
+  grep -qE '^source=\(calamares::"git\+https://github.com/CachyOS/cachyos-calamares.git#commit=[0-9a-f]{40}"$' "$P"
   grep -q "'kpmcore'" "$P"
+  # erase page defaults to btrfs even where kpmcore does not resolve the name
+  grep -q 'bass-default-btrfs.patch' "$P"
+  grep -q 'patch -Np1 -i "${srcdir}/bass-default-btrfs.patch"' "$P"
+  grep -q 'fsType = FileSystem::Btrfs;' "$BASS_REPO_DIR/packages/aur/bass-calamares/bass-default-btrfs.patch"
+  sum="$(sha256sum "$BASS_REPO_DIR/packages/aur/bass-calamares/bass-default-btrfs.patch" | cut -d' ' -f1)"
+  grep -q "$sum" "$P"
   grep -q 'bass-calamares' "$ISO/airootfs/etc/calamares/bass/bass-post"
 }
