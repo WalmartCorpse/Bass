@@ -90,6 +90,7 @@ Press **Delete** while the PC starts to open the BIOS.
 Everything new is **off until you turn it on**, so nothing extra runs in the background. Each item works from a terminal and from the Control Center's **Extras** page.
 
 - **Wallpaper Engine:** keep Wallpaper Engine installed in Steam (it only downloads your Workshop wallpapers). Run `bass wallpaper setup` once, then right-click the desktop, *Configure Desktop and Wallpaper*, Wallpaper type **Wallpaper Engine**, and pick one per monitor. It pauses in fullscreen games and while Bass Boost is on. If a wallpaper crashes the desktop, run `bass wallpaper reset` (from Yakuake/F12, or a TTY with Ctrl+Alt+F3).
+  - **Which wallpapers look right:** in the Steam Workshop, filter by **Type: Video**. Video wallpapers play through mpv and always look right. **Scene** wallpapers are drawn by the plugin's own re-implementation of Wallpaper Engine (it runs on Vulkan), so some of them load oddly (for example, some pieces show up wrong). That is the plugin, not your PC or Steam. If a Scene wallpaper looks off, pick a Video one.
 - **OBS:** open OBS: the **Bass** profile is ready (NVENC, 2560×1080, 60 fps). Recordings get six audio tracks: 1 stream mix, 2 game, 3 chat, 4 music, 5 system, 6 mic. If OBS was already set up, run `bass obs setup`.
 - **Fan control:** by default your BIOS fan curves run the fans. `bass fan on` turns on CoolerControl (and the driver for your board's fan chip). Then:
   1. Open CoolerControl and make your fan curves.
@@ -144,6 +145,19 @@ For the MSI MAG301CR2 (2560×1080, 200 Hz, FreeSync Premium 48–200 Hz).
 - **V-Sync off** in the game (adaptive sync plus the Bass FPS cap do its job without the lag). Turn **NVIDIA Reflex On** where offered.
 - Sharpest picture: **DLAA**, or **DLSS Quality** if you need more FPS. Avoid FSR 1 / "resolution scale" below 100 %.
 - No 21:9 in a game? Games page, *Ultrawide*: 16:9 in the middle (clean black bars) is the sharpest choice.
+
+## Replacing the wallpaper plugin and joycond built by hand
+
+The Wallpaper Engine plugin and `joycond` on the PC were first built on the PC itself. To swap them for the CI-built ones:
+
+1. Open the newest green run on branch `bass-1.0` (same page as step 1), scroll to **Artifacts** and download **bass-packages**.
+2. Unzip it. Inside is `bass-packages.tar`; unpack that in a new folder: `mkdir pkgs && tar -C pkgs -xf bass-packages.tar`.
+3. Install the two packages:
+   ```
+   sudo pacman -U pkgs/wallpaper-engine-kde-plugin-git-*.pkg.tar.zst pkgs/joycond-git-*.pkg.tar.zst
+   ```
+   They replace the hand-built ones (same package names).
+4. Log out and back in (or run `bass wallpaper reset` first if a wallpaper misbehaves).
 
 ## 11. If something goes wrong
 

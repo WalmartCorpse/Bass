@@ -1,4 +1,4 @@
-# Mirrored from AUR wallpaper-engine-kde-plugin-git 0.9.0.r762.gf470d34-1 on 2026-12-13
+# Mirrored from AUR wallpaper-engine-kde-plugin-git 0.9.0.r762.gf470d34-1 on 2026-12-13 (upstream HEAD re-checked 2026-12-14: still f470d34)
 # Bass: pinned to upstream commit f470d34 (submodules follow that commit);
 # pkgver() removed so the version is fixed. Plugin id com.github.catsout.wallpaperEngineKde.
 # Maintainer: RainyPixel <me@bobchenkov.ru>

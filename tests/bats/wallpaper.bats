@@ -51,6 +51,20 @@ RC
   grep -q 'com.github.catsout.wallpaperEngineKde' "$PKG"
 }
 
+@test "pkgver ends in the short form of the pinned commit" {
+  c="$(sed -n 's/^_commit=//p' "$PKG")"
+  grep -qE "^pkgver=[0-9.]+\.r[0-9]+\.g${c:0:7}\$" "$PKG"
+}
+
+@test "INSTALL.md explains Video vs Scene wallpapers and replacing hand-built packages" {
+  D="$BASS_REPO_DIR/docs/INSTALL.md"
+  grep -q 'Type: Video' "$D"
+  grep -qi 'Scene' "$D"
+  grep -q 'bass-packages' "$D"
+  grep -q 'sudo pacman -U' "$D"
+  grep -q 'joycond' "$D"
+}
+
 @test "reset switches only plugin desktops to the image wallpaper and restarts Plasma" {
   appletsrc
   cp "$RC" "$BASS_ROOT/before"
