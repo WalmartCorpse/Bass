@@ -1,0 +1,57 @@
+#!/bin/bash
+# shellcheck shell=bash
+# bass-report - mkinitcpio install hook (Bass, bass-settings).
+#
+# Bass's initramfs is systemd-based (CachyOS's Calamares writes HOOKS with the
+# systemd hook). When a boot stops in there, systemd starts emergency.service,
+# whose sulogin only says "root account is locked" (the systemd hook makes
+# root's password "*"). This hook adds a drop-in for emergency.service and
+# rescue.service that runs `bass report initrd --screen` first (after
+# plymouth quit), so the Bass Boot Report is on the screen above that message.
+# Root stays locked, and sulogin runs exactly as before.
+#
+# Added by /etc/mkinitcpio.conf.d/90-bass-report.conf (HOOKS+=(bass-report)),
+# so it runs after the systemd hook. A busybox (udev) initramfs has no
+# emergency.service: the hook then adds nothing.
+# BASS_ROOT prefixes the source paths (tests only; empty in mkinitcpio).
+
+# Everything `bass report initrd` runs, besides bash builtins.
+_bass_report_bins=(bash env timeout journalctl systemctl lsblk grep awk sed cut tail paste tr sha256sum uname readlink)
+
+build() {
+    local r="${BASS_ROOT:-}" f u
+    if [[ ! -e "$BUILDROOT/usr/lib/systemd/system/emergency.service" ]]; then
+        warning "bass-report: no systemd in this initramfs (needs the systemd hook before it); skipped"
+        return 0
+    fi
+    for f in /usr/bin/bass /usr/lib/bass/common.sh /usr/lib/bass/report.sh /usr/share/bass/initcpio/bass-report.conf; do
+        if [[ ! -f "$r$f" ]]; then
+            warning "bass-report: $f is missing (bass-cli not installed?); skipped"
+            return 0
+        fi
+    done
+    for f in "${_bass_report_bins[@]}"; do
+        add_binary "$f"
+    done
+    add_file "$r/usr/bin/bass" /usr/bin/bass 755
+    add_file "$r/usr/lib/bass/common.sh" /usr/lib/bass/common.sh 644
+    add_file "$r/usr/lib/bass/report.sh" /usr/lib/bass/report.sh 644
+    if [[ -f "$r/usr/share/kbd/consolefonts/ter-v24b.psf.gz" ]]; then
+        add_binary setfont
+        add_file "$r/usr/share/kbd/consolefonts/ter-v24b.psf.gz" /usr/share/kbd/consolefonts/ter-v24b.psf.gz 644
+    fi
+    for u in emergency rescue; do
+        add_file "$r/usr/share/bass/initcpio/bass-report.conf" "/etc/systemd/system/$u.service.d/bass-report.conf" 644
+    done
+}
+
+help() {
+    cat <<HELPEOF
+Shows the Bass Boot Report (failed units, root= and rootflags=, the root
+device, /sysroot, error lines, disks, rescue-USB hint) on the console when a
+systemd-based initramfs drops to its emergency or rescue shell. Needs the
+systemd hook; does nothing in a busybox initramfs. Root stays locked.
+HELPEOF
+}
+
+# vim: set ft=sh ts=4 sw=4 et:

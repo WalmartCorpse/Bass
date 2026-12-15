@@ -1,0 +1,6 @@
+[    1.204512] bass kernel: ACPI BIOS Error (bug): Could not resolve symbol [\_SB.PCI0.GPP0], AE_NOT_FOUND
+[    2.871002] bass systemd[1]: Failed to switch root: Specified switch root path '/sysroot' does not seem to be an OS tree. os-release file is missing.
+[    2.871100] bass systemd[1]: initrd-switch-root.service: Main process exited, code=exited, status=1/FAILURE
+[    2.871200] bass systemd[1]: initrd-switch-root.service: Failed with result 'exit-code'.
+[    2.871300] bass systemd[1]: Failed to start Switch Root.
+[    2.871400] bass app[7]: password=hunter2 should never be shown

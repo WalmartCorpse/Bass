@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bass report collect|show|status|payload|rollback|boot-begin|boot-ok
+# bass report collect|show|status|payload|rollback|boot-begin|boot-ok|initrd
 # shellcheck shell=bash
 #
 # Design (spec: "Boot crash report"). The owner photographs the screen with a
@@ -28,6 +28,17 @@
 #  - Rollback (option 1) has no privileged restore (see snapshot.sh): it runs
 #    `bass snapshot restore <id>` for the newest snapshot older than the last
 #    update, which prints the boot-menu instructions.
+#  - initrd: the report for a boot that stopped inside the initramfs (Bass
+#    uses mkinitcpio's systemd hook; its emergency shell only says "root
+#    account is locked"). The mkinitcpio hook bass-report (bass-settings)
+#    puts bin/bass, common.sh, this file and the programs in its
+#    _bass_report_bins into the image, plus an emergency/rescue.service
+#    drop-in that runs `bass report initrd --screen` before sulogin. Nothing
+#    is saved (/var is not mounted) and nothing is interactive: sulogin's own
+#    prompt keeps the screen, so the root shell is never delayed or unlocked.
+#    It shows the failed units, root=/rootflags= from the kernel line, whether
+#    the root device exists, what is mounted on /sysroot, the error lines, the
+#    block devices and the rescue-USB hint.
 
 BASS_REPORT_COLS="${BASS_REPORT_COLS:-100}"
 BASS_REPORT_MAXLINES=15
@@ -152,8 +163,126 @@ Errors:
 ${errs:+$errs
 }Disks: $(_report_disks)
 [1] Roll back to last working snapshot  [2] Retry  [3] Terminal  [4] More log"
-  code="$(printf '%s\n' "$body" | sha256sum | cut -c1-8 | tr 'a-f' 'A-F')"
+  code="$(_report_code "$body")"
   printf 'BASS BOOT REPORT  code %s\n%s\n' "$code" "$body" >"$out"
+}
+
+# _report_code <body>: first 8 hex digits of the body's sha256, uppercase.
+_report_code() {
+  printf '%s\n' "$1" | sha256sum | cut -c1-8 | tr 'a-f' 'A-F'
+}
+
+# --- initramfs ----------------------------------------------------------------
+# Only bash builtins plus the programs in the hook's _bass_report_bins
+# (tests/bats/report.bats runs this with nothing else on PATH).
+
+# _report_initrd_cmdline: "root=... rootflags=... rootfstype=..." from the kernel line.
+_report_initrd_cmdline() {
+  local -a words=()
+  local w out="" root="" flags="" fstype=""
+  read -r -a words <"$(bass_path /proc/cmdline)" 2>/dev/null || true
+  for w in "${words[@]}"; do
+    case "$w" in
+      root=*) root="$w" ;;
+      rootflags=*) flags="$w" ;;
+      rootfstype=*) fstype="$w" ;;
+    esac
+  done
+  out="$root${flags:+ $flags}${fstype:+ $fstype}"
+  printf '%s' "${out# }"
+}
+
+# _report_initrd_rootdev <root=value>: does the device it names exist?
+_report_initrd_rootdev() {
+  local r="$1" p t
+  case "$r" in
+    UUID=*) p="/dev/disk/by-uuid/${r#UUID=}" ;;
+    PARTUUID=*) p="/dev/disk/by-partuuid/${r#PARTUUID=}" ;;
+    LABEL=*) p="/dev/disk/by-label/${r#LABEL=}" ;;
+    PARTLABEL=*) p="/dev/disk/by-partlabel/${r#PARTLABEL=}" ;;
+    /dev/*) p="$r" ;;
+    *) printf 'unknown (root=%s)' "$r"; return 0 ;;
+  esac
+  if [[ -e "$(bass_path "$p")" ]]; then
+    t="$(readlink "$(bass_path "$p")" 2>/dev/null)"
+    t="${t:-$p}"
+    printf 'found (%s)' "${t##*/}"
+  else
+    printf 'NOT FOUND (no %s)' "$p"
+  fi
+}
+
+# _report_initrd_sysroot: what is mounted on /sysroot and whether it holds a system.
+_report_initrd_sysroot() {
+  local src mnt fs opts _rest o sub="" sr
+  local -a ol
+  [[ -r "$(bass_path /proc/mounts)" ]] || { printf 'unknown (no /proc/mounts)'; return 0; }
+  while read -r src mnt fs opts _rest; do
+    [[ "$mnt" == /sysroot ]] || continue
+    IFS=, read -r -a ol <<<"$opts"
+    for o in "${ol[@]}"; do [[ "$o" == subvol=* ]] && sub="$o"; done
+    sr="$(bass_path /sysroot)"
+    printf '%s %s%s - ' "$src" "$fs" "${sub:+ $sub}"
+    if [[ -e "$sr/usr/lib/os-release" || -e "$sr/etc/os-release" ]]; then
+      printf 'system found'
+    else
+      printf 'no system there (wrong subvolume or partition?)'
+    fi
+    return 0
+  done <"$(bass_path /proc/mounts)"
+  printf 'not mounted'
+}
+
+# _report_initrd_disks: "name size fstype" for every block device.
+_report_initrd_disks() {
+  local name size fs out=""
+  while read -r name size fs; do
+    [[ -n "$name" ]] || continue
+    out+="${out:+  }$name $size${fs:+ $fs}"
+  done < <(timeout 10 lsblk -rno NAME,SIZE,FSTYPE 2>/dev/null)
+  printf '%s' "${out:-none found}"
+}
+
+# _report_initrd: print the initramfs report on stdout.
+_report_initrd() {
+  local screen=0 cmd root rootline failed errs body
+  while (($#)); do
+    case "$1" in
+      --screen) screen=1; shift ;;
+      *) bass_die 2 "usage: bass report initrd [--screen]" ;;
+    esac
+  done
+  if ((screen)); then
+    # The larger font is in the image only if terminus-font was installed.
+    if compgen -G "$(bass_path /usr/share/kbd/consolefonts)/ter-v24b.*" >/dev/null; then
+      setfont ter-v24b 2>/dev/null || true
+    fi
+    [[ -t 1 ]] && printf '\033[0;97;40m\033[2J\033[H'
+  fi
+  cmd="$(_report_initrd_cmdline | _report_drop_secrets)"
+  root=""
+  [[ " $cmd" =~ \ root=([^ ]+) ]] && root="${BASH_REMATCH[1]}"
+  if [[ -n "$root" ]]; then
+    rootline="Kernel line: $cmd
+Root device: $(_report_initrd_rootdev "$root")"
+  else
+    rootline="Kernel line: no root= (systemd looks for the root partition itself)"
+  fi
+  failed="$(_report_failed 0)"
+  # Without "[ time] host " the key part of a message fits; the console is
+  # 160+ columns at 1920 px wide even with the larger font.
+  errs="$(_report_log 0 | tail -n "$BASS_REPORT_MAXLINES" | sed -E 's/^\[ *[0-9.]+\] [^ ]+ //' | cut -c1-160)"
+  body="Bass $BASS_VERSION: stopped inside the initramfs, before the installed system started
+Kernel $(uname -r)
+Failed: ${failed:-none}
+$rootline
+/sysroot: $(_report_initrd_sysroot)
+Errors:
+${errs:+$errs
+}Disks: $(_report_initrd_disks)
+Fix: boot the Bass USB stick, open Konsole, run: bass rescue list  (repair: bass rescue chroot)
+The \"root account is locked\" message below is expected here. Photograph this screen."
+  printf 'BASS BOOT REPORT  code %s\n%s\n' "$(_report_code "$body")" "$body"
 }
 
 _report_collect() {
@@ -377,6 +506,7 @@ bass_report_main() {
     boot-ok) _report_boot_ok ;;
     boot-ok-session) _report_boot_ok_session ;;
     boot-shutdown) _report_boot_shutdown ;;
+    initrd) _report_initrd "$@" ;;
     *)
       echo "Usage: bass report collect --boot <0|-1> --out <file> | show [--last] | status [--json] | payload --file <f> | rollback" >&2
       return 2

@@ -62,3 +62,6 @@ systemd-user/bass-clean-reminder.timer /usr/lib/systemd/user/bass-clean-reminder
 games/1422450.conf /usr/share/bass/games/1422450.conf 644
 easyeffects/output/Bass-Game-Focus.json /usr/share/easyeffects/output/Bass-Game-Focus.json 644
 modprobe/bass-nvidia-sleep.conf /usr/lib/modprobe.d/bass-nvidia-sleep.conf 644
+initcpio/install/bass-report /usr/lib/initcpio/install/bass-report 644
+initcpio/bass-report.conf /usr/share/bass/initcpio/bass-report.conf 644
+mkinitcpio/90-bass-report.conf /etc/mkinitcpio.conf.d/90-bass-report.conf 644

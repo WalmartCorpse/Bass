@@ -148,6 +148,7 @@ For the MSI MAG301CR2 (2560×1080, 200 Hz, FreeSync Premium 48–200 Hz).
 ## 11. If something goes wrong
 
 - **It won't boot:** the **Bass Boot Report** screen appears. Take a photo and send it to Claude. Press **3** for a repair terminal.
+- **It stops very early and says "root account is locked":** the boot stopped before Bass started (in the initramfs). The Bass Boot Report is printed just above that line: take a photo and send it to Claude. To repair, boot the USB stick and run `bass rescue list` (or `bass rescue chroot`).
 - **Black screen or no desktop at all:** boot the USB stick, open a terminal and run `bass rescue list`. Send Claude a photo.
 - **Anything else:** photo or copy-paste the error and send it to Claude.
 

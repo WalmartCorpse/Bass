@@ -94,6 +94,15 @@ grep -qx "HOOKS+=($want)" "$dropin" || { echo "expected HOOKS+=($want) in $dropi
 [ -n "$(find "$T/boot" -name 'initramfs*' -newer "$dropin" -print -quit)" ] ||
   { echo "no initramfs on /boot is newer than $dropin (not rebuilt)" >&2; exit 1; }
 
+step "check: the initramfs shows the Bass Boot Report (bass-report hook)"
+img="$(find "$T/boot" -type f -name 'initramfs*' ! -name '*fallback*' -print -quit)"
+[ -n "$img" ] || { echo "no initramfs image under $T/boot" >&2; exit 1; }
+inside="$(arch-chroot "$T" lsinitcpio "${img#"$T"}")"
+for f in etc/systemd/system/emergency.service.d/bass-report.conf etc/systemd/system/rescue.service.d/bass-report.conf \
+  usr/bin/bass usr/lib/bass/report.sh usr/bin/bash usr/bin/systemctl; do
+  grep -qx "$f" <<<"$inside" || { echo "$f is not in $img" >&2; exit 1; }
+done
+
 step "services-systemd@bass"
 arch-chroot "$T" systemctl enable NetworkManager bluetooth fstrim.timer systemd-timesyncd || true
 

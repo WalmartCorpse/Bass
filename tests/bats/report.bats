@@ -425,3 +425,209 @@ collect() { "$BASS" report collect --boot "${1:-0}" --out "$OUT"; }
   assert_called "systemctl reboot --boot-loader-menu=60"
   assert_called "systemctl reboot"
 }
+
+# --- 1.2.1: boot failures inside the initramfs (systemd hook) ---
+
+HOOK_REL=initcpio/install/bass-report
+
+# initrd_env [found]: the initramfs as it looks after a failed switch-root.
+initrd_env() {
+  cp "$BASS_REPO_DIR/tests/stubs/fixtures/journalctl-initrd" "$FX/journalctl"
+  echo "initrd-switch-root.service loaded failed failed Switch Root" >"$FX/systemctl"
+  printf 'nvme0n1 931.5G \nnvme0n1p1 4G vfat\nnvme0n1p2 927.5G btrfs\n' >"$FX/lsblk"
+  mkdir -p "$BASS_ROOT/proc" "$BASS_ROOT/dev/disk/by-uuid" "$BASS_ROOT/sysroot"
+  echo 'BOOT_IMAGE=/vmlinuz-linux-cachyos quiet nowatchdog splash rw rootflags=subvol=/@ root=UUID=0f3c9a1e-77aa' >"$BASS_ROOT/proc/cmdline"
+  printf 'proc /proc proc rw 0 0\n/dev/nvme0n1p2 /sysroot btrfs rw,relatime,ssd,space_cache=v2,subvolid=5,subvol=/ 0 0\n' >"$BASS_ROOT/proc/mounts"
+  : >"$BASS_ROOT/dev/nvme0n1p2"
+  [ "${1:-found}" = found ] && ln -s ../../nvme0n1p2 "$BASS_ROOT/dev/disk/by-uuid/0f3c9a1e-77aa"
+  return 0
+}
+
+@test "initrd report: failed unit, root= and rootflags=, root device, /sysroot, errors, disks, rescue hint" {
+  initrd_env
+  run "$BASS" report initrd
+  [ "$status" -eq 0 ]
+  n=0
+  for pat in '^BASS BOOT REPORT  code [0-9A-F]\{8\}$' '^Bass .*: stopped inside the initramfs' '^Kernel ' \
+    '^Failed: initrd-switch-root.service$' '^Kernel line: root=UUID=0f3c9a1e-77aa rootflags=subvol=/@$' \
+    '^Root device: found (nvme0n1p2)$' '^/sysroot: /dev/nvme0n1p2 btrfs subvol=/ - no system there' '^Errors:$' \
+"^systemd\[1\]: Failed to switch root: Specified switch root path '/sysroot' does not seem to be an OS tree. os-release file is missing.$" '^Disks: nvme0n1 931.5G  nvme0n1p1 4G vfat  nvme0n1p2 927.5G btrfs$' \
+    '^Fix: boot the Bass USB stick, open Konsole, run: bass rescue list' '"root account is locked"'; do
+    l="$(grep -n -- "$pat" <<<"$output" | head -1 | cut -d: -f1)"
+    [ -n "$l" ] || { echo "missing: $pat"; echo "$output"; return 1; }
+    [ "$l" -gt "$n" ] || { echo "out of order: $pat"; echo "$output"; return 1; }
+    n="$l"
+  done
+  # Nothing interactive in the initramfs: no [1]..[4] menu, no findmnt/nvidia-smi.
+  [[ "$output" != *"[1] Roll back"* ]]
+  ! grep -qE '^(findmnt|nvidia-smi)' "$BASS_TEST_LOG" || false
+}
+
+@test "initrd report: a missing root device and an unmounted /sysroot are said plainly" {
+  initrd_env missing
+  printf 'proc /proc proc rw 0 0\n' >"$BASS_ROOT/proc/mounts"
+  run "$BASS" report initrd
+  [ "$status" -eq 0 ]
+  grep -qx 'Root device: NOT FOUND (no /dev/disk/by-uuid/0f3c9a1e-77aa)' <<<"$output"
+  grep -qx '/sysroot: not mounted' <<<"$output"
+  echo 'quiet splash' >"$BASS_ROOT/proc/cmdline"
+  run "$BASS" report initrd
+  grep -qx 'Kernel line: no root= (systemd looks for the root partition itself)' <<<"$output"
+}
+
+@test "initrd report: an OS on /sysroot is recognised" {
+  initrd_env
+  mkdir -p "$BASS_ROOT/sysroot/usr/lib"
+  echo 'NAME="Bass"' >"$BASS_ROOT/sysroot/usr/lib/os-release"
+  run "$BASS" report initrd
+  grep -qx '/sysroot: /dev/nvme0n1p2 btrfs subvol=/ - system found' <<<"$output"
+}
+
+@test "initrd report: secrets and noise are filtered and the code is the body's" {
+  initrd_env
+  run "$BASS" report initrd
+  [[ "$output" != *hunter2* ]]
+  [[ "$output" != *"ACPI BIOS Error"* ]]
+  want="$(tail -n +2 <<<"$output" | sha256sum | cut -c1-8 | tr a-f A-F)"
+  [ "$(head -1 <<<"$output")" = "BASS BOOT REPORT  code $want" ]
+}
+
+@test "initrd report: --screen sets the terminus font only when it is in the image" {
+  initrd_env
+  run "$BASS" report initrd --screen
+  [ "$status" -eq 0 ]
+  ! grep -q '^setfont' "$BASS_TEST_LOG" || false
+  mkdir -p "$BASS_ROOT/usr/share/kbd/consolefonts"
+  : >"$BASS_ROOT/usr/share/kbd/consolefonts/ter-v24b.psf.gz"
+  run "$BASS" report initrd --screen
+  [ "$status" -eq 0 ]
+  assert_called "setfont ter-v24b"
+  run "$BASS" report initrd --bogus
+  [ "$status" -eq 2 ]
+}
+
+@test "initrd report runs with only the programs the mkinitcpio hook puts in the image" {
+  initrd_env
+  local ib="$BASS_ROOT/ibin" b bashp
+  bashp="$(command -v bash)"
+  mkdir -p "$ib"
+  # shellcheck disable=SC1090
+  mapfile -t bins < <(. "$SETTINGS/$HOOK_REL"; printf '%s\n' "${_bass_report_bins[@]}")
+  [ "${#bins[@]}" -gt 5 ]
+  for b in "${bins[@]}"; do
+    case "$b" in
+      journalctl | systemctl | lsblk | setfont)
+        printf '#!%s\necho "%s $*" >>"$BASS_TEST_LOG"\n[[ -f "$BASS_STUB_FIXTURES/%s" ]] && printf "%%s\\n" "$(<"$BASS_STUB_FIXTURES/%s")"\nexit 0\n' \
+          "$bashp" "$b" "$b" "$b" >"$ib/$b"
+        chmod +x "$ib/$b"
+        ;;
+      *) ln -s "$(command -v "$b")" "$ib/$b" ;;
+    esac
+  done
+  run --separate-stderr /usr/bin/env PATH="$ib" "$ib/bash" "$BASS" report initrd
+  [ "$status" -eq 0 ]
+  [[ "$stderr" != *"not found"* ]] || { echo "$stderr"; return 1; }
+  grep -q '^Failed: initrd-switch-root.service$' <<<"$output"
+  grep -q '^Disks: nvme0n1 ' <<<"$output"
+  grep -q '^Root device: found (nvme0n1p2)$' <<<"$output"
+}
+
+# hook_build: run the install hook's build() with mkinitcpio's add_* functions
+# replaced by loggers. BUILDROOT must be set.
+hook_build() {
+  BUILDROOT="$BUILDROOT" bash -c '
+    log() { printf "%s\n" "$*" >>"$BASS_TEST_LOG"; }
+    add_binary() { log add_binary "$@"; }
+    add_file() { log add_file "$@"; }
+    add_dir() { log add_dir "$@"; }
+    add_symlink() { log add_symlink "$@"; }
+    warning() { log warning "$@"; }
+    error() { log error "$@"; }
+    msg2() { :; }
+    plain() { :; }
+    . "$1" && build' _ "$SETTINGS/$HOOK_REL"
+}
+
+bass_files_in_root() {
+  mkdir -p "$BASS_ROOT/usr/bin" "$BASS_ROOT/usr/lib/bass" "$BASS_ROOT/usr/share/bass/initcpio"
+  : >"$BASS_ROOT/usr/bin/bass"
+  : >"$BASS_ROOT/usr/lib/bass/common.sh"
+  : >"$BASS_ROOT/usr/lib/bass/report.sh"
+  : >"$BASS_ROOT/usr/share/bass/initcpio/bass-report.conf"
+}
+
+@test "mkinitcpio hook (systemd initramfs): drop-in for emergency and rescue, bass report, its programs; root stays locked" {
+  BUILDROOT="$BASS_ROOT/build"
+  mkdir -p "$BUILDROOT/usr/lib/systemd/system"
+  : >"$BUILDROOT/usr/lib/systemd/system/emergency.service"
+  bass_files_in_root
+  run hook_build
+  [ "$status" -eq 0 ]
+  for u in emergency rescue; do
+    assert_called "add_file $BASS_ROOT/usr/share/bass/initcpio/bass-report.conf /etc/systemd/system/$u.service.d/bass-report.conf 644"
+  done
+  assert_called "add_file $BASS_ROOT/usr/bin/bass /usr/bin/bass 755"
+  assert_called "add_file $BASS_ROOT/usr/lib/bass/common.sh /usr/lib/bass/common.sh 644"
+  assert_called "add_file $BASS_ROOT/usr/lib/bass/report.sh /usr/lib/bass/report.sh 644"
+  for b in bash env timeout journalctl systemctl lsblk sha256sum; do assert_called "add_binary $b"; done
+  ! grep -q '^warning\|^error' "$BASS_TEST_LOG" || false
+  # Font only when installed.
+  ! grep -q 'consolefonts' "$BASS_TEST_LOG" || false
+  mkdir -p "$BASS_ROOT/usr/share/kbd/consolefonts"
+  : >"$BASS_ROOT/usr/share/kbd/consolefonts/ter-v24b.psf.gz"
+  run hook_build
+  assert_called "add_file $BASS_ROOT/usr/share/kbd/consolefonts/ter-v24b.psf.gz /usr/share/kbd/consolefonts/ter-v24b.psf.gz 644"
+  assert_called "add_binary setfont"
+  # Never unlocks root or changes the image's accounts.
+  ! grep -hv '^[[:space:]]*#' "$SETTINGS/$HOOK_REL" "$SETTINGS/initcpio/bass-report.conf" | grep -qE 'shadow|passwd|sulogin|SYSTEMD_SULOGIN_FORCE' || false
+  grep -q '^help()' "$SETTINGS/$HOOK_REL"
+}
+
+@test "mkinitcpio hook: a busybox initramfs or a missing bass is skipped with a warning, never an error" {
+  BUILDROOT="$BASS_ROOT/build"
+  mkdir -p "$BUILDROOT"
+  bass_files_in_root
+  run hook_build
+  [ "$status" -eq 0 ]
+  grep -q '^warning .*systemd' "$BASS_TEST_LOG"
+  ! grep -q '^add_' "$BASS_TEST_LOG" || false
+  : >"$BASS_TEST_LOG"
+  mkdir -p "$BUILDROOT/usr/lib/systemd/system"
+  : >"$BUILDROOT/usr/lib/systemd/system/emergency.service"
+  rm "$BASS_ROOT/usr/lib/bass/report.sh"
+  run hook_build
+  [ "$status" -eq 0 ]
+  grep -q '^warning ' "$BASS_TEST_LOG"
+  ! grep -q '^add_' "$BASS_TEST_LOG" || false
+}
+
+@test "initramfs drop-in prints the report before sulogin, bounded below the 90 s start timeout" {
+  f="$SETTINGS/initcpio/bass-report.conf"
+  grep -qx '\[Service\]' "$f"
+  line="$(grep '^ExecStartPre=' "$f")"
+  [[ "$line" =~ ^ExecStartPre=-/usr/bin/timeout\ ([0-9]+)\ /usr/bin/bass\ report\ initrd\ --screen$ ]]
+  [ "${BASH_REMATCH[1]}" -lt 90 ]
+  ! grep -qE '^(ExecStart|TimeoutStartSec|StandardInput|User)=' "$f" || false
+}
+
+@test "initramfs hook, drop-in and HOOKS+=(bass-report) are packaged" {
+  [ "$(awk '$1=="initcpio/install/bass-report"{print $2}' "$SETTINGS/files.manifest")" = /usr/lib/initcpio/install/bass-report ]
+  [ "$(awk '$1=="initcpio/bass-report.conf"{print $2}' "$SETTINGS/files.manifest")" = /usr/share/bass/initcpio/bass-report.conf ]
+  [ "$(awk '$1=="mkinitcpio/90-bass-report.conf"{print $2}' "$SETTINGS/files.manifest")" = /etc/mkinitcpio.conf.d/90-bass-report.conf ]
+  grep -qx 'HOOKS+=(bass-report)' "$SETTINGS/mkinitcpio/90-bass-report.conf"
+  # bass-post's HOOKS=( parser must not mistake the append for the initramfs type.
+  ! grep -q '^HOOKS=' "$SETTINGS/mkinitcpio/90-bass-report.conf" || false
+  grep -q "'mkinitcpio'" "$SETTINGS/PKGBUILD"
+}
+
+@test "install replay checks that the installed initramfs carries the report" {
+  r="$BASS_REPO_DIR/tests/iso/install-replay.sh"
+  grep -q 'lsinitcpio' "$r"
+  grep -q 'etc/systemd/system/emergency.service.d/bass-report.conf' "$r"
+  grep -q 'usr/lib/bass/report.sh' "$r"
+}
+
+@test "report.sh and the initramfs hook pass shellcheck" {
+  command -v shellcheck >/dev/null || skip "shellcheck not installed"
+  shellcheck -x "$CLI/lib/report.sh" "$SETTINGS/$HOOK_REL"
+}
