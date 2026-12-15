@@ -392,9 +392,11 @@ spa() { python3 "$BASS_REPO_DIR/tests/bats/spajson.py" "$1"; }
 import json, sys
 mods = json.load(open(sys.argv[1]))["context.modules"]
 by = {m["args"]["capture.props"]["node.name"]: m["args"] for m in mods}
-assert set(by) == {"bass_hear_game", "bass_hear_chat", "bass_hear_music", "bass_hear_system"}, by.keys()
+assert set(by) == {"bass_hear_game", "bass_hear_game_comp", "bass_hear_game_stereo", "bass_hear_chat", "bass_hear_music", "bass_hear_system"}, by.keys()
+assert len(mods) == 6
 G = "alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi__"
-want = {"bass_hear_game": "Line1", "bass_hear_chat": "Headphones", "bass_hear_music": "Line2", "bass_hear_system": "Speaker"}
+want = {"bass_hear_game": "Line1", "bass_hear_game_comp": "Line1", "bass_hear_game_stereo": "Line1",
+        "bass_hear_chat": "Headphones", "bass_hear_music": "Line2", "bass_hear_system": "Speaker"}
 for n, a in by.items():
     assert a["playback.props"]["target.object"] == G + want[n] + "__sink", n
     g = a["filter.graph"]
@@ -427,8 +429,9 @@ PY
 import json, sys
 rules = json.load(open(sys.argv[1]))["stream.rules"]
 tgt = [r["actions"]["update-props"]["target.object"] for r in rules]
-assert tgt == ["bass_hear_game", "bass_hear_chat", "bass_hear_system", "bass_hear_music"], tgt
-assert any('wine(64)?-preloader' in str(m) for m in rules[0]["matches"])
+assert tgt == ["bass_hear_game", "bass_hear_game_comp", "bass_hear_game_stereo",
+               "bass_hear_game", "bass_hear_chat", "bass_hear_system", "bass_hear_music"], tgt
+assert any('wine(64)?-preloader' in str(m) for m in rules[3]["matches"])
 PY
   # same matches as the 1.0 routing file (later file wins)
   for m in 'steam|steamwebhelper' 'wine(64)?-preloader' 'vesktop' 'zen(-bin)?' 'spotify'; do
@@ -478,18 +481,167 @@ PY
   grep -qE '^easyeffects/output/Bass-Game-Focus.json /usr/share/easyeffects/output/Bass-Game-Focus.json 644$' "$SETTINGS/files.manifest"
 }
 
-@test "virtual surround mixes 8 channels at 0.35 each so loud scenes do not clip" {
+# Python helpers for the generated hear-better graph (read by hear_py).
+HEAR_PY='
+import json, math, re, sys
+LIM = "http://lsp-plug.in/plugins/lv2/limiter_stereo"
+COMP = "http://lsp-plug.in/plugins/lv2/compressor_stereo"
+def db(x): return 20 * math.log10(x)
+def sinks(p):
+    return {m["args"]["capture.props"]["node.name"]: m["args"] for m in json.load(open(p))["context.modules"]}
+def nodes(a): return {n["name"]: n for n in a["filter.graph"]["nodes"]}
+def path(a, side=0):
+    """[(node, in port, out port)] from the first input (FL or L) to output <side>."""
+    g = a["filter.graph"]; N = nodes(a)
+    links = {l["output"]: l["input"] for l in g.get("links", [])}
+    port, out, hops = g["inputs"][0], g["outputs"][side], []
+    if side and N[port.split(":")[0]]["type"] != "sofa":
+        port = g["inputs"][1]
+    for _ in range(200):
+        n, p = port.split(":", 1); t = N[n]["type"]
+        op = ("Out L", "Out R")[side] if t == "sofa" else p.replace("in_", "out_") if t == "lv2" else "Out"
+        hops.append((n, p, op))
+        if n + ":" + op == out: return hops
+        port = links[n + ":" + op]
+    raise AssertionError("no path to " + out)
+def gain(a, side=0):
+    """Linear gain along the path; HRTF (sofa) and biquads count as unity."""
+    N = nodes(a); g = 1.0
+    for n, p, op in path(a, side):
+        x = N[n]; c = x.get("control", {})
+        if x["type"] == "builtin" and x["label"] == "mixer": g *= c.get("Gain " + p.split()[-1], 1.0)
+        elif x["type"] == "builtin" and x["label"] == "linear": g *= c.get("Mult", 1.0)
+        elif x["type"] == "lv2": g *= c.get("g_in", 1.0) * c.get("g_out", 1.0) * c.get("mk", 1.0)
+    return g
+def ends_in_limiter(a):
+    g = a["filter.graph"]; lim = nodes(a)["lim"]
+    assert g["outputs"] == ["lim:out_l", "lim:out_r"], g["outputs"]
+    assert lim["type"] == "lv2" and lim["plugin"] == LIM, lim
+    assert abs(db(lim["control"]["th"]) + 1.0) < 0.01 and lim["control"]["boost"] == 0, lim
+    assert [h[0] for h in path(a, 0)][-1] == "lim" and [h[0] for h in path(a, 1)][-1] == "lim"
+'
+hear_py() { python3 - "$@" < <(printf '%s\n' "$HEAR_PY"; cat); }
+
+GAME_SINKS='["bass_hear_game","bass_hear_game_comp","bass_hear_game_stereo"]'
+
+@test "every game sink ends in the LSP stereo limiter at -1 dBFS (on, on eq, on surround)" {
   hear_env
-  "$BASS" audio hear on surround
-  spa "$PWF" >"$BASS_ROOT/pw.json"
-  python3 - "$BASS_ROOT/pw.json" <<'PY'
-import json, sys
-g = [m for m in json.load(open(sys.argv[1]))["context.modules"] if m["args"]["capture.props"]["node.name"] == "bass_hear_game"][0]
-mix = {n["name"]: n for n in g["args"]["filter.graph"]["nodes"] if n.get("label") == "mixer"}
-for m in mix.values():
-    assert [m["control"]["Gain %d" % i] for i in range(1, 9)] == [0.35] * 8
-assert all("gain" not in n.get("config", {}) for n in g["args"]["filter.graph"]["nodes"])
+  for mode in "" eq surround; do
+    # shellcheck disable=SC2086
+    "$BASS" audio hear on $mode
+    spa "$PWF" >"$BASS_ROOT/pw.json"
+    hear_py "$BASS_ROOT/pw.json" "$mode" <<'PY'
+by = sinks(sys.argv[1])
+for n in ("bass_hear_game", "bass_hear_game_comp", "bass_hear_game_stereo"):
+    ends_in_limiter(by[n])
+    assert by[n]["playback.props"]["node.passive"] is True, n
+for n in ("bass_hear_chat", "bass_hear_music", "bass_hear_system"):
+    assert "lim" not in nodes(by[n]), n
+sofa = lambda n: any(x["type"] == "sofa" for x in by[n]["filter.graph"]["nodes"])
+sur = sys.argv[2] != "eq"
+assert sofa("bass_hear_game") == sur and sofa("bass_hear_game_comp") == sur, sys.argv[2]
+assert not sofa("bass_hear_game_stereo")
+assert by["bass_hear_game_stereo"]["capture.props"]["audio.channels"] == 2
+assert by["bass_hear_game_comp"]["capture.props"]["audio.channels"] == (8 if sur else 2)
 PY
+  done
+}
+
+@test "competitive sink: correction, then the competitive EQ and compressor, then the limiter" {
+  hear_env
+  "$BASS" audio hear on
+  spa "$PWF" >"$BASS_ROOT/pw.json"
+  hear_py "$BASS_ROOT/pw.json" <<'PY'
+a = sinks(sys.argv[1])["bass_hear_game_comp"]; N = nodes(a)
+for side, s in ((0, "L"), (1, "R")):
+    hops = [h[0] for h in path(a, side)]
+    assert hops[0] == "spFL" and hops[1] == "mix" + s, hops
+    assert hops[2:] == ["e%s_pre" % s] + ["e%s_%d" % (s, i) for i in range(1, 11)] + \
+        ["c%s_%d" % (s, i) for i in (1, 2, 3)] + ["comp", "lim"], hops
+    want = [("bq_lowshelf", 120, -4, 0.7), ("bq_peaking", 2500, 4, 0.9), ("bq_peaking", 5000, 2, 1.5)]
+    got = [(N["c%s_%d" % (s, i)]["label"], N["c%s_%d" % (s, i)]["control"]["Freq"],
+            N["c%s_%d" % (s, i)]["control"]["Gain"], N["c%s_%d" % (s, i)]["control"]["Q"]) for i in (1, 2, 3)]
+    assert got == want, got
+c = N["comp"]
+assert c["type"] == "lv2" and c["plugin"] == COMP, c
+k = c["control"]
+assert abs(db(k["al"]) + 30) < 0.01 and k["cr"] == 3 and k["at"] == 5 and k["rt"] == 80, k
+assert abs(db(k["mk"]) - 6) < 0.01 and k["cm"] == 0, k
+# the full-sound and stereo sinks have no competitive tuning
+for n in ("bass_hear_game", "bass_hear_game_stereo"):
+    assert not any(x["name"].startswith(("cL_", "cR_", "comp")) for x in sinks(sys.argv[1])[n]["filter.graph"]["nodes"]), n
+PY
+}
+
+@test "1.2.1: the 7.1 sink is as loud as the stereo sink (summed gains within 1 dB)" {
+  hear_env
+  for mode in "" surround; do
+    # shellcheck disable=SC2086
+    "$BASS" audio hear on $mode
+    spa "$PWF" >"$BASS_ROOT/pw.json"
+    hear_py "$BASS_ROOT/pw.json" <<'PY'
+by = sinks(sys.argv[1])
+sur, st = by["bass_hear_game"], by["bass_hear_game_stereo"]
+assert any(x["type"] == "sofa" for x in sur["filter.graph"]["nodes"])
+for side in (0, 1):
+    d = db(gain(sur, side)) - db(gain(st, side))
+    assert abs(d) <= 1.0, "surround is %.1f dB from stereo" % d
+PY
+  done
+}
+
+@test "per-game sound rules come before the generic game rule, and a game's own setting wins" {
+  hear_env
+  "$BASS" audio hear on
+  spa "$PUF" >"$BASS_ROOT/pu.json"
+  python3 - "$BASS_ROOT/pu.json" <<'PY'
+import json, re, sys
+rules = json.load(open(sys.argv[1]))["stream.rules"]
+tgt = lambda r: r["actions"]["update-props"]["target.object"]
+prop = {m.get("bass.game.sound"): tgt(r) for r in rules for m in r["matches"] if m.get("bass.game.sound")}
+assert prop == {"surround": "bass_hear_game", "comp": "bass_hear_game_comp", "stereo": "bass_hear_game_stereo"}, prop
+first_generic = min(i for i, r in enumerate(rules) if "wine(64)?-preloader" in json.dumps(r))
+last_prop = max(i for i, r in enumerate(rules) if any(isinstance(m.get("bass.game.sound"), str) for m in r["matches"]))
+assert last_prop < first_generic, (last_prop, first_generic)
+
+# PipeWire (pw_conf_match_rules) applies EVERY matching rule in order, so a
+# later rule overrides an earlier one: emulate it (pw_conf_find_match).
+def ok(want, props, key):
+    neg = isinstance(want, str) and want.startswith("!")
+    if neg: want = want[1:]
+    have = props.get(key)
+    if want is None or want == "null": r = have is None
+    elif have is None: r = False
+    elif want.startswith("~"): r = re.search(want[1:], have) is not None
+    else: r = have == want
+    return r != neg
+def route(props):
+    t = None
+    for r in rules:
+        if any(all(ok(v, props, k) for k, v in m.items()) for m in r["matches"]):
+            t = tgt(r)
+    return t
+S = {"media.class": "Stream/Output/Audio"}
+wine = dict(S, **{"application.process.binary": "wine64-preloader", "application.name": "cs2.exe"})
+assert route(dict(wine, **{"bass.game.sound": "comp"})) == "bass_hear_game_comp"
+assert route(dict(wine, **{"bass.game.sound": "stereo"})) == "bass_hear_game_stereo"
+assert route(dict(wine, **{"bass.game.sound": "surround"})) == "bass_hear_game"
+assert route(wine) == "bass_hear_game"
+assert route(dict(S, **{"application.process.binary": "steam"})) == "bass_hear_game"
+assert route(dict(S, **{"application.process.binary": "gamescope-wl", "bass.game.sound": "stereo"})) == "bass_hear_game_stereo"
+assert route(dict(S, **{"application.process.binary": "vesktop"})) == "bass_hear_chat"
+PY
+}
+
+@test "hear status --json lists the game sinks while on, none while off" {
+  hear_env
+  "$BASS" audio hear on eq
+  run "$BASS" audio hear status --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e --argjson s "$GAME_SINKS" '.hear and .eq and .game_sinks == $s'
+  "$BASS" audio hear off
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '(.hear | not) and .game_sinks == []'
 }
 
 @test "hear on/off tells you to restart Vesktop when it is open (it loses its devices)" {

@@ -9,7 +9,10 @@
 #     plays through them; no extra program):
 #       bass_hear_game    "Bass Game (surround)": 7.1 in, headphone virtual
 #                         surround (HRTF, libmysofa's MIT KEMAR head), then
-#                         the HD 280 PRO correction -> GoXLR Game (Line1)
+#                         the HD 280 PRO correction, then a limiter at
+#                         -1 dBFS -> GoXLR Game (Line1)
+#       bass_hear_game_comp    the same plus competitive tuning
+#       bass_hear_game_stereo  correction and limiter only (see "Game sinks")
 #       bass_hear_chat    voice clarity (high-pass 90 Hz, +3 dB at 3 kHz) and
 #                         correction -> GoXLR Chat (Headphones)
 #       bass_hear_music   correction only -> GoXLR Music (Line2)
@@ -18,8 +21,9 @@
 #  ~/.config/pipewire/pipewire-pulse.conf.d/60-bass-hear.conf
 #     the 1.0 routing rules again, pointing at those sinks (a later file's
 #     rules win).
-# bass-game sets PULSE_SINK=bass_hear_game while this is on, so Proton games
-# see a 7.1 device and output real surround.
+# While this is on, bass-game points games at the game sinks (PULSE_SINK;
+# the per-game choice adds PULSE_PROP bass.game.sound, see the pulse rules),
+# so Proton games see a 7.1 device and output real surround.
 # Correction: AutoEq, oratory1990 measurement of the Sennheiser HD 280 Pro
 # (github.com/jaakkopasanen/AutoEq, MIT licence), preamp -5.8 dB so it never
 # clips. "on surround" or "on eq" picks one part; "on" is both.
@@ -64,8 +68,6 @@ _hear_eq_links() {
     prev="${p}_$i"
   done
 }
-
-_hear_last() { printf '%s_%d' "$1" "${#_HEAR_EQ[@]}"; }
 
 # _hear_stereo_sink <name> <description> <target> <eq 0|1> <voice 0|1> <priority>
 _hear_stereo_sink() {
@@ -116,71 +118,163 @@ EOF
 EOF
 }
 
-# _hear_game_sink <surround 0|1> <eq 0|1>
+# --- Game sinks -----------------------------------------------------------
+# Three sinks, all -> GoXLR Game (Line1), all ending in the limiter (1.2.1):
+#   bass_hear_game         full sound: 7.1 -> HRTF -> correction -> limiter
+#   bass_hear_game_comp    the same, then competitive tuning (EQ that lifts
+#                          footsteps and callouts, lowers rumble; compressor)
+#                          -> limiter
+#   bass_hear_game_stereo  stereo: correction -> limiter
+# bass-game picks one per game (PULSE_PROP bass.game.sound=surround|comp|
+# stereo, matched by the pulse rules below). "on eq" (no surround): there is
+# no 7.1, so bass_hear_game and bass_hear_game_comp are stereo too:
+# bass_hear_game = bass_hear_game_stereo (correction), bass_hear_game_comp =
+# correction + competitive tuning. "on surround" (no eq): no correction in
+# any of the three, as in every other Bass sink.
+#
+# Loudness (1.2.1 fix: surround was ~15 dB quieter, mixer 0.35 x preamp
+# 0.51). Each mixer input is now at unity, so one channel's path through the
+# 7.1 sink has the same configured gain as through the stereo sink (mixer 1.0
+# x preamp, against preamp), within the 1 dB target. Assumption: the SOFA
+# HRTF counts as unity gain (the test sums the configured gains in the graph;
+# the HRTF's own level is not part of that sum). Eight channels adding up
+# can now go over 0 dBFS: PipeWire mixes in float, so nothing clips inside the
+# graph, and the limiter at the end holds every game sink at -1 dBFS.
+#
+# LSP LV2 plugins (package lsp-plugins-lv2). URIs and control port symbols are
+# from the plugin's own LV2 description, lsp-plugins.lv2/limiter_stereo.ttl
+# and compressor_stereo.ttl (lsp-plugins-lv2 1.2.14, the same symbols as the
+# 1.2.x Arch package), read from
+# http://archive.ubuntu.com/ubuntu/pool/universe/l/lsp-plugins/lsp-plugins-lv2_1.2.14-1_amd64.deb
+# (lv2info is not available where this was written; `lv2info <uri>` on the
+# PC lists the same ports). Gain ports (th, al, mk) are linear, not dB.
+# Audio ports: in_l in_r out_l out_r.
+#   limiter_stereo: th = threshold (0.891251 = -1 dB); boost = "gain boost",
+#     which would add back the threshold so peaks land at 0 dBFS (Easy
+#     Effects' manual, https://wwmm.github.io/easyeffects/limiter.html):
+#     off, so peaks stay at -1 dBFS. Lookahead, attack, release: LSP defaults.
+#   compressor_stereo: cm = mode (0 = downward), al = attack threshold
+#     (0.031623 = -30 dB), cr = ratio, at/rt = attack/release ms,
+#     mk = makeup (1.995262 = +6 dB).
+# PipeWire filter-chain LV2 node syntax (docs.pipewire.org,
+# page_module_filter_chain): { type = lv2 plugin = "<uri>" name = <n>
+# control = { "<port symbol>" = <value> } }; ports are "<name>:<symbol>".
+_HEAR_LSP=http://lsp-plug.in/plugins/lv2
+_HEAR_MIX=1.0
+_HEAR_LIMIT='"th" = 0.891251 "boost" = 0'
+_HEAR_COMP='"cm" = 0 "al" = 0.031623 "cr" = 3.0 "at" = 5.0 "rt" = 80.0 "mk" = 1.995262'
+# Competitive tuning, before the compressor: type freq gain q
+_HEAR_COMP_EQ=(
+  "bq_lowshelf 120 -4.0 0.7"
+  "bq_peaking 2500 4.0 0.9"
+  "bq_peaking 5000 2.0 1.5"
+)
+
+# Graph builder for the game sinks (explicit L/R paths: the stereo LV2 nodes
+# cannot be duplicated per channel like the mono builtin chains above).
+# Uses the caller's locals: nodes links (arrays), head tail (assoc, by L/R).
+_hg_node() { nodes+=("                    $1"); }
+# _hg_step <L|R> <in port> <out port>: append a stage to one side.
+_hg_step() {
+  if [[ -n "${tail[$1]:-}" ]]; then
+    links+=("                    { output = \"${tail[$1]}\" input = \"$2\" }")
+  else
+    head[$1]="$2"
+  fi
+  tail[$1]="$3"
+}
+# _hg_stereo <name>: a stereo LV2 node (in_l/in_r -> out_l/out_r) on both sides.
+_hg_stereo() {
+  _hg_step L "$1:in_l" "$1:out_l"
+  _hg_step R "$1:in_r" "$1:out_r"
+}
+
+# _hear_game_sink <node> <description> <surround 0|1> <eq 0|1> <comp 0|1>
 _hear_game_sink() {
-  local sur="$1" eq="$2" ch az el i
+  local node="$1" desc="$2" sur="$3" eq="$4" comp="$5" ch az el s i t f g q
+  local -a nodes=() links=() ins=()
+  local -A head=() tail=()
   local -a chans=(FL FR FC LFE RL RR SL SR)
   local -A azim=([FL]=30 [FR]=330 [FC]=0 [LFE]=0 [RL]=150 [RR]=210 [SL]=90 [SR]=270)
-  if ! ((sur)); then
-    _hear_stereo_sink bass_hear_game "Bass Game" "${_HEAR_GOXLR}__Line1__sink" "$eq" 0 1000
-    return
+  if ((sur)); then
+    for ch in "${chans[@]}"; do
+      el=0.0
+      [[ "$ch" == LFE ]] && el=-60.0
+      az="${azim[$ch]}"
+      _hg_node "$(printf '{ type = sofa label = spatializer name = sp%s config = { filename = "%s" } control = { "Azimuth" = %s.0 "Elevation" = %s "Radius" = 3.0 } }' \
+        "$ch" "$_HEAR_SOFA" "$az" "$el")"
+      ins+=("sp$ch:In")
+    done
+    local gains=""
+    for i in 1 2 3 4 5 6 7 8; do gains+="\"Gain $i\" = $_HEAR_MIX "; done
+    for s in L R; do
+      _hg_node "{ type = builtin label = mixer name = mix$s control = { ${gains% } } }"
+      i=1
+      for ch in "${chans[@]}"; do
+        links+=("                    { output = \"sp$ch:Out $s\" input = \"mix$s:In $i\" }")
+        i=$((i + 1))
+      done
+      tail[$s]="mix$s:Out"
+    done
   fi
+  for s in L R; do
+    if ((eq)); then
+      _hg_node "$(printf '{ type = builtin label = linear name = e%s_pre control = { "Mult" = %s "Add" = 0.0 } }' "$s" "$_HEAR_PREAMP")"
+      _hg_step "$s" "e${s}_pre:In" "e${s}_pre:Out"
+      for i in "${!_HEAR_EQ[@]}"; do
+        read -r t f g q <<<"${_HEAR_EQ[$i]}"
+        _hg_node "$(printf '{ type = builtin label = %s name = e%s_%d control = { "Freq" = %s "Q" = %s "Gain" = %s } }' "$t" "$s" "$((i + 1))" "$f" "$q" "$g")"
+        _hg_step "$s" "e${s}_$((i + 1)):In" "e${s}_$((i + 1)):Out"
+      done
+    fi
+    if ((comp)); then
+      for i in "${!_HEAR_COMP_EQ[@]}"; do
+        read -r t f g q <<<"${_HEAR_COMP_EQ[$i]}"
+        _hg_node "$(printf '{ type = builtin label = %s name = c%s_%d control = { "Freq" = %s "Q" = %s "Gain" = %s } }' "$t" "$s" "$((i + 1))" "$f" "$q" "$g")"
+        _hg_step "$s" "c${s}_$((i + 1)):In" "c${s}_$((i + 1)):Out"
+      done
+    fi
+  done
+  if ((comp)); then
+    _hg_node "{ type = lv2 plugin = \"$_HEAR_LSP/compressor_stereo\" name = comp control = { $_HEAR_COMP } }"
+    _hg_stereo comp
+  fi
+  _hg_node "{ type = lv2 plugin = \"$_HEAR_LSP/limiter_stereo\" name = lim control = { $_HEAR_LIMIT } }"
+  _hg_stereo lim
+  ((sur)) || ins=("${head[L]}" "${head[R]}")
+
   cat <<EOF
     { name = libpipewire-module-filter-chain
         flags = [ nofail ]
         args = {
-            node.description = "Bass Game (surround)"
-            media.name       = "Bass Game (surround)"
+            node.description = "$desc"
+            media.name       = "$desc"
             filter.graph = {
                 nodes = [
 EOF
-  for ch in "${chans[@]}"; do
-    el=0.0
-    [[ "$ch" == LFE ]] && el=-60.0
-    az="${azim[$ch]}"
-    printf '                    { type = sofa label = spatializer name = sp%s config = { filename = "%s" } control = { "Azimuth" = %s.0 "Elevation" = %s "Radius" = 3.0 } }\n' \
-      "$ch" "$_HEAR_SOFA" "$az" "$el"
-  done
-  # 8 channels add up in each mixer: 0.35 each keeps loud scenes from clipping
-  local gains='"Gain 1" = 0.35 "Gain 2" = 0.35 "Gain 3" = 0.35 "Gain 4" = 0.35 "Gain 5" = 0.35 "Gain 6" = 0.35 "Gain 7" = 0.35 "Gain 8" = 0.35'
-  printf '                    { type = builtin label = mixer name = mixL control = { %s } }\n' "$gains"
-  printf '                    { type = builtin label = mixer name = mixR control = { %s } }\n' "$gains"
-  if ((eq)); then
-    _hear_eq_nodes eL
-    _hear_eq_nodes eR
-  fi
+  printf '%s\n' "${nodes[@]}"
   echo "                ]"
   echo "                links = ["
-  i=1
-  for ch in "${chans[@]}"; do
-    printf '                    { output = "sp%s:Out L" input = "mixL:In %d" }\n' "$ch" "$i"
-    printf '                    { output = "sp%s:Out R" input = "mixR:In %d" }\n' "$ch" "$i"
-    i=$((i + 1))
-  done
-  if ((eq)); then
-    printf '                    { output = "mixL:Out" input = "eL_pre:In" }\n'
-    printf '                    { output = "mixR:Out" input = "eR_pre:In" }\n'
-    _hear_eq_links eL
-    _hear_eq_links eR
-  fi
+  ((${#links[@]})) && printf '%s\n' "${links[@]}"
   echo "                ]"
-  printf '                inputs  = [ "spFL:In" "spFR:In" "spFC:In" "spLFE:In" "spRL:In" "spRR:In" "spSL:In" "spSR:In" ]\n'
-  if ((eq)); then
-    printf '                outputs = [ "%s:Out" "%s:Out" ]\n' "$(_hear_last eL)" "$(_hear_last eR)"
+  printf '                inputs  = [%s ]\n' "$(printf ' "%s"' "${ins[@]}")"
+  printf '                outputs = [ "%s" "%s" ]\n' "${tail[L]}" "${tail[R]}"
+  if ((sur)); then
+    set -- 8 "FL FR FC LFE RL RR SL SR"
   else
-    printf '                outputs = [ "mixL:Out" "mixR:Out" ]\n'
+    set -- 2 "FL FR"
   fi
   cat <<EOF
             }
             capture.props = {
-                node.name      = "bass_hear_game"
+                node.name      = "$node"
                 media.class    = Audio/Sink
-                audio.channels = 8
-                audio.position = [ FL FR FC LFE RL RR SL SR ]
+                audio.channels = $1
+                audio.position = [ $2 ]
                 priority.session = 1000
             }
             playback.props = {
-                node.name      = "bass_hear_game.out"
+                node.name      = "$node.out"
                 node.passive   = true
                 audio.channels = 2
                 audio.position = [ FL FR ]
@@ -195,7 +289,14 @@ _hear_pw_conf() {
   local sur="$1" eq="$2"
   echo "# Bass hear-better audio (bass audio hear on|off). Generated; do not edit."
   echo "context.modules = ["
-  _hear_game_sink "$sur" "$eq"
+  if ((sur)); then
+    _hear_game_sink bass_hear_game "Bass Game (surround)" 1 "$eq" 0
+    _hear_game_sink bass_hear_game_comp "Bass Game (surround, competitive)" 1 "$eq" 1
+  else
+    _hear_game_sink bass_hear_game "Bass Game" 0 "$eq" 0
+    _hear_game_sink bass_hear_game_comp "Bass Game (competitive)" 0 "$eq" 1
+  fi
+  _hear_game_sink bass_hear_game_stereo "Bass Game (stereo)" 0 "$eq" 0
   _hear_stereo_sink bass_hear_chat "Bass Chat (voice clarity)" "${_HEAR_GOXLR}__Headphones__sink" "$eq" 1 1000
   _hear_stereo_sink bass_hear_music "Bass Music" "${_HEAR_GOXLR}__Line2__sink" "$eq" 0 1000
   _hear_stereo_sink bass_hear_system "Bass System" "${_HEAR_GOXLR}__Speaker__sink" "$eq" 0 2600
@@ -214,13 +315,26 @@ _hear_rule() {
   echo "  }"
 }
 
+# Per-game sound: bass-game starts a game with PULSE_PROP="bass.game.sound=
+# surround|comp|stereo" (pipewire-pulse copies the client's properties onto
+# its streams). These rules come first. PipeWire applies EVERY matching rule
+# in order and a later one overrides an earlier one (pw_conf_match_rules in
+# src/pipewire/conf.c, PipeWire 1.6.11), so order alone cannot make them win:
+# the generic game rule after them also requires bass.game.sound to be unset
+# (null), and never touches a stream that carries its own choice.
 _hear_pulse_conf() {
+  local nop='bass.game.sound = null'
   echo "# Bass hear-better audio routing (bass audio hear on|off). Generated; do not edit."
-  echo "# Same matches as /usr/share/pipewire/pipewire-pulse.conf.d/50-bass-goxlr-routing.conf."
+  echo "# Same matches as /usr/share/pipewire/pipewire-pulse.conf.d/50-bass-goxlr-routing.conf,"
+  echo "# after the per-game sound rules (bass.game.sound, set by bass-game)."
   echo "stream.rules = ["
-  _hear_rule bass_hear_game 'application.process.binary = "~^(steam|steamwebhelper)$"' \
-    'application.process.binary = "~^gamescope"' 'application.process.binary = "~^wine(64)?-preloader$"' \
-    'application.name = "~[.](exe|EXE)$"'
+  _hear_rule bass_hear_game 'bass.game.sound = "surround"'
+  _hear_rule bass_hear_game_comp 'bass.game.sound = "comp"'
+  _hear_rule bass_hear_game_stereo 'bass.game.sound = "stereo"'
+  _hear_rule bass_hear_game "$nop, application.process.binary = \"~^(steam|steamwebhelper)\$\"" \
+    "$nop, application.process.binary = \"~^gamescope\"" \
+    "$nop, application.process.binary = \"~^wine(64)?-preloader\$\"" \
+    "$nop, application.name = \"~[.](exe|EXE)\$\""
   _hear_rule bass_hear_chat 'application.process.binary = "vesktop"' 'application.name = "~^[Vv]esktop$"'
   _hear_rule bass_hear_system 'application.process.binary = "~^zen(-bin)?$"' 'application.name = "~^Zen( Browser)?$"'
   _hear_rule bass_hear_music 'application.process.binary = "spotify"'
@@ -282,7 +396,10 @@ _hear_status() {
     grep -q 'name = e_pre\|name = eL_pre' "$(_hear_pw_file)" && eq=true
   fi
   if ((json)); then
-    bass_json hear "$on" surround "$sur" eq "$eq"
+    local j sinks='[]'
+    [[ "$on" == true ]] && sinks='["bass_hear_game","bass_hear_game_comp","bass_hear_game_stereo"]'
+    j="$(bass_json hear "$on" surround "$sur" eq "$eq")"
+    printf '%s,"game_sinks":%s}\n' "${j%\}}" "$sinks"
   else
     echo "Hear-better: $([[ "$on" == true ]] && echo on || echo off) (surround: $sur, HD 280 PRO correction: $eq)"
   fi

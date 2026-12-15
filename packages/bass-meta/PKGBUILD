@@ -32,7 +32,8 @@ depends=(
   'coolercontrol' 'coolercontrold' 'it87-dkms-git' 'dkms' 'linux-cachyos-headers' 'lm_sensors'
   # webcam controls (lock exposure, white balance, gain, focus; best mode)
   'cameractrls'
-  # audio + GoXLR
+  # audio + GoXLR (lsp-plugins-lv2: also the compressor and limiter in the
+  # hear-better game sinks, bass audio hear on)
   'easyeffects' 'lsp-plugins-lv2' 'goxlr-utility' 'goxlr-utility-ui'
   # games / mods (CurseForge: official AppImage, see docs/INSTALL.md)
   'grimoire-bin'
