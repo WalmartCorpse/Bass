@@ -40,6 +40,8 @@ depends=(
   'snapper' 'snap-pac' 'limine' 'limine-snapper-sync' 'sbctl' 'firewalld' 'apparmor'
   # backups, apps, tools
   'restic' 'flatpak' 'paru'
+  # speaker-test
+  'alsa-utils'
   # firmware (network, Bluetooth)
   'linux-firmware'
   # controllers

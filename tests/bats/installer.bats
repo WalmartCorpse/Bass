@@ -122,6 +122,28 @@ installed_tree() {
 
 # --- bass-post --------------------------------------------------------------
 
+@test "bass-post syncs pacman databases when online" {
+  installed_tree
+  run "$SCRIPTS/bass-post"
+  [ "$status" -eq 0 ]
+  assert_called "pacman -Sy --noconfirm"
+}
+
+@test "bass-post skips the database sync when offline and still succeeds" {
+  installed_tree
+  fake curl 7
+  run "$SCRIPTS/bass-post"
+  [ "$status" -eq 0 ]
+  ! grep -q '^pacman -Sy' "$BASS_TEST_LOG" || false
+}
+
+@test "first update syncs databases when missing" {
+  # The Control Center's Updates page runs paru -Syu: the -y refreshes the
+  # sync databases a fresh install does not have yet.
+  cmd="$(python3 -I -c "import ast,sys; t=ast.parse(open('$BASS_REPO_DIR/packages/bass-controlcenter/pysrc/bass_cc/pages/updates.py').read()); print([ast.literal_eval(n.value) for n in t.body if isinstance(n, ast.Assign) and n.targets[0].id=='UPDATE_CMD'][0][1])")"
+  [[ "$cmd" == -S*y*u* ]]
+}
+
 @test "post removes live-only packages before snapshots are set up" {
   installed_tree
   run "$SCRIPTS/bass-post"

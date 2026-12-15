@@ -77,3 +77,8 @@ setup() {
   [ -z "$bad" ] || { echo "makepkg wipes these:$bad" >&2; return 1; }
   ! grep -n '\$startdir/src\|"\$src/src/' "$BASS_REPO_DIR"/packages/bass-*/PKGBUILD
 }
+
+@test "bass-meta depends on alsa-utils" {
+  deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
+  [[ "$deps" == *"'alsa-utils'"* ]]
+}

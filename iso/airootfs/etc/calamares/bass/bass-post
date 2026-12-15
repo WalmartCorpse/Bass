@@ -22,6 +22,7 @@
 #      a package enabled;
 #   6. kernel command line: keep `splash`, add the LSM list (bass-root
 #      kernel-lsm, Task 6), then limine-update;
+#   6b. pacman sync databases (when online);
 #   7. Zen Browser: installed at ISO build time; installed here only if it is
 #      missing and the network is up;
 #   8. installation snapshot (like CachyOS's "Fresh Installation"), last.
@@ -188,6 +189,15 @@ fi
 if ! limine-update; then
   echo "bass-post: limine-update failed; the boot menu may be incomplete" >&2
   rc=1
+fi
+
+# 6b. pacman sync databases: the live image has none, so `pacman -S` on the
+# new system says "database file does not exist". Sync them when the network
+# is up; otherwise the first update (paru -Syu) does it.
+if curl -fsS --max-time 15 -o /dev/null https://archlinux.org; then
+  pacman -Sy --noconfirm || warn "could not sync the pacman databases; the first update will"
+else
+  warn "no network: pacman databases not synced; the first update will sync them"
 fi
 
 # 7. Zen Browser fallback

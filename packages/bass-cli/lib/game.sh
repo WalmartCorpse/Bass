@@ -106,6 +106,16 @@ _game_name() {
   return 0
 }
 
+# _game_is_tool <appid> <name>: 0 for a Steam tool (Proton, Steam Linux Runtime,
+# Steamworks redistributables), which are not games: hidden from `bass game
+# list`, never given the launch option.
+_game_is_tool() {
+  case "$1" in
+    228980 | 1070560 | 1391110 | 1628350 | 1493710) return 0 ;;
+  esac
+  [[ "$2" =~ ^(Proton |Steam\ Linux\ Runtime) ]]
+}
+
 _game_list() {
   local json="$1" lib f id name out="" seen=" " prof
   while IFS= read -r lib; do
@@ -117,6 +127,7 @@ _game_list() {
       [[ "$seen" == *" $id "* ]] && continue
       seen+="$id "
       name="$(sed -n 's/^[[:space:]]*"name"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$f" | head -n1)"
+      _game_is_tool "$id" "$name" && continue
       prof=false
       [[ -n "$(_game_profile_file "$id")" ]] && prof=true
       if ((json)); then

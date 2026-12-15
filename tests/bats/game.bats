@@ -41,6 +41,26 @@ teardown() {
   echo "$output" | jq -e '[.games[].name] | index("Deadlock") != null'
 }
 
+@test "game list hides Steam tools" {
+  for pair in '228980:Steamworks Common Redistributables' '1493710:Proton Experimental' '1628350:Steam Linux Runtime 3.0 (sniper)' '1070560:Steam Linux Runtime 1.0 (scout)' '2348590:Proton 9.0'; do
+    printf '"AppState"\n{\n\t"appid"\t\t"%s"\n\t"name"\t\t"%s"\n}\n' "${pair%%:*}" "${pair#*:}" >"$STEAM/steamapps/appmanifest_${pair%%:*}.acf"
+  done
+  run "$BASS" game list --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '[.games[].appid] | sort == ["1422450","570"]'
+  run "$BASS" game list
+  [ "$status" -eq 0 ]
+  [[ "$output" == *Deadlock* && "$output" != *Proton* && "$output" != *Runtime* && "$output" != *Redistributables* ]]
+}
+
+@test "_game_is_tool knows the Steam tools by appid and name" {
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; source "$1/packages/bass-cli/lib/game.sh"
+    _game_is_tool 228980 x && _game_is_tool 1070560 x && _game_is_tool 1391110 x && _game_is_tool 1628350 x && _game_is_tool 1493710 x &&
+    _game_is_tool 99 "Proton 9.0" && _game_is_tool 98 "Steam Linux Runtime 3.0" &&
+    ! _game_is_tool 570 "Dota 2" && ! _game_is_tool 97 "My Proton Game"' _ "$BASS_REPO_DIR"
+  [ "$status" -eq 0 ]
+}
+
 @test "bass-game with no profile runs the game unchanged, with NVAPI and frame generation off" {
   SteamAppId=570 run "$GAME" fakegame -foo
   [ "$status" -eq 0 ]
