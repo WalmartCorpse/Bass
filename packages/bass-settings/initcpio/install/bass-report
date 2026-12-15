@@ -13,13 +13,14 @@
 # Added by /etc/mkinitcpio.conf.d/90-bass-report.conf (HOOKS+=(bass-report)),
 # so it runs after the systemd hook. A busybox (udev) initramfs has no
 # emergency.service: the hook then adds nothing.
-# BASS_ROOT prefixes the source paths (tests only; empty in mkinitcpio).
+# BASS_INITCPIO_TEST_ROOT prefixes the source paths (tests only; never set by
+# mkinitcpio, and a BASS_ROOT left in the environment is ignored).
 
 # Everything `bass report initrd` runs, besides bash builtins.
 _bass_report_bins=(bash env timeout journalctl systemctl lsblk grep awk sed cut tail paste tr sha256sum uname readlink)
 
 build() {
-    local r="${BASS_ROOT:-}" f u
+    local r="${BASS_INITCPIO_TEST_ROOT:-}" f u
     if [[ ! -e "$BUILDROOT/usr/lib/systemd/system/emergency.service" ]]; then
         warning "bass-report: no systemd in this initramfs (needs the systemd hook before it); skipped"
         return 0

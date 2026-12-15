@@ -475,6 +475,31 @@ initrd_env() {
   grep -qx 'Kernel line: no root= (systemd looks for the root partition itself)' <<<"$output"
 }
 
+@test "initrd report: secret-looking kernel words are dropped one by one, root= stays" {
+  initrd_env
+  echo 'rd.luks.key=/crypto_keyfile.bin root=UUID=0f3c9a1e-77aa rootflags=subvol=/@ cryptkey=rootfs:/k quiet' >"$BASS_ROOT/proc/cmdline"
+  run "$BASS" report initrd
+  grep -qx 'Kernel line: root=UUID=0f3c9a1e-77aa rootflags=subvol=/@' <<<"$output"
+  grep -qx 'Root device: found (nvme0n1p2)' <<<"$output"
+  [[ "$output" != *crypto_keyfile* && "$output" != *cryptkey* ]]
+  # A root word that itself looks secret is hidden, never reported as "no root=".
+  echo 'root=LABEL=my-secret-disk rootflags=subvol=/@' >"$BASS_ROOT/proc/cmdline"
+  run "$BASS" report initrd
+  grep -qx 'Kernel line: rootflags=subvol=/@ (root= hidden: looks like a secret)' <<<"$output"
+  [[ "$output" != *"no root="* && "$output" != *my-secret-disk* ]]
+}
+
+@test "initrd report: --screen resets the colours at the end so sulogin's text is plain" {
+  command -v script >/dev/null || skip "script (util-linux) not installed"
+  initrd_env
+  run script -qec "'$BASS' report initrd --screen" /dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\033[0;97;40m'* ]]
+  [[ "$output" == *$'\033[0m'* ]]
+  last="${output##*Photograph this screen.}"
+  [[ "$last" == *$'\033[0m'* ]]
+}
+
 @test "initrd report: an OS on /sysroot is recognised" {
   initrd_env
   mkdir -p "$BASS_ROOT/sysroot/usr/lib"
@@ -535,7 +560,7 @@ initrd_env() {
 # hook_build: run the install hook's build() with mkinitcpio's add_* functions
 # replaced by loggers. BUILDROOT must be set.
 hook_build() {
-  BUILDROOT="$BUILDROOT" bash -c '
+  BUILDROOT="$BUILDROOT" BASS_INITCPIO_TEST_ROOT="$BASS_ROOT" bash -c '
     log() { printf "%s\n" "$*" >>"$BASS_TEST_LOG"; }
     add_binary() { log add_binary "$@"; }
     add_file() { log add_file "$@"; }
@@ -601,12 +626,28 @@ bass_files_in_root() {
   ! grep -q '^add_' "$BASS_TEST_LOG" || false
 }
 
+@test "mkinitcpio hook ignores a stray BASS_ROOT in the environment" {
+  BUILDROOT="$BASS_ROOT/build"
+  mkdir -p "$BUILDROOT/usr/lib/systemd/system"
+  : >"$BUILDROOT/usr/lib/systemd/system/emergency.service"
+  bass_files_in_root
+  # Only BASS_ROOT points at the files: the hook must look at / and not find them here.
+  run env BUILDROOT="$BUILDROOT" bash -c '
+    add_file() { echo "add_file $*" >>"$BASS_TEST_LOG"; }
+    add_binary() { :; }
+    warning() { echo "warning $*" >>"$BASS_TEST_LOG"; }
+    . "$1" && build' _ "$SETTINGS/$HOOK_REL"
+  [ "$status" -eq 0 ]
+  ! grep -qF "$BASS_ROOT/usr" "$BASS_TEST_LOG" || false
+}
+
 @test "initramfs drop-in prints the report before sulogin, bounded below the 90 s start timeout" {
   f="$SETTINGS/initcpio/bass-report.conf"
   grep -qx '\[Service\]' "$f"
   line="$(grep '^ExecStartPre=' "$f")"
-  [[ "$line" =~ ^ExecStartPre=-/usr/bin/timeout\ ([0-9]+)\ /usr/bin/bass\ report\ initrd\ --screen$ ]]
-  [ "${BASH_REMATCH[1]}" -lt 90 ]
+  [[ "$line" =~ ^ExecStartPre=-/usr/bin/timeout\ -k\ ([0-9]+)\ ([0-9]+)\ /usr/bin/bass\ report\ initrd\ --screen$ ]]
+  # Kill-after included, with room left for plymouth quit before the 90 s start timeout.
+  [ $((BASH_REMATCH[1] + BASH_REMATCH[2])) -le 30 ]
   ! grep -qE '^(ExecStart|TimeoutStartSec|StandardInput|User)=' "$f" || false
 }
 

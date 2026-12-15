@@ -176,20 +176,36 @@ _report_code() {
 # Only bash builtins plus the programs in the hook's _bass_report_bins
 # (tests/bats/report.bats runs this with nothing else on PATH).
 
-# _report_initrd_cmdline: "root=... rootflags=... rootfstype=..." from the kernel line.
+# _report_initrd_cmdline: "root=... rootflags=... rootfstype=..." from the
+# kernel line. Words are secret-filtered one by one (only these three are
+# kept at all); a dropped one is named as hidden.
 _report_initrd_cmdline() {
-  local -a words=()
-  local w out="" root="" flags="" fstype=""
+  local -a words=() kept=() hidden=()
+  local w k
+  local -A last=()
   read -r -a words <"$(bass_path /proc/cmdline)" 2>/dev/null || true
+  # The last of each wins, as for the kernel; printed in a fixed order.
   for w in "${words[@]}"; do
     case "$w" in
-      root=*) root="$w" ;;
-      rootflags=*) flags="$w" ;;
-      rootfstype=*) fstype="$w" ;;
+      root=* | rootflags=* | rootfstype=*) last[${w%%=*}]="$w" ;;
     esac
   done
-  out="$root${flags:+ $flags}${fstype:+ $fstype}"
-  printf '%s' "${out# }"
+  for k in root rootflags rootfstype; do
+    [[ -n "${last[$k]:-}" ]] || continue
+    if _report_is_secret "${last[$k]}"; then hidden+=("$k="); else kept+=("${last[$k]}"); fi
+  done
+  printf '%s' "${kept[*]}"
+  ((${#hidden[@]})) && printf '%s(%s hidden: looks like a secret)' "${kept[*]:+ }" "${hidden[*]}"
+  return 0
+}
+
+# _report_is_secret <word>: true if the word matches BASS_REPORT_SECRET_RE.
+_report_is_secret() {
+  local rc=1
+  shopt -s nocasematch
+  [[ "$1" =~ $BASS_REPORT_SECRET_RE ]] && rc=0
+  shopt -u nocasematch
+  return "$rc"
 }
 
 # _report_initrd_rootdev <root=value>: does the device it names exist?
@@ -259,12 +275,14 @@ _report_initrd() {
     fi
     [[ -t 1 ]] && printf '\033[0;97;40m\033[2J\033[H'
   fi
-  cmd="$(_report_initrd_cmdline | _report_drop_secrets)"
+  cmd="$(_report_initrd_cmdline)"
   root=""
   [[ " $cmd" =~ \ root=([^ ]+) ]] && root="${BASH_REMATCH[1]}"
   if [[ -n "$root" ]]; then
     rootline="Kernel line: $cmd
 Root device: $(_report_initrd_rootdev "$root")"
+  elif [[ -n "$cmd" ]]; then
+    rootline="Kernel line: $cmd"
   else
     rootline="Kernel line: no root= (systemd looks for the root partition itself)"
   fi
@@ -283,6 +301,9 @@ ${errs:+$errs
 Fix: boot the Bass USB stick, open Konsole, run: bass rescue list  (repair: bass rescue chroot)
 The \"root account is locked\" message below is expected here. Photograph this screen."
   printf 'BASS BOOT REPORT  code %s\n%s\n' "$(_report_code "$body")" "$body"
+  # Back to the console's normal colours for sulogin's text.
+  ((screen)) && [[ -t 1 ]] && printf '\033[0m'
+  return 0
 }
 
 _report_collect() {
