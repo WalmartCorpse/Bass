@@ -521,6 +521,8 @@ def ends_in_limiter(a):
     # short lookahead (latency), release longer than a 60 Hz cycle; both inside
     # the LSP port ranges (lk 0.1-20 ms, rt 0.25-20 ms) or PipeWire clamps them
     assert lim["control"]["lk"] == 1.5, lim
+    # attack within the port range (0.25-20 ms) and covered by the lookahead
+    assert lim["control"]["at"] == 1.0 and 0.25 <= lim["control"]["at"] <= lim["control"]["lk"], lim
     assert 1000 / 60 < lim["control"]["rt"] <= 20, lim
     assert [h[0] for h in path(a, 0)][-1] == "lim" and [h[0] for h in path(a, 1)][-1] == "lim"
 '
