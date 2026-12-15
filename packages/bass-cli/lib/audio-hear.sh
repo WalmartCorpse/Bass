@@ -152,7 +152,14 @@ EOF
 #   limiter_stereo: th = threshold (0.891251 = -1 dB); boost = "gain boost",
 #     which would add back the threshold so peaks land at 0 dBFS (Easy
 #     Effects' manual, https://wwmm.github.io/easyeffects/limiter.html):
-#     off, so peaks stay at -1 dBFS. Lookahead, attack, release: LSP defaults.
+#     off, so peaks stay at -1 dBFS.
+#     Timing, chosen for games and to be checked by ear on the PC:
+#     lk = lookahead 1.5 ms (LSP default 5 ms adds latency for nothing in
+#     competitive shooters); rt = release 20 ms, the port's maximum (range
+#     0.25-20 ms; PipeWire clamps larger values to it), longer than one 60 Hz
+#     cycle (16.7 ms) so heavy gain reduction does not distort low
+#     frequencies (the 5 ms default is shorter than that); at = attack: LSP
+#     default 5 ms.
 #   compressor_stereo: cm = mode (0 = downward), al = attack threshold
 #     (0.031623 = -30 dB), cr = ratio, at/rt = attack/release ms,
 #     mk = makeup (1.995262 = +6 dB).
@@ -161,7 +168,7 @@ EOF
 # control = { "<port symbol>" = <value> } }; ports are "<name>:<symbol>".
 _HEAR_LSP=http://lsp-plug.in/plugins/lv2
 _HEAR_MIX=1.0
-_HEAR_LIMIT='"th" = 0.891251 "boost" = 0'
+_HEAR_LIMIT='"th" = 0.891251 "boost" = 0 "lk" = 1.5 "rt" = 20.0'
 _HEAR_COMP='"cm" = 0 "al" = 0.031623 "cr" = 3.0 "at" = 5.0 "rt" = 80.0 "mk" = 1.995262'
 # Competitive tuning, before the compressor: type freq gain q
 _HEAR_COMP_EQ=(

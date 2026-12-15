@@ -518,6 +518,10 @@ def ends_in_limiter(a):
     assert g["outputs"] == ["lim:out_l", "lim:out_r"], g["outputs"]
     assert lim["type"] == "lv2" and lim["plugin"] == LIM, lim
     assert abs(db(lim["control"]["th"]) + 1.0) < 0.01 and lim["control"]["boost"] == 0, lim
+    # short lookahead (latency), release longer than a 60 Hz cycle; both inside
+    # the LSP port ranges (lk 0.1-20 ms, rt 0.25-20 ms) or PipeWire clamps them
+    assert lim["control"]["lk"] == 1.5, lim
+    assert 1000 / 60 < lim["control"]["rt"] <= 20, lim
     assert [h[0] for h in path(a, 0)][-1] == "lim" and [h[0] for h in path(a, 1)][-1] == "lim"
 '
 hear_py() { python3 - "$@" < <(printf '%s\n' "$HEAR_PY"; cat); }
@@ -610,7 +614,9 @@ def ok(want, props, key):
     neg = isinstance(want, str) and want.startswith("!")
     if neg: want = want[1:]
     have = props.get(key)
-    if want is None or want == "null": r = have is None
+    # only an unquoted null (None) means "unset"; a quoted "null" is the
+    # literal string "null" (pw_conf_find_match), so it must not pass here
+    if want is None: r = have is None
     elif have is None: r = False
     elif want.startswith("~"): r = re.search(want[1:], have) is not None
     else: r = have == want
