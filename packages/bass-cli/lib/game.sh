@@ -75,6 +75,25 @@ _game_profile_file() {
   fi
 }
 
+# bass_game_migrate: once per user, the 1.3 change of the BOOST default.
+# 1.2's `bass game set` wrote every key, so every profile from before 1.3 has
+# BOOST=0 whether or not the owner chose it; 1.3 gives every game Boost.
+# The first 1.3 run (any `bass game` command, or bass-game) turns those into
+# BOOST=1 and leaves a marker, so a BOOST=0 set later is never flipped.
+# Only the owner's profiles; never fails (a game must start regardless).
+bass_game_migrate() {
+  local mk f
+  mk="$(bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/game-boost-migrated")"
+  [[ -e "$mk" ]] && return 0
+  for f in "$(_game_dir)"/*.conf; do
+    [[ -f "$f" ]] || continue
+    grep -qx 'BOOST=0' "$f" 2>/dev/null || continue
+    sed -i 's/^BOOST=0$/BOOST=1/' "$f" 2>/dev/null || return 0
+  done
+  mkdir -p "${mk%/*}" 2>/dev/null && echo "1.3" >"$mk" 2>/dev/null
+  return 0
+}
+
 # bass_game_load <appid>: set G_<KEY> variables (defaults, then the profile).
 # The file is parsed, never sourced.
 # shellcheck disable=SC2034  # G_* are read by bin/bass-game and _game_show
@@ -329,15 +348,26 @@ _game_launch() {
 # applied like `bass game add` does. Steam must be closed. Idempotent: a game
 # already through Bass is not touched, so a second run writes nothing.
 _game_add_all() {
-  local root f id name through n=0 rc
-  local -a cfgs=()
+  local root f id name through n=0 rc line
+  local -a cfgs=() todo=()
   root="$(_game_steam_root)" || bass_die 3 "Steam is not set up yet"
   _game_steam_running && bass_die 1 "Steam is running. Quit Steam (Steam > Exit) and try again; Steam rewrites its settings when it closes."
   mapfile -t cfgs < <(_game_userconfigs)
   ((${#cfgs[@]})) || bass_die 3 "no Steam user found; start Steam and log in once first"
   through="$(_game_through)"
-  while IFS=$'\t' read -r id name; do
-    [[ "$through" == *" $id "* ]] && continue
+  mapfile -t todo < <(_game_installed | while IFS=$'\t' read -r id name; do
+    [[ "$through" == *" $id "* ]] || printf '%s\t%s\n' "$id" "$name"
+  done)
+  # One copy of each file from before this run (each run refreshes it; the
+  # one-time <file>.bass-backup of bass-steam-edit stays the oldest).
+  if ((${#todo[@]})); then
+    for f in "${cfgs[@]}"; do
+      cp -p -- "$f" "$f.bass-backup-addall" || bass_die 1 "could not back up $f; nothing changed"
+    done
+  fi
+  for line in "${todo[@]}"; do
+    id="${line%%$'\t'*}"
+    name="${line#*$'\t'}"
     for f in "${cfgs[@]}"; do
       rc=0
       _game_edit launch-add "$f" "$id" || rc=$?
@@ -349,7 +379,7 @@ _game_add_all() {
     if [[ -n "$G_PROTON" ]]; then
       _game_proton "$id" >/dev/null || return $?
     fi
-  done < <(_game_installed)
+  done
   if ((n == 0)); then
     echo "Every installed game already starts through Bass."
   elif ((n == 1)); then
@@ -442,6 +472,7 @@ PY
 bass_game_main() {
   local json=0 a
   local -a args=()
+  bass_game_migrate
   for a in "$@"; do
     case "$a" in
       --json) json=1 ;;

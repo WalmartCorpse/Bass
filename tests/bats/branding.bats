@@ -658,3 +658,59 @@ BASS_ICONS="controlcenter welcome boost-on boost-off show-mode fan hear mic game
   grep -q -- '--icon=bass-backup' "$lib/backup.sh"
   grep -q -- '--icon=bass-cleanup' "$lib/clean.sh"
 }
+
+# ---- shell update script: Boost button for desktops made before 1.3 -------------
+
+UPD_DEST=/usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/bass-boost-launcher.js
+OLD_PINS='applications:steam.desktop,applications:app.zen_browser.zen.desktop,applications:vesktop.desktop,applications:org.kde.dolphin.desktop,applications:org.bass.controlcenter.desktop,applications:org.kde.konsole.desktop,applications:grimoire.desktop'
+
+# run_update <launchers>: a 1.2-style bottom panel (kickoff, icontasks with these
+# launchers, tray, clock) plus the slim second panel, through the update script.
+run_update() {
+  local st="$BASS_ROOT/state.json"
+  jq -n --arg l "$1" '{panels: [
+    {location: "bottom", screen: 0, height: 45, widgets: [
+      {plugin: "org.kde.plasma.kickoff", config: {"General/icon": "bass"}},
+      {plugin: "org.kde.plasma.icontasks", config: {"General/launchers": $l, "General/showOnlyCurrentScreen": false}},
+      {plugin: "org.kde.plasma.systemtray", config: {}},
+      {plugin: "org.kde.plasma.digitalclock", config: {}}]},
+    {location: "bottom", screen: 1, height: 32, widgets: [
+      {plugin: "org.kde.plasma.icontasks", config: {"General/showOnlyCurrentScreen": true}}]}]}' >"$st"
+  run node "$HARNESS" "$BR/$(manifest_src "$UPD_DEST")" 2 "$st"
+}
+pins_of() { jq -r '.panels[0].widgets[] | select(.plugin=="org.kde.plasma.icontasks") | .config["General/launchers"]' <<<"$output"; }
+
+@test "update script is shipped where plasmashell runs update scripts once per user" {
+  [ -n "$(manifest_src "$UPD_DEST")" ]
+  [ -f "$BR/$(manifest_src "$UPD_DEST")" ]
+}
+
+@test "update script adds the Boost button right after the Control Center on a 1.2 desktop" {
+  command -v node >/dev/null || skip "node not installed"
+  run_update "$OLD_PINS"
+  [ "$status" -eq 0 ]
+  [ "$(pins_of)" = "$EXPECTED_PINS" ]
+  # nothing else changed: the second panel has no launchers
+  [ "$(jq -r '.panels[1].widgets[0].config["General/launchers"] // "none"' <<<"$output")" = none ]
+  [ "$(jq -r '[.panels[0].widgets[].plugin] | join(",")' <<<"$output")" = org.kde.plasma.kickoff,org.kde.plasma.icontasks,org.kde.plasma.systemtray,org.kde.plasma.digitalclock ]
+}
+
+@test "update script does nothing when the button is there or the Control Center is not pinned" {
+  command -v node >/dev/null || skip "node not installed"
+  run_update "$EXPECTED_PINS"
+  [ "$(pins_of)" = "$EXPECTED_PINS" ]
+  run_update "applications:org.kde.konsole.desktop,applications:org.bass.boost-toggle.desktop,applications:org.bass.controlcenter.desktop"
+  [ "$(pins_of)" = "applications:org.kde.konsole.desktop,applications:org.bass.boost-toggle.desktop,applications:org.bass.controlcenter.desktop" ]
+  run_update "applications:steam.desktop,applications:org.kde.konsole.desktop"
+  [ "$(pins_of)" = "applications:steam.desktop,applications:org.kde.konsole.desktop" ]
+  run_update ""
+  [ "$(pins_of)" = "" ]
+}
+
+@test "new user: layout then update script gives one Boost button" {
+  command -v node >/dev/null || skip "node not installed"
+  node "$HARNESS" "$LAYOUT" 2 >"$BASS_ROOT/state.json"
+  run node "$HARNESS" "$BR/$(manifest_src "$UPD_DEST")" 2 "$BASS_ROOT/state.json"
+  [ "$status" -eq 0 ]
+  [ "$(pins_of)" = "$EXPECTED_PINS" ]
+}

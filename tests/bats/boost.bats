@@ -440,3 +440,44 @@ wait_called() {
   [ "$status" -eq 2 ]
   [[ "$output" == *toggle* ]]
 }
+
+@test "a failed boost toggle keeps a game's Boost marker" {
+  export BASS_PKEXEC="$BASS_REPO_DIR/tests/stubs/pkexec"
+  echo "126 *" >"$FX/pkexec.rc"
+  mkdir -p "$BASS_ROOT/run/user/1000/bass/game-boost"
+  : >"$BASS_ROOT/run/user/1000/bass/game-boost.owned"
+  run "$BASS" boost toggle
+  [ "$status" -eq 1 ]
+  [ -e "$BASS_ROOT/run/user/1000/bass/game-boost.owned" ]
+}
+
+@test "a second boost toggle while one is in progress does nothing (exit 0)" {
+  command -v flock >/dev/null || skip "flock not installed"
+  local rt="$BASS_ROOT/run/user/1000/bass"
+  mkdir -p "$rt"
+  bash -c 'exec 9>"$1"; flock 9; exec sleep 3' _ "$rt/toggle.lock" 3>&- &
+  local holder=$!
+  for _ in $(seq 40); do flock -n "$rt/toggle.lock" true || break; sleep 0.05; done
+  run "$BASS" boost toggle
+  kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null || true
+  [ "$status" -eq 0 ]
+  [ ! -s "$BASS_TEST_LOG" ] || { cat "$BASS_TEST_LOG" >&2; return 1; }
+  [ ! -f "$(state_file)" ]
+  # free again: the next press works
+  run "$BASS" boost toggle
+  [ "$status" -eq 0 ]
+  [ "$(cat "$(state_file)")" = "on" ]
+}
+
+@test "the Boost GameMode holder does not keep the toggle lock" {
+  command -v flock >/dev/null || skip "flock not installed"
+  mkdir -p "$BASS_ROOT/bin"
+  printf '#!/usr/bin/env bash\nexec "$@"\n' >"$BASS_ROOT/bin/gamemoderun"
+  chmod +x "$BASS_ROOT/bin/gamemoderun"
+  PATH="$BASS_ROOT/bin:$PATH" run "$BASS" boost toggle 3>&-
+  [ "$status" -eq 0 ]
+  local pf="$BASS_ROOT/run/user/1000/bass/boost-gamemode.pid"
+  for _ in $(seq 20); do [ "$(cat "/proc/$(cat "$pf")/comm" 2>/dev/null)" = sleep ] && break; sleep 0.05; done
+  [ "$(cat "/proc/$(cat "$pf")/comm")" = sleep ]
+  flock -n "$BASS_ROOT/run/user/1000/bass/toggle.lock" true
+}

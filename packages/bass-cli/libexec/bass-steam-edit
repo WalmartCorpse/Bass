@@ -4,14 +4,16 @@
   bass-steam-edit launch-add <localconfig.vdf> <appid>
       Put "bass-game" right before %command%: "" -> "bass-game %command%",
       "VAR=1 %command% -x" -> "VAR=1 bass-game %command% -x", "-dx11" ->
-      "bass-game %command% -dx11". Already present: unchanged.
+      "bass-game %command% -dx11". bass-game already there in any form
+      ("bass-game VAR=1 %command%", "/usr/bin/bass-game ..."): unchanged.
   bass-steam-edit launch-remove <localconfig.vdf> <appid>
-      Take "bass-game " out again (a bare "bass-game %command%" becomes "").
+      Take the bass-game word out again, in any form (a bare
+      "bass-game %command%" becomes "").
   bass-steam-edit launch-get <localconfig.vdf> <appid>
       Print the raw launch options (empty if none).
   bass-steam-edit launch-bass <localconfig.vdf>
-      Print the appid of every game whose launch options have
-      "bass-game %command%", one per line (read only).
+      Print the appid of every game whose launch options already run
+      bass-game (in any form launch-add leaves alone), one per line (read only).
   bass-steam-edit proton <config.vdf> <appid> <tool-name|"">
       Set (or with "" remove) the game's compatibility tool in
       CompatToolMapping, like Steam's "Force the use of a specific Steam Play
@@ -125,10 +127,21 @@ def app_block(lines, appid, eol, create):
     return lines, gop, gcl
 
 
+# bass-game already in the launch options, in any form bass-game accepts:
+# "bass-game %command%", "bass-game VAR=1 %command%", "/usr/bin/bass-game ...".
+# Adding a second one would nest two bass-games (two Boosts, gamescope in
+# gamescope). A word that only contains it (not-bass-game) does not count.
+HAS_BASS = re.compile(r"(^|[\s/])bass-game(\s|$)")
+
+
+def has_bass(raw):
+    return bool(HAS_BASS.search(raw))
+
+
 def new_launch(raw):
     """bass-game goes directly before %command%, so leading VAR=value
     settings (PROTON_LOG=1 %command%) stay environment assignments."""
-    if "bass-game %command%" in raw:
+    if has_bass(raw):
         return raw
     if raw.strip() == "":
         return "bass-game %command%"
@@ -138,7 +151,8 @@ def new_launch(raw):
 
 
 def old_launch(raw):
-    v = raw.replace("bass-game %command%", "%command%", 1)
+    """Take the bass-game word out (any form has_bass finds)."""
+    v = re.sub(r"(^|\s)(\S*/)?bass-game(\s+|$)", r"\1", raw, count=1)
     return "" if v.strip() == "%command%" else v
 
 
@@ -198,7 +212,7 @@ def cmd_launch_bass(path):
             if close is None or close >= acl:
                 return 3
             v = find_value(lines, "LaunchOptions", i + 2, close)
-            if v and "bass-game %command%" in v[1]:
+            if v and has_bass(v[1]):
                 print(m.group(1))
             i = close + 1
             continue

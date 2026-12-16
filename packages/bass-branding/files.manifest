@@ -67,3 +67,4 @@ sounds/Bass/stereo/bass-replay-saved.oga /usr/share/sounds/Bass/stereo/bass-repl
 sounds/Bass/stereo/bass-show-mode.oga /usr/share/sounds/Bass/stereo/bass-show-mode.oga 644
 sounds/Bass/stereo/bass-voice-ok.oga /usr/share/sounds/Bass/stereo/bass-voice-ok.oga 644
 autostart/bass-boot-sound.desktop /etc/xdg/autostart/bass-boot-sound.desktop 644
+plasma-updates/bass-boost-launcher.js /usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/bass-boost-launcher.js 644

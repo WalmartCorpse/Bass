@@ -612,3 +612,94 @@ wait_called() {
   run "$BASS" game prompt on
   [ "$("$BASS" game prompt)" = on ]
 }
+
+# ---- fix round 1 ------------------------------------------------------------------
+
+@test "a launch option that already runs bass-game with settings is never wrapped twice" {
+  sed -i 's/"-novid"/"bass-game PROTON_LOG=1 %command%"/' "$STEAM/userdata/123/config/localconfig.vdf"
+  run "$BASS" game add 570
+  [ "$status" -eq 0 ]
+  [ "$(launch_of 570)" = "bass-game PROTON_LOG=1 %command%" ]
+  run "$BASS" game list --json
+  echo "$output" | jq -e '.games[] | select(.appid == "570") | .through_bass == true'
+  run "$BASS" game add --all
+  [ "$status" -eq 0 ]
+  [ "$(launch_of 570)" = "bass-game PROTON_LOG=1 %command%" ]
+  [ "$(launch_of 1422450)" = "bass-game %command%" ]
+  [[ "$output" == *"1 game "* ]]
+  # a full path counts too; a word that only contains bass-game does not
+  sed -i 's|"bass-game PROTON_LOG=1 %command%"|"/usr/bin/bass-game %command% -x"|' "$STEAM/userdata/123/config/localconfig.vdf"
+  run "$BASS" game add 570
+  [ "$(launch_of 570)" = "/usr/bin/bass-game %command% -x" ]
+  run "$BASS_STEAM_EDIT" launch-bass "$STEAM/userdata/123/config/localconfig.vdf"
+  [ "$(sort <<<"$output" | tr '\n' ' ')" = "1422450 570 " ]
+  # remove takes any form out again
+  run "$BASS" game remove 570
+  [ "$(launch_of 570)" = "%command% -x" ]
+  sed -i 's|"%command% -x"|"bass-game PROTON_LOG=1 %command%"|' "$STEAM/userdata/123/config/localconfig.vdf"
+  run "$BASS" game remove 570
+  [ "$(launch_of 570)" = "PROTON_LOG=1 %command%" ]
+  sed -i 's|"PROTON_LOG=1 %command%"|"not-bass-game %command%"|' "$STEAM/userdata/123/config/localconfig.vdf"
+  run "$BASS" game add 570
+  [ "$(launch_of 570)" = "not-bass-game bass-game %command%" ]
+}
+
+@test "hear-better routing keeps a PULSE_PROP the launch option already set" {
+  hear_on
+  SteamAppId=730 run "$GAME" PULSE_PROP=media.role=game fakegame
+  [ "$status" -eq 0 ]
+  grep -qx 'PULSE_PROP=media.role=game bass.game.sound=comp' "$BASS_ROOT/game-env"
+}
+
+@test "game add --all keeps a copy of each Steam user's file from before the run" {
+  cp "$STEAM/userdata/123/config/localconfig.vdf" "$BASS_ROOT/before"
+  run "$BASS" game add --all
+  [ "$status" -eq 0 ]
+  cmp "$BASS_ROOT/before" "$STEAM/userdata/123/config/localconfig.vdf.bass-backup-addall"
+  # each run refreshes it
+  "$BASS" game remove 570
+  cp "$STEAM/userdata/123/config/localconfig.vdf" "$BASS_ROOT/before2"
+  run "$BASS" game add --all
+  cmp "$BASS_ROOT/before2" "$STEAM/userdata/123/config/localconfig.vdf.bass-backup-addall"
+}
+
+pre13_profile() { # a profile as 1.2's `bass game set` wrote it: every key, BOOST=0 by default
+  mkdir -p "$BASS_ROOT/home/tester/.config/bass/games"
+  printf '# Bass game profile\nNAME=%s\nARGS=\nULTRAWIDE=off\nMANGOHUD=1\nBOOST=0\nFRAMEGEN=0\nFRAMEGEN_MULT=2\nDLSS=0\nFPS_CAP=off\nPROTON=\n' "$2" \
+    >"$BASS_ROOT/home/tester/.config/bass/games/$1.conf"
+}
+
+@test "1.3 migration: profiles written before 1.3 get Boost on, once" {
+  pre13_profile 570 "Dota 2"
+  pre13_profile 292030 "The Witcher 3"
+  run "$BASS" game show 570 --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.boost == "1" and .mangohud == "1"'
+  grep -qx 'BOOST=1' "$BASS_ROOT/home/tester/.config/bass/games/292030.conf"
+  grep -qx 'MANGOHUD=1' "$BASS_ROOT/home/tester/.config/bass/games/292030.conf"
+  [ -f "$BASS_ROOT/home/tester/.local/state/bass/game-boost-migrated" ]
+  # Bass's own defaults are not the owner's profiles: untouched
+  cmp "$BASS_REPO_DIR/packages/bass-settings/games/1422450.conf" "$BASS_ROOT/usr/share/bass/games/1422450.conf"
+  # a choice made after the migration stays
+  "$BASS" game set 570 boost=0
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.boost == "0"'
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  if grep -q '^bass boost' "$BASS_TEST_LOG"; then cat "$BASS_TEST_LOG" >&2; return 1; fi
+}
+
+@test "1.3 migration also runs from bass-game, before the game reads its profile" {
+  pre13_profile 570 "Dota 2"
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  assert_called "bass boost on"
+  [ -f "$BASS_ROOT/home/tester/.local/state/bass/game-boost-migrated" ]
+}
+
+@test "1.3 migration: the first command of 1.3 may itself set Boost off" {
+  pre13_profile 570 "Dota 2"
+  "$BASS" game set 570 boost=0
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.boost == "0"'
+}

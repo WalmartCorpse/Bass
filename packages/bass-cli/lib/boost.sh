@@ -214,27 +214,36 @@ _boost_off() {
 
 # _boost_toggle: Boost by hand (the Meta+Shift+B shortcut and the panel
 # button, both org.bass.boost-toggle.desktop): flip it, show Plasma's OSD; the
-# on/off sound comes from _boost_on/_boost_off. A hand choice wins over a
-# game's automatic Boost: the game no longer switches it off when it exits
-# (bin/bass-game's game-boost.owned marker is dropped).
+# on/off sound comes from _boost_on/_boost_off. A press while another toggle
+# is still working (pkexec, KWin) does nothing, so a double press cannot flip
+# twice or run on and off at once ($XDG_RUNTIME_DIR/bass/toggle.lock).
+# A hand choice that worked wins over a game's automatic Boost: the game no
+# longer switches it off when it exits (bin/bass-game's game-boost.owned
+# marker is dropped); a failed toggle leaves the marker alone.
 _boost_toggle() {
-  local rc=0
-  rm -f "$(_boost_rt)/game-boost.owned"
+  local rc=0 rt lockfd=""
+  rt="$(_boost_rt)"
+  mkdir -p "$rt" || return 1
+  if command -v flock >/dev/null 2>&1; then
+    exec {lockfd}>"$rt/toggle.lock" || return 1
+    flock -n "$lockfd" || return 0
+  fi
   if bass_boost_is_on; then
-    (_boost_off) || rc=$?
+    (_boost_off) {lockfd}>&- || rc=$?
     if ((rc)); then
       bass_osd bass-boost-on "Bass Boost couldn't turn off"
     else
       bass_osd bass-boost-off "Bass Boost off"
     fi
   else
-    (_boost_on) || rc=$?
+    (_boost_on) {lockfd}>&- || rc=$? # the GameMode holder must not keep the lock
     if ((rc)); then
       bass_osd bass-boost-off "Bass Boost couldn't turn on"
     else
       bass_osd bass-boost-on "Bass Boost on"
     fi
   fi
+  ((rc)) || rm -f "$rt/game-boost.owned"
   return "$rc"
 }
 
