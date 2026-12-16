@@ -29,8 +29,11 @@ import threading
 from array import array
 from typing import BinaryIO, TextIO
 
-GRAMMAR = ["bass goodnight", "bass kill frequency", "bass cancel", "[unk]"]
-COMMANDS = {"bass goodnight": "goodnight", "bass kill frequency": "shutdown", "bass cancel": "cancel"}
+# The brief's grammar plus "bass good night": the small English model may only
+# know "good night" as two words (coordinator ruling); both mean goodnight.
+GRAMMAR = ["bass goodnight", "bass good night", "bass kill frequency", "bass cancel", "[unk]"]
+COMMANDS = {"bass goodnight": "goodnight", "bass good night": "goodnight",
+            "bass kill frequency": "shutdown", "bass cancel": "cancel"}
 
 RATE = 16000                 # Hz, mono, s16le
 CHUNK_S = 0.05               # analysed in 50 ms pieces
@@ -92,7 +95,7 @@ def model_path() -> str:
 def ready() -> str | None:
     """None if Vosk and the model are installed, else what is missing."""
     m = model_path()
-    if not (os.path.isfile(os.path.join(m, "am", "final.mdl")) and os.path.isfile(os.path.join(m, "conf", "model.conf"))):
+    if not all(os.path.isfile(os.path.join(m, *f)) for f in (("am", "final.mdl"), ("conf", "model.conf"))):
         return f"no voice model in {m} (package bass-voice-model)"
     loaded = sys.modules.get("vosk", False)  # already imported (or blocked: None)
     if loaded is None or (loaded is False and importlib.util.find_spec("vosk") is None):
@@ -118,6 +121,20 @@ class ModelLoader(threading.Thread):
             self.error = e
 
 
+def warn_unhearable(find) -> None:
+    """Journal line for each command the model cannot hear in any spelling
+    (Vosk drops grammar phrases with a word it does not know)."""
+    by_command: dict[str, list[str]] = {}
+    for phrase, cmd in COMMANDS.items():
+        by_command.setdefault(cmd, []).append(phrase)
+    for phrases in by_command.values():
+        missing = [[w for w in p.split() if find(w) < 0] for p in phrases]
+        if all(missing):
+            words = list(dict.fromkeys(w for m in missing for w in m))
+            print("bass-voice-recognise: the model cannot hear " + " / ".join(f'"{p}"' for p in phrases)
+                  + f" (words it does not know: {', '.join(words)})", file=sys.stderr)
+
+
 def recognise(audio: bytes, loader: ModelLoader) -> str:
     """The Vosk transcript of audio, limited to GRAMMAR."""
     loader.join()
@@ -125,9 +142,7 @@ def recognise(audio: bytes, loader: ModelLoader) -> str:
         raise RuntimeError(f"could not load the voice model: {loader.error}")
     find = getattr(loader.model, "vosk_model_find_word", None) or getattr(loader.model, "find_word", None)
     if find is not None:
-        for word in sorted({w for p in GRAMMAR for w in p.split() if w != "[unk]"}):
-            if find(word) < 0:
-                print(f"bass-voice-recognise: the model does not know the word '{word}'", file=sys.stderr)
+        warn_unhearable(find)
     rec = loader.vosk.KaldiRecognizer(loader.model, RATE, json.dumps(GRAMMAR))
     rec.AcceptWaveform(audio)
     return json.loads(rec.FinalResult()).get("text", "")

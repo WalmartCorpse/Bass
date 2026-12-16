@@ -136,6 +136,8 @@ no_ding() {
   [ -x "$r" ]
   run "$r" --map "bass goodnight"
   [ "$status" -eq 0 ] && [ "$output" = goodnight ]
+  run "$r" --map "bass good night"
+  [ "$status" -eq 0 ] && [ "$output" = goodnight ]
   run "$r" --map "bass kill frequency"
   [ "$output" = shutdown ]
   run "$r" --map "bass cancel"
@@ -143,7 +145,7 @@ no_ding() {
   run "$r" --map "  Bass   Kill Frequency "
   [ "$output" = shutdown ]
   local noise
-  for noise in "" "[unk]" "bass" "kill frequency" "bass [unk]" "bass kill frequency [unk]" \
+  for noise in "" "[unk]" "bass" "good night" "bass good" "kill frequency" "bass [unk]" "bass kill frequency [unk]" \
     "bass goodnight bass kill frequency" "the bass is loud"; do
     run "$r" --map "$noise"
     [ "$status" -eq 0 ]
@@ -151,13 +153,13 @@ no_ding() {
   done
 }
 
-@test "the recogniser's grammar is exactly the brief's" {
+@test "the recogniser's grammar is the brief's plus \"bass good night\"" {
   run python3 -I -c 'import importlib.machinery as m, importlib.util as u, json, sys
 spec = u.spec_from_loader("r", m.SourceFileLoader("r", sys.argv[1]))
 mod = u.module_from_spec(spec); spec.loader.exec_module(mod)
 print(json.dumps(mod.GRAMMAR)); assert "vosk" not in sys.modules' "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-voice-recognise"
   [ "$status" -eq 0 ]
-  [ "$output" = '["bass goodnight", "bass kill frequency", "bass cancel", "[unk]"]' ]
+  [ "$output" = '["bass goodnight", "bass good night", "bass kill frequency", "bass cancel", "[unk]"]' ]
 }
 
 # ---- listen: mute Vesktop, record, recognise, act --------------------------------
@@ -220,7 +222,7 @@ sys.stdout.buffer.write(b"".join(r.randint(-8000, 8000).to_bytes(2, "little", si
   vesktop_streams
   run "$BASS" voice listen
   [ "$status" -eq 0 ]
-  grep -qx 'rate=16000 grammar=\["bass goodnight", "bass kill frequency", "bass cancel", "\[unk\]"\]' "$BASS_ROOT/vosk.log"
+  grep -qx 'rate=16000 grammar=\["bass goodnight", "bass good night", "bass kill frequency", "bass cancel", "\[unk\]"\]' "$BASS_ROOT/vosk.log"
   # 0.5 s of speech + 0.8 s of silence, then it stopped listening
   local n
   n="$(sed -n 's/^bytes=//p' "$BASS_ROOT/vosk.log")"

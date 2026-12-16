@@ -56,6 +56,11 @@ def secs(audio: bytes) -> float:
     ("bass kill frequency", "shutdown"),
     ("bass cancel", "cancel"),
     ("BASS  Goodnight ", "goodnight"),
+    ("bass good night", "goodnight"),
+    ("Bass  Good  Night", "goodnight"),
+    ("good night", "none"),
+    ("bass good", "none"),
+    ("bass night", "none"),
     ("", "none"),
     ("[unk]", "none"),
     ("bass", "none"),
@@ -70,10 +75,11 @@ def test_command_for(r, text, cmd):
     assert r.command_for(text) == cmd
 
 
-def test_grammar_is_exactly_the_brief(r):
-    assert r.GRAMMAR == ["bass goodnight", "bass kill frequency", "bass cancel", "[unk]"]
-    # every grammar phrase but [unk] is a command
-    assert sorted(r.command_for(p) for p in r.GRAMMAR) == ["cancel", "goodnight", "none", "shutdown"]
+def test_grammar_is_the_brief_plus_good_night_as_two_words(r):
+    # ruling: the small English model may only know "good night" as two words
+    assert r.GRAMMAR == ["bass goodnight", "bass good night", "bass kill frequency", "bass cancel", "[unk]"]
+    # every grammar phrase but [unk] is a command; both spellings mean goodnight
+    assert sorted(r.command_for(p) for p in r.GRAMMAR) == ["cancel", "goodnight", "goodnight", "none", "shutdown"]
 
 
 def test_importing_the_script_does_not_import_vosk():
@@ -236,10 +242,27 @@ def test_a_broken_model_is_a_failure_not_a_command(r, monkeypatch, model_dir):
     assert rc == 1 and out == ""
 
 
-def test_grammar_words_missing_from_the_model_are_reported(r, monkeypatch, model_dir, capsys):
-    rc, _out = run_main(r, monkeypatch, FakeVosk("[unk]", missing={"goodnight"}), tone(0.5) + silence(1.0))
+def test_one_spelling_missing_from_the_model_is_not_reported(r, monkeypatch, model_dir, capsys):
+    rc, out = run_main(r, monkeypatch, FakeVosk("bass good night", missing={"goodnight"}), tone(0.5) + silence(1.0))
+    assert rc == 0 and out == "goodnight\n"
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("missing,command,words", [
+    ({"goodnight", "good"}, "goodnight", ["goodnight", "good"]),
+    ({"goodnight", "night"}, "goodnight", ["goodnight", "night"]),
+    ({"frequency"}, "kill frequency", ["frequency"]),
+    ({"cancel"}, "cancel", ["cancel"]),
+])
+def test_a_command_with_every_spelling_missing_is_reported(r, monkeypatch, model_dir, capsys,
+                                                          missing, command, words):
+    rc, _out = run_main(r, monkeypatch, FakeVosk("[unk]", missing=missing), tone(0.5) + silence(1.0))
     assert rc == 0
-    assert "goodnight" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert command in err
+    for w in words:
+        assert w in err
+    assert err.count("\n") == 1  # one line, for that command only
 
 
 def test_bad_arguments(r):
