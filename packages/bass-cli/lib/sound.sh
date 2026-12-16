@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bass sound status|boot|play-boot|set|reset - boot sound and Bass sound theme.
+# bass sound status|check|boot|play-boot|set|reset - boot sound and Bass sound theme.
 # shellcheck shell=bash
 #
 #  Theme: /usr/share/sounds/Bass (bass-branding, freedesktop sound theme,
@@ -18,10 +18,23 @@
 #  not swapped stays Bass) and makes Bass-custom the KDE sound theme.
 #  `bass sound reset [<event>]` undoes it; with no custom sound left the user
 #  setting is removed and the system default (Bass) applies again.
+#
+#  Bass's own events (1.3): bass-boost-on, bass-boost-off, bass-show-mode,
+#  bass-game-start, bass-replay-saved, bass-voice-ok. Other modules source this
+#  file and call `bass_sound_play <event>` at the moment the thing happens; it
+#  plays the event's file (your own first, then Bass's) with pw-play in the
+#  background (canberra-gtk-play -i <event> if pw-play or the file is
+#  missing), never waits and never fails the caller. BASS_SOUND_QUIET=1 in the
+#  environment silences it (bass-game uses that for the Boost it turns on by
+#  itself: the game-start sound already says it). BOOT_SOUND only concerns the
+#  boot sound. `bass sound check` plays every event once, in turn, and lists the
+#  file each one resolved to.
 
 BASS_SOUND_EVENTS=(desktop-login desktop-logout dialog-information dialog-warning
   dialog-error message-new-instant message-attention device-added device-removed
-  audio-volume-change camera-shutter completion-success bell theme-demo)
+  audio-volume-change camera-shutter completion-success bell theme-demo
+  bass-boost-on bass-boost-off bass-show-mode bass-game-start bass-replay-saved
+  bass-voice-ok)
 
 _SOUND_SYS="/usr/share/sounds/Bass/stereo"
 
@@ -58,6 +71,68 @@ _sound_file() {
   f="$(bass_path "$_SOUND_SYS/$1.oga")"
   [[ -f "$f" ]] && { printf '%s\n' "$f"; return 0; }
   return 1
+}
+
+# bass_sound_play <event>: play a Bass sound now, without waiting. Never fails
+# and prints nothing: no session (XDG_RUNTIME_DIR), no player, an unknown event
+# or a missing file are a silent no-op. Steam's overlay preload and runtime
+# libraries and a game's sound routing (PULSE_SINK/PULSE_PROP from bass-game)
+# are kept away from the player. Not in Steam's or the caller's way: the player
+# runs detached, with no terminal output and no fd of the caller left open.
+bass_sound_play() {
+  local ev="${1:-}" f
+  [[ "${BASS_SOUND_QUIET:-}" == 1 ]] && return 0
+  [[ -n "${XDG_RUNTIME_DIR:-}" ]] || return 0
+  _sound_is_event "$ev" || return 0
+  local -a clean=(env -u LD_PRELOAD -u LD_LIBRARY_PATH -u PULSE_SINK -u PULSE_PROP)
+  if command -v pw-play >/dev/null 2>&1 && f="$(_sound_file "$ev")"; then
+    ("${clean[@]}" pw-play "$f" </dev/null >/dev/null 2>&1 3>&- &)
+  elif command -v canberra-gtk-play >/dev/null 2>&1; then
+    ("${clean[@]}" canberra-gtk-play -i "$ev" </dev/null >/dev/null 2>&1 3>&- &)
+  fi
+  return 0
+}
+
+# _sound_check <json>: play every event once, in turn (waiting for each), and
+# list the file it resolved to. Exit 1 if a sound is missing or did not play,
+# 3 if there is no player at all.
+_sound_check() {
+  local json="$1" ev f custom played player="" rc=0 rows=() cdir
+  command -v pw-play >/dev/null 2>&1 && player=pw-play
+  cdir="$(_sound_custom)/stereo/"
+  for ev in "${BASS_SOUND_EVENTS[@]}"; do
+    played=false custom=false
+    f="$(_sound_file "$ev")" || f=""
+    [[ -n "$f" && "$f" == "$cdir"* ]] && custom=true
+    if ((!json)); then # say what is about to play, then play it
+      if [[ -z "$f" ]]; then
+        echo "$ev: MISSING (no file in your sounds or in Bass)"
+      else
+        echo "$ev: $f$([[ "$custom" == true ]] && echo " (yours)")"
+      fi
+    fi
+    if [[ -z "$f" ]]; then
+      rc=1
+    elif [[ -n "$player" ]]; then
+      if timeout 10 pw-play "$f" </dev/null >/dev/null 2>&1; then
+        played=true
+      else
+        rc=1
+        ((json)) || echo "  $ev did not play" >&2
+      fi
+    fi
+    if ((json)); then
+      rows+=("$(jq -cn --arg e "$ev" --arg f "$f" --argjson c "$custom" --argjson p "$played" \
+        '{event: $e, file: (if $f == "" then null else $f end), custom: $c, played: $p}')")
+    fi
+  done
+  if ((json)); then
+    printf '%s\n' "${rows[@]}" | jq -cs --arg p "$player" '{player: (if $p == "" then null else $p end), events: .}'
+  elif [[ -z "$player" ]]; then
+    echo "pw-play not found: nothing was played" >&2
+  fi
+  [[ -n "$player" ]] || return 3
+  return "$rc"
 }
 
 _sound_boot_on() {
@@ -177,6 +252,7 @@ bass_sound_main() {
   done
   case "${args[0]:-}" in
     status) _sound_status "$json" ;;
+    check) _sound_check "$json" ;;
     boot)
       case "${args[1]:-}" in
         on | off)
@@ -190,7 +266,7 @@ bass_sound_main() {
     set) _sound_set "${args[1]:-}" "${args[2]:-}" ;;
     reset) _sound_reset "${args[1]:-}" ;;
     *)
-      echo "Usage: bass sound status [--json] | boot on|off | play-boot | set <event> <file> | reset [<event>]" >&2
+      echo "Usage: bass sound status [--json] | check [--json] | boot on|off | play-boot | set <event> <file> | reset [<event>]" >&2
       return 2
       ;;
   esac

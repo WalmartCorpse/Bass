@@ -41,6 +41,10 @@
 #
 # Every mechanism is idempotent and skipped with a note if its tool is missing.
 
+# Bass event sounds (bass_sound_play; a missing sound.sh only means no sound).
+# shellcheck source=packages/bass-cli/lib/sound.sh
+. "${BASS_LIB:-/usr/lib/bass}/sound.sh" 2>/dev/null || bass_sound_play() { :; }
+
 # bass_show_is_on: exit 0 only if Show Mode is really on: the root state says on
 # AND this session's holder is alive. /run/bass/show survives a logout (only a
 # reboot clears it) while the holder lives in the user runtime dir, so state
@@ -130,6 +134,7 @@ _show_on() {
     bass_root show-on || bass_die 1 "could not enable Show Mode (privileged step failed)"
   fi
   _show_holder_on
+  bass_sound_play bass-show-mode
   echo "Show Mode: on"
 }
 

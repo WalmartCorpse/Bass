@@ -42,6 +42,10 @@
 # missing. bass_boost_is_on is safe to call from other modules that source
 # this file.
 
+# Bass event sounds (bass_sound_play; a missing sound.sh only means no sound).
+# shellcheck source=packages/bass-cli/lib/sound.sh
+. "${BASS_LIB:-/usr/lib/bass}/sound.sh" 2>/dev/null || bass_sound_play() { :; }
+
 # bass_boost_is_on: exit 0 if Bass Boost is on, 1 otherwise.
 bass_boost_is_on() {
   [[ "$(bass_state_get boost)" == "on" ]]
@@ -177,6 +181,7 @@ _boost_on() {
   _boost_pause_on
   _boost_gamemode_on
   _boost_kde_on
+  bass_sound_play bass-boost-on
   echo "Bass Boost: on"
 }
 
@@ -189,6 +194,7 @@ _boost_off() {
   if ((rc)); then
     bass_die 1 "privileged part of Bass Boost off failed"
   fi
+  bass_sound_play bass-boost-off
   echo "Bass Boost: off"
 }
 

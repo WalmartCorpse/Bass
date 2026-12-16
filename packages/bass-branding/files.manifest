@@ -60,4 +60,10 @@ sounds/Bass/stereo/dialog-warning.oga /usr/share/sounds/Bass/stereo/dialog-warni
 sounds/Bass/stereo/message-attention.oga /usr/share/sounds/Bass/stereo/message-attention.oga 644
 sounds/Bass/stereo/message-new-instant.oga /usr/share/sounds/Bass/stereo/message-new-instant.oga 644
 sounds/Bass/stereo/theme-demo.oga /usr/share/sounds/Bass/stereo/theme-demo.oga 644
+sounds/Bass/stereo/bass-boost-off.oga /usr/share/sounds/Bass/stereo/bass-boost-off.oga 644
+sounds/Bass/stereo/bass-boost-on.oga /usr/share/sounds/Bass/stereo/bass-boost-on.oga 644
+sounds/Bass/stereo/bass-game-start.oga /usr/share/sounds/Bass/stereo/bass-game-start.oga 644
+sounds/Bass/stereo/bass-replay-saved.oga /usr/share/sounds/Bass/stereo/bass-replay-saved.oga 644
+sounds/Bass/stereo/bass-show-mode.oga /usr/share/sounds/Bass/stereo/bass-show-mode.oga 644
+sounds/Bass/stereo/bass-voice-ok.oga /usr/share/sounds/Bass/stereo/bass-voice-ok.oga 644
 autostart/bass-boot-sound.desktop /etc/xdg/autostart/bass-boot-sound.desktop 644

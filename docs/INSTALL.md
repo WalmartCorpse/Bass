@@ -97,7 +97,8 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
   2. On its **Modes** page, save three Modes named **Quiet**, **Balanced** and **Performance** (each with its own curves).
   3. Run `bass fan link` (or the Control Center button). From then on **Bass Boost switches the fans to Performance** and back to Balanced when it's off (after 10 s, so the PC can cool down). Show Mode uses Performance too.
   `bass fan off` hands the fans back to the BIOS.
-- **Boot sound and sound theme:** a short bass hit plays once after each boot. `bass sound boot off` silences it. To use your own sound: `bass sound set dialog-error ~/my-sound.ogg` (any event from `bass sound status`); `bass sound reset` undoes it.
+- **Boot sound and sound theme:** a short bass hit plays once after each boot. `bass sound boot off` silences it. To use your own sound: `bass sound set dialog-error ~/my-sound.ogg` (any event `bass sound check` lists); `bass sound reset` undoes it.
+- **Bass sounds:** Bass Boost on/off, Show Mode, a game starting, a saved replay and Bass hearing a voice command each have a short sound of their own (`bass-boost-on`, `bass-boost-off`, `bass-show-mode`, `bass-game-start`, `bass-replay-saved`, `bass-voice-ok`). `bass sound check` plays every sound once, in turn, and shows which file each one comes from; swap any of them with `bass sound set` like above. `bass sound boot off` silences only the boot sound.
 - **Webcam:** open **Cameractrls**, lock exposure, white balance, gain and focus, and pick the best resolution. To keep them after a reboot or replug: long-press preset **1** to save, then turn on *Start with Systemd*.
 - **Mic options:** two layers, both optional.
   - On the GoXLR itself (no CPU cost): `bass audio mic goxlr Bass-Voice` (also `Bass-Natural`, `Bass-Broadcast`). They also appear in GoXLR Utility's mic profiles.

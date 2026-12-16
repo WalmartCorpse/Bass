@@ -25,6 +25,10 @@
 
 _OBS_SRC="/usr/share/bass/obs"
 
+# Bass event sounds (bass_sound_play; a missing sound.sh only means no sound).
+# shellcheck source=packages/bass-cli/lib/sound.sh
+. "${BASS_LIB:-/usr/lib/bass}/sound.sh" 2>/dev/null || bass_sound_play() { :; }
+
 _obs_dir() {
   bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/obs-studio"
 }
@@ -84,7 +88,10 @@ _obs_replay() {
     save)
       _obs_ws SaveReplayBuffer >/dev/null || rc=$?
       case $rc in
-        0) echo "Replay saved (last 60 s), in OBS's recording folder." ;;
+        0)
+          bass_sound_play bass-replay-saved
+          echo "Replay saved (last 60 s), in OBS's recording folder."
+          ;;
         1) bass_die 1 "OBS did not save: start the replay buffer first (bass obs replay start)" ;;
         *) bass_die 3 "OBS is not running (or its websocket is off: bass obs setup)" ;;
       esac

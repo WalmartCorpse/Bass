@@ -13,6 +13,8 @@ BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
 . "$BASS_LIB/game.sh" || exec "$@"
 # shellcheck disable=SC1091
 . "$BASS_LIB/boost.sh" || exec "$@"
+# shellcheck disable=SC1091
+. "$BASS_LIB/sound.sh" 2>/dev/null || bass_sound_play() { :; }
 
 # Per-game Bass Boost bookkeeping (see the end of this file):
 #   $XDG_RUNTIME_DIR/bass/game-boost/<pid>  one marker per running game that wants Boost
@@ -31,7 +33,7 @@ _gb_release() {
   done
   if [[ -z "$(ls -A "$d" 2>/dev/null)" && -f "$d.owned" ]]; then
     rm -f "$d.owned"
-    bass boost off >/dev/null 2>&1
+    BASS_SOUND_QUIET=1 bass boost off >/dev/null 2>&1
   fi
   return 0
 }
@@ -139,6 +141,11 @@ case "$G_ULTRAWIDE" in
   native) cmd=(gamescope -W 2560 -H 1080 -w 2560 -h 1080 -f -- "${cmd[@]}") ;;
 esac
 
+# The game-start sound, as the game starts (in the background: the game never
+# waits for it). The Boost a game turns on and off by itself stays quiet: this
+# sound already says it.
+bass_sound_play bass-game-start
+
 # Boost wanted by this game? Not if it is off in the profile, or if Boost was
 # turned on by hand (then it stays as the owner left it).
 d="$(_gb_dir)"
@@ -153,7 +160,7 @@ fi
 mkdir -p "$d"
 : >"$d/$$"
 if ! bass_boost_is_on; then
-  if bass boost on >/dev/null 2>&1; then
+  if BASS_SOUND_QUIET=1 bass boost on >/dev/null 2>&1; then
     : >"$d.owned"
   else
     echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2
