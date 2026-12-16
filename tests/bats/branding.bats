@@ -297,8 +297,10 @@ ini_get() { awk -v g="$2" -v k="$3" '$0==g {f=1; next} /^\[/ {f=0} f && index($0
   done
   [ "$(ini_get "$BR/$LF/defaults" '[ksplashrc][KSplash]' Theme)" = org.bass.desktop ]
   [ "$(ini_get "$BR/$LF/defaults" '[ksplashrc][KSplash]' Engine)" = KSplashQML ]
-  # a desktop set up before 1.3 never re-reads the defaults (kdedefaults/package), so
-  # the system-wide file switches the splash on there
+  # belt and braces: startplasma already writes Theme=org.bass.desktop to
+  # ~/.config/kdedefaults/ksplashrc (in 1.2 too: the look-and-feel package falls back to
+  # Breeze's Splash.qml, so it "has" a splash); the system-wide file is the default
+  # under that, for a session where kdedefaults is missing
   x="$BR/$(manifest_src /etc/xdg/ksplashrc)"
   [ "$(ini_get "$x" '[KSplash]' Theme)" = org.bass.desktop ]
   [ "$(ini_get "$x" '[KSplash]' Engine)" = KSplashQML ]
@@ -341,6 +343,101 @@ ini_get() { awk -v g="$2" -v k="$3" '$0==g {f=1; next} /^\[/ {f=0} f && index($0
   # placed from the middle of the shared canvas, never from Window.GetX/GetY (which is
   # off centre when two screens of different widths are connected)
   ! grep -qE 'Window\.Get[XY]\(' "$s" || false
+}
+
+@test "Plymouth's own parser accepts bass.script (optional: PLYMOUTH_SRC=<plymouth source tree>)" {
+  # Plymouth has no parse-only command, so this builds its parser from source when
+  # PLYMOUTH_SRC names a source tree (e.g. plymouth-24.004.60 from the Arch or Ubuntu
+  # source package) and gcc is there; plymouth-preview.py check runs either way.
+  [ -n "${PLYMOUTH_SRC:-}" ] || skip "PLYMOUTH_SRC not set"
+  command -v gcc >/dev/null || skip "gcc not installed"
+  sp="$PLYMOUTH_SRC/src/plugins/splash/script" lp="$PLYMOUTH_SRC/src/libply"
+  [ -f "$sp/script-parse.c" ] || skip "$PLYMOUTH_SRC is not a Plymouth source tree"
+  b="$BASS_ROOT/build"
+  mkdir -p "$b"
+  : >"$b/config.h"
+  gcc -DHAVE_CONFIG_H -D_GNU_SOURCE -I"$b" -I"$lp" -I"$sp" -I"$PLYMOUTH_SRC/src" -o "$b/plymouth-parse" \
+    "$BASS_REPO_DIR/tests/branding/plymouth-parse.c" "$sp/script-parse.c" "$sp/script-scan.c" \
+    "$sp/script-debug.c" "$sp/script.c" "$sp/script-object.c" \
+    "$lp/ply-list.c" "$lp/ply-hashtable.c" "$lp/ply-bitarray.c" "$lp/ply-utils.c" "$lp/ply-logger.c" -lm
+  run "$b/plymouth-parse" "$BR/plymouth/bass/bass.script"
+  [ "$status" -eq 0 ]
+  # and it rejects what plymouth-preview.py rejects
+  printf 'fun f() { a = 1; };\n' >"$b/bad.script"
+  run "$b/plymouth-parse" "$b/bad.script"
+  [ "$status" -eq 1 ]
+}
+
+# ---- initramfs rebuild after an upgrade ------------------------------------------------------
+
+@test "pacman hook rebuilds the initramfs when the boot splash or boot report changes" {
+  h="$BR/libalpm/hooks/zz-bass-initramfs.hook"
+  [ "$(manifest_dest libalpm/hooks/zz-bass-initramfs.hook)" = /usr/share/libalpm/hooks/zz-bass-initramfs.hook ]
+  grep -qx '\[Trigger\]' "$h"
+  grep -qx 'Operation = Install' "$h"
+  grep -qx 'Operation = Upgrade' "$h"
+  grep -qx 'Type = Path' "$h"
+  # every file Plymouth's theme and the bass-report initramfs hook put in the initramfs
+  for t in 'usr/share/plymouth/themes/bass/*' usr/lib/initcpio/install/bass-report \
+           usr/share/bass/initcpio/bass-report.conf etc/mkinitcpio.conf.d/90-bass-report.conf \
+           usr/bin/bass usr/lib/bass/common.sh usr/lib/bass/report.sh; do
+    grep -qxF "Target = $t" "$h" || { echo "no target $t" >&2; false; }
+  done
+  # the targets are real: each is a file a Bass package installs (bass-cli installs
+  # bin/bass and lib/*.sh from its PKGBUILD, the others through files.manifest)
+  cli="$BASS_REPO_DIR/packages/bass-cli"
+  for t in $(sed -n 's/^Target = //p' "$h"); do
+    case "$t" in
+      usr/bin/bass) [ -f "$cli/bin/bass" ] ;;
+      usr/lib/bass/*.sh) [ -f "$cli/lib/${t##*/}" ] ;;
+      *) awk '!/^#/ && NF {print $2}' "$BASS_REPO_DIR"/packages/*/files.manifest | sed 's|^/||' | grep -q "^${t//\*/.*}\$" ;;
+    esac || { echo "target $t matches no Bass file" >&2; false; }
+  done
+  grep -qx 'When = PostTransaction' "$h"
+  grep -qx 'Exec = /usr/share/libalpm/scripts/bass-branding initramfs' "$h"
+  # once per transaction: no NeedsTargets (that would pass the paths; Exec still runs once)
+  ! grep -q NeedsTargets "$h" || false
+  # sorts after mkinitcpio's and Limine's own hooks
+  for other in 90-mkinitcpio-install.hook 90-limine-mkinitcpio.hook 99-limine.hook; do
+    [ "$(printf '%s\n%s\n' zz-bass-initramfs.hook "$other" | LC_ALL=C sort | tail -1)" = zz-bass-initramfs.hook ]
+  done
+}
+
+initramfs_bin() { # initramfs_bin <name>...: stub commands in $BASS_ROOT/bin (the only PATH)
+  mkdir -p "$BASS_ROOT/bin"
+  local n; for n in "$@"; do  # builtins only: nothing else is on PATH
+    printf '#!/bin/bash\nprintf "%%s\\n" "${0##*/}${*:+ $*}" >>"$BASS_TEST_LOG"\n' >"$BASS_ROOT/bin/$n"
+    chmod +x "$BASS_ROOT/bin/$n"
+  done
+}
+run_initramfs() { run env -i BASS_TEST_LOG="$BASS_TEST_LOG" PATH="$BASS_ROOT/bin" /bin/bash "$BR/libalpm/scripts/bass-branding" initramfs; }
+
+@test "initramfs rebuild uses limine-mkinitcpio when installed (Limine's boot copies stay in step)" {
+  initramfs_bin limine-mkinitcpio mkinitcpio
+  run_initramfs
+  [ "$status" -eq 0 ]
+  assert_called limine-mkinitcpio
+  ! grep -q '^mkinitcpio' "$BASS_TEST_LOG" || false
+}
+
+@test "initramfs rebuild falls back to mkinitcpio -P" {
+  initramfs_bin mkinitcpio
+  run_initramfs
+  [ "$status" -eq 0 ]
+  assert_called "mkinitcpio -P"
+}
+
+@test "initramfs rebuild never fails the transaction: a failed rebuild warns, no mkinitcpio is fine" {
+  mkdir -p "$BASS_ROOT/bin"
+  printf '#!/bin/bash\necho "==> ERROR: boom" >&2\nexit 1\n' >"$BASS_ROOT/bin/mkinitcpio"
+  chmod +x "$BASS_ROOT/bin/mkinitcpio"
+  run_initramfs
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"WARNING"*"mkinitcpio -P"* ]]
+  rm "$BASS_ROOT/bin/mkinitcpio"
+  run_initramfs
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not rebuilt"* ]]
 }
 
 @test "plymouth-preview catches broken scripts: missing ';', a stray '};', a missing image, an unknown call" {

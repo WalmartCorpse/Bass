@@ -800,6 +800,7 @@ ImageObj.methods = {
 class SpriteObj(NativeObj):
     def __init__(self, sim, image=None):
         self.image, self.x, self.y, self.z, self.opacity = image, 0.0, 0.0, 0.0, 1.0
+        self.image_sets = 0       # Plymouth redraws a sprite on every SetImage, same image or not
         self.order = len(sim.sprites)
         sim.sprites.append(self)
 
@@ -807,6 +808,7 @@ class SpriteObj(NativeObj):
         if img is not None and not isinstance(img, ImageObj):
             raise ScriptError(f"Sprite.SetImage with {fmt(img)}")
         self.image = img
+        self.image_sets += 1
 
 
 def _setter(attr):

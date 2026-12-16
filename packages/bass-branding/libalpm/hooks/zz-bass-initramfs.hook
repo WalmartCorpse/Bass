@@ -1,0 +1,21 @@
+# Bass: the initramfs carries a copy of the Plymouth theme and of the Bass Boot Report
+# (bass-settings' mkinitcpio hook bass-report), and pacman only rebuilds it for a
+# kernel or mkinitcpio update. Rebuild it once after any transaction that changes
+# them, after mkinitcpio's and Limine's own hooks (zz- sorts last).
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/share/plymouth/themes/bass/*
+Target = usr/lib/initcpio/install/bass-report
+Target = usr/share/bass/initcpio/bass-report.conf
+Target = etc/mkinitcpio.conf.d/90-bass-report.conf
+Target = usr/bin/bass
+Target = usr/lib/bass/common.sh
+Target = usr/lib/bass/report.sh
+
+[Action]
+Description = Rebuilding the initramfs for the Bass boot splash and boot report...
+When = PostTransaction
+Exec = /usr/share/libalpm/scripts/bass-branding initramfs
+Depends = bass-branding

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bass-branding os-release
+# bass-branding os-release | initramfs
 #
 # /usr/lib/os-release (and the /etc/os-release symlink) belong to Arch's
 # `filesystem` package, so bass-branding cannot ship them without a file
@@ -7,6 +7,13 @@
 # upgrade. CachyOS (cachyos-hooks) and EndeavourOS (eos-hooks) solve this the
 # same way: a PostTransaction pacman hook on `filesystem` that rewrites the file.
 # Bass keeps its copy in /usr/share/bass/os-release.
+#
+# initramfs (zz-bass-initramfs.hook): the initramfs holds copies of the Plymouth theme
+# and the Bass Boot Report, so rebuild it after they change, the way this system
+# builds it: limine-mkinitcpio when limine-mkinitcpio-hook is installed (it also
+# copies the images to the boot partition and refreshes Limine's entries), else
+# mkinitcpio -P. A failure only warns (exit 0): the old initramfs still boots, and
+# the next kernel update rebuilds it anyway.
 #
 # BASS_BRANDING_ROOT is a test hook (empty in production).
 set -euo pipefail
@@ -33,10 +40,27 @@ apply_os_release() {
   fi
 }
 
+rebuild_initramfs() {
+  local cmd
+  if command -v limine-mkinitcpio >/dev/null 2>&1; then
+    cmd=(limine-mkinitcpio)
+  elif command -v mkinitcpio >/dev/null 2>&1; then
+    cmd=(mkinitcpio -P)
+  else
+    echo "bass-branding: mkinitcpio not found; initramfs not rebuilt" >&2
+    return 0
+  fi
+  if ! "${cmd[@]}"; then
+    echo "bass-branding: WARNING: '${cmd[*]}' failed; the boot splash and boot report in the initramfs stay as they were until it succeeds (run: sudo ${cmd[*]})" >&2
+  fi
+  return 0
+}
+
 case "${1:-}" in
   os-release) apply_os_release ;;
+  initramfs) rebuild_initramfs ;;
   *)
-    echo "usage: bass-branding os-release" >&2
+    echo "usage: bass-branding os-release|initramfs" >&2
     exit 2
     ;;
 esac

@@ -65,6 +65,27 @@ def test_plymouth_meter_moves_left_to_right():
     assert crest[0] < crest[1] < crest[2], crest
 
 
+def test_plymouth_redraws_only_what_changes():
+    # Plymouth redraws a sprite on every SetImage and on opacity changes over 0.01:
+    # the 640x640 glow and the mark change only in 1/32 steps of the meter's energy,
+    # and a column's images are set only when its lit segments change.
+    sim = pp.Sim(str(THEME), BOTH[:1])
+    glow = next(sp for sp in sim.sprites if sp.image is not None and sp.image.im.width == 640)
+    for _ in range(40):           # past the fade-in
+        sim.refresh()
+    sets_before = [sp.image_sets for sp in sim.sprites]
+    seen, changes, last = set(), 0, glow.opacity
+    for _ in range(200):
+        sim.refresh()
+        seen.add(glow.opacity)
+        changes += abs(glow.opacity - last) > 0.01
+        last = glow.opacity
+    assert len(seen) <= 33
+    assert changes <= 50, changes
+    per_sprite = [sp.image_sets - b for sp, b in zip(sim.sprites, sets_before)]
+    assert max(per_sprite) < 100, max(per_sprite)
+
+
 def test_make_splash_meter_matches_the_script():
     # make-splash.py (login picture) and bass.script step the same meter
     sim = pp.Sim(str(THEME), BOTH[:1])

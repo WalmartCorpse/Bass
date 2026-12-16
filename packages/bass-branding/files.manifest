@@ -6,6 +6,7 @@
 os-release /usr/share/bass/os-release 644
 libalpm/scripts/bass-branding /usr/share/libalpm/scripts/bass-branding 755
 libalpm/hooks/zz-bass-os-release.hook /usr/share/libalpm/hooks/zz-bass-os-release.hook 644
+libalpm/hooks/zz-bass-initramfs.hook /usr/share/libalpm/hooks/zz-bass-initramfs.hook 644
 logo/bass.svg /usr/share/icons/hicolor/scalable/apps/bass.svg 644
 # Bass icons, made by scripts/make-icons.py. No icon-cache step (as for logo/bass.svg):
 # Plasma picks up new hicolor icons by itself; gtk-update-icon-cache, when installed,

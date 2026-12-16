@@ -1,5 +1,8 @@
 # Bass: the Plasma splash is the Bass one (look-and-feel org.bass.desktop, splash/Splash.qml).
-# System-wide default; a user's own choice in System Settings > Splash Screen wins.
+# Belt and braces: at login startplasma already writes Theme=org.bass.desktop to
+# ~/.config/kdedefaults/ksplashrc from the look-and-feel (1.2 desktops too, where the
+# package fell back to Breeze's Splash.qml), and that file wins over this one. This is
+# the system-wide default under it. A user's own choice in System Settings wins over both.
 [KSplash]
 Engine=KSplashQML
 Theme=org.bass.desktop

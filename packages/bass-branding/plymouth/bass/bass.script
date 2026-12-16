@@ -52,6 +52,8 @@ for (n = 0; n < BARS; n++) {
   peak[n] = 0;
   hold[n] = 0;
   bar_x[n] = 0;
+  shown_k[n] = -1;     # lit segments last drawn (-1: not yet)
+  shown_p[n] = -1;     # peak segment last drawn
 }
 for (n = 0; n < SEGS; n++) {
   seg_bottom[n] = 0;
@@ -61,6 +63,8 @@ for (n = 0; n < SEGS; n++) {
 
 frame = 0;
 fade = 0;
+logo_opacity = -1;
+glow_opacity = -1;
 dim = 1;
 dim_target = 1;
 prompt_text = "";
@@ -115,7 +119,11 @@ fun layout() {
 
   meter_w = px((BARS - 1) * BAR_PITCH) + bw;
   global.meter_bottom = cy + px(LOGO / 2 + METER_GAP) + bh;
+  global.logo_opacity = -1;
+  global.glow_opacity = -1;
   for (i = 0; i < BARS; i++) {
+    shown_k[i] = -1;
+    shown_p[i] = -1;
     bar_x[i] = Math.Int(cx - meter_w / 2) + px(i * BAR_PITCH);
     ghost[i].SetImage(bar_img);
     ghost[i].SetPosition(bar_x[i], meter_bottom - bh, 20);
@@ -136,6 +144,10 @@ fun wave(i, t) {
   return Math.Clamp((0.10 + 0.52 * w1 * w1 + 0.24 * w2 + 0.12 * w3) * arch, 0, 1);
 }
 
+# Plymouth redraws a sprite whenever SetImage is called (same image or not) and when
+# its opacity moves by more than 0.01, so images are set only when a column's lit
+# segments change, and the mark and its 640 px glow follow the meter's energy in
+# 1/32 steps.
 fun draw() {
   shown = fade * dim;
   energy = 0;
@@ -143,35 +155,50 @@ fun draw() {
     energy += level[i];
     ghost[i].SetOpacity(GHOST * shown);
     v = level[i] * SEGS;
-    k = Math.Int(v);
-    if (k >= SEGS) {
-      k = SEGS;
-      part_sprite[i].SetOpacity(0);
-    } else {
-      # the segment above the lit ones fades in as the level gets there
-      part_sprite[i].SetImage(seg_img[k]);
-      part_sprite[i].SetPosition(bar_x[i], meter_bottom - seg_bottom[k] - seg_h, 21);
-      part_sprite[i].SetOpacity((v - k) * shown);
-    }
-    if (k > 0) {
-      lit_sprite[i].SetImage(lit_img[k]);
-      lit_sprite[i].SetPosition(bar_x[i], meter_bottom - lit_img[k].GetHeight(), 21);
-      lit_sprite[i].SetOpacity(shown);
-    } else {
-      lit_sprite[i].SetOpacity(0);
-    }
+    k = Math.Min(Math.Int(v), SEGS);
     p = Math.Min(Math.Int(peak[i] * SEGS), SEGS - 1);
+    if (k != shown_k[i]) {
+      shown_k[i] = k;
+      if (k < SEGS) {
+        # the segment above the lit ones fades in as the level gets there
+        part_sprite[i].SetImage(seg_img[k]);
+        part_sprite[i].SetPosition(bar_x[i], meter_bottom - seg_bottom[k] - seg_h, 21);
+      }
+      if (k > 0) {
+        lit_sprite[i].SetImage(lit_img[k]);
+        lit_sprite[i].SetPosition(bar_x[i], meter_bottom - lit_img[k].GetHeight(), 21);
+      }
+    }
+    if (k < SEGS)
+      part_sprite[i].SetOpacity((v - k) * shown);
+    else
+      part_sprite[i].SetOpacity(0);
+    if (k > 0)
+      lit_sprite[i].SetOpacity(shown);
+    else
+      lit_sprite[i].SetOpacity(0);
     if (p > k) {
-      peak_sprite[i].SetImage(seg_img[p]);
-      peak_sprite[i].SetPosition(bar_x[i], meter_bottom - seg_bottom[p] - seg_h, 22);
+      if (p != shown_p[i]) {
+        shown_p[i] = p;
+        peak_sprite[i].SetImage(seg_img[p]);
+        peak_sprite[i].SetPosition(bar_x[i], meter_bottom - seg_bottom[p] - seg_h, 22);
+      }
       peak_sprite[i].SetOpacity(0.9 * shown);
     } else {
       peak_sprite[i].SetOpacity(0);
     }
   }
-  energy = energy / BARS;
-  logo_sprite.SetOpacity(fade * (0.88 + 0.12 * energy));
-  glow_sprite.SetOpacity(fade * (0.55 + 0.45 * energy));
+  energy = Math.Int(energy / BARS * 32) / 32;
+  o = fade * (0.88 + 0.12 * energy);
+  if (o != logo_opacity) {
+    logo_opacity = o;
+    logo_sprite.SetOpacity(o);
+  }
+  o = fade * (0.55 + 0.45 * energy);
+  if (o != glow_opacity) {
+    glow_opacity = o;
+    glow_sprite.SetOpacity(o);
+  }
 }
 
 fun refresh_callback() {
