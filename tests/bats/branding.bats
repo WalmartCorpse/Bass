@@ -584,3 +584,69 @@ run_conflicts() { run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci
   d="$(awk -v s=autostart/org.kde.plasma-welcome.desktop '$1==s {print $2}' "$SETTINGS/files.manifest")"
   [ "$d" = /etc/skel/.config/autostart/org.kde.plasma-welcome.desktop ]
 }
+
+# ---- Bass icons (1.3) ----------------------------------------------------------------------
+
+BASS_ICONS="controlcenter welcome boost-on boost-off show-mode fan hear mic game snapshot backup cleanup display voice"
+
+@test "every Bass icon exists, is valid 24x24 SVG and is installed to hicolor/scalable/apps" {
+  for n in $BASS_ICONS; do
+    f="$BR/icons/bass-$n.svg"
+    [ -f "$f" ] || { echo "missing $f" >&2; false; }
+    xmllint --noout "$f" || { echo "invalid SVG: $f" >&2; false; }
+    grep -q 'viewBox="0 0 24 24"' "$f" || { echo "not 24x24: $f" >&2; false; }
+    grep -q 'stroke-width="2"' "$f" || { echo "not 2 px strokes: $f" >&2; false; }
+    grep -q 'stroke-linecap="round"' "$f" || { echo "no round caps: $f" >&2; false; }
+    [ "$(manifest_dest "icons/bass-$n.svg")" = "/usr/share/icons/hicolor/scalable/apps/bass-$n.svg" ] ||
+      { echo "not in manifest: $n" >&2; false; }
+    [ "$(awk -v s="icons/bass-$n.svg" '$1==s {print $3}' "$MAN")" = 644 ]
+  done
+  # nothing in icons/ that is not in the list
+  [ "$(ls "$BR/icons" | wc -l)" -eq "$(wc -w <<<"$BASS_ICONS")" ]
+}
+
+@test "Bass icons use only the logo's colours: purple #8b5cf6, cyan #22d3ee accent, currentColor, none" {
+  for f in "$BR"/icons/bass-*.svg; do
+    bad="$(grep -oE '#[0-9A-Fa-f]{3,8}\b' "$f" | grep -viE '^#(8b5cf6|22d3ee)$' || true)"
+    [ -z "$bad" ] || { echo "$f: colour $bad" >&2; false; }
+    bad="$(grep -oE '(fill|stroke|stop-color|color)="[^"]*"' "$f" | grep -vE '="(#8b5cf6|#22d3ee|currentColor|none)"' || true)"
+    [ -z "$bad" ] || { echo "$f: $bad" >&2; false; }
+    bad="$(grep -oE '(fill|stroke|color):[^;"]*' "$f" || true)"
+    [ -z "$bad" ] || { echo "$f: style colour $bad" >&2; false; }
+    ! grep -qE '<(image|text)\b|xlink:href|href=' "$f" || { echo "$f: images, text or links" >&2; false; }
+  done
+  # cyan is an accent only: the boost-on 'on' state
+  [ "$(grep -l '#22d3ee' "$BR"/icons/bass-*.svg | xargs -n1 basename)" = bass-boost-on.svg ]
+}
+
+@test "make-icons.py regenerates byte-identical icons" {
+  out="$BASS_ROOT/icons"
+  run python3 "$BASS_REPO_DIR/scripts/make-icons.py" "$out"
+  [ "$status" -eq 0 ]
+  diff -r "$BR/icons" "$out"
+  run python3 "$BASS_REPO_DIR/scripts/make-icons.py" "$out"
+  [ "$status" -eq 0 ]
+  diff -r "$BR/icons" "$out"
+  # the icon list in this test and in the script agree
+  for n in $BASS_ICONS; do grep -q "\"$n\"" "$BASS_REPO_DIR/scripts/make-icons.py"; done
+}
+
+@test "Control Center and Welcome launchers use the Bass icons" {
+  grep -qx 'Icon=bass-controlcenter' "$BASS_REPO_DIR/packages/bass-controlcenter/org.bass.controlcenter.desktop"
+  grep -qx 'Icon=bass-welcome' "$BASS_REPO_DIR/packages/bass-welcome/org.bass.welcome.desktop"
+  grep -qx 'Icon=bass-welcome' "$BASS_REPO_DIR/packages/bass-welcome/org.bass.welcome.autostart.desktop"
+}
+
+@test "notifications for Bass things use a Bass icon that exists" {
+  lib="$BASS_REPO_DIR/packages/bass-cli/lib"
+  calls="$(grep -nE '(^|[^-v] )notify-send ' "$lib"/*.sh | grep -vE ':[0-9]+:\s*#' || true)"
+  [ -n "$calls" ]
+  while IFS= read -r line; do
+    icon="$(grep -oE -- '--icon=[^ ]+' <<<"$line" | cut -d= -f2)"
+    [[ "$icon" == bass-* ]] || { echo "not a Bass icon: $line" >&2; false; }
+    [ -f "$BR/icons/$icon.svg" ] || { echo "no such Bass icon: $icon" >&2; false; }
+  done <<<"$calls"
+  grep -q -- '--icon=bass-hear' "$lib/audio-hear.sh"
+  grep -q -- '--icon=bass-backup' "$lib/backup.sh"
+  grep -q -- '--icon=bass-cleanup' "$lib/clean.sh"
+}

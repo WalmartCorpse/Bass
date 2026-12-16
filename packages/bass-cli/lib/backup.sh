@@ -80,7 +80,7 @@ _backup_stale_days() {
 }
 
 _backup_notify() { # <title> <body>
-  notify-send --app-name=Bass --icon=drive-harddisk "$1" "$2" >/dev/null 2>&1 || true
+  notify-send --app-name=Bass --icon=bass-backup "$1" "$2" >/dev/null 2>&1 || true
 }
 
 # _backup_warn: stale warning for a run that did not back up; at most once a

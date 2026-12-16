@@ -7,6 +7,9 @@ from ..client import BassClient
 
 class Page(QWidget):
     title = ""
+    # Icon theme name for the page list. Bass things use the bass-* icons from
+    # bass-branding; plain system things keep the Plasma theme's icon.
+    icon = ""
 
     def __init__(self, client: BassClient, parent=None):
         super().__init__(parent)

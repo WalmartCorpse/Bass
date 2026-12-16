@@ -12,6 +12,7 @@ class SpeedPage(Page):
     Screens (bass display): refresh rate, adaptive sync, primary screen."""
 
     title = "Speed & screens"
+    icon = "bass-display"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)

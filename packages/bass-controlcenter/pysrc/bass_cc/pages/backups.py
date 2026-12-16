@@ -8,6 +8,7 @@ from .base import Page
 
 class BackupsPage(Page):
     title = "Backups"
+    icon = "bass-backup"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)

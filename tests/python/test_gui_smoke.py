@@ -192,3 +192,25 @@ def test_games_page_ignores_a_stale_profile_and_starts_from_defaults(qapp):
     _wait(qapp, lambda: page.save_btn.isEnabled())
     assert page.current == "570"
     assert not page.framegen.isChecked() and not page.dlss.isChecked()
+
+
+def test_control_center_pages_use_bass_icons(qapp):
+    """Pages for Bass things show a bass-* icon that ships in bass-branding; the rest use
+    the Plasma theme (custom icons only for Bass things)."""
+    from pathlib import Path
+    from bass_cc.app import PAGES, ControlCenter
+    icons = Path(__file__).resolve().parents[2] / "packages" / "bass-branding" / "icons"
+    by_title = {P.title: P.icon for P in PAGES}
+    assert by_title["Toggles"] == "bass-boost-on"
+    assert by_title["Games"] == "bass-game"
+    assert by_title["Snapshots (undo button)"] == "bass-snapshot"
+    assert by_title["Backups"] == "bass-backup"
+    assert by_title["Speed & screens"] == "bass-display"
+    assert by_title["Extras"] == "bass-hear"
+    for P in PAGES:
+        assert P.icon, P.title
+        if P.icon.startswith("bass-"):
+            assert (icons / f"{P.icon}.svg").is_file(), P.icon
+    from PySide6.QtCore import Qt
+    w = ControlCenter(FakeClient())
+    assert [w.nav.item(i).data(Qt.UserRole) for i in range(w.nav.count())] == [P.icon for P in PAGES]

@@ -8,6 +8,7 @@ from .base import Page
 
 class SnapshotsPage(Page):
     title = "Snapshots (undo button)"
+    icon = "bass-snapshot"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)

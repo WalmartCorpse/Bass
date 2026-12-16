@@ -8,6 +8,7 @@ from .base import Page
 
 class TogglesPage(Page):
     title = "Toggles"
+    icon = "bass-boost-on"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)

@@ -170,7 +170,7 @@ _clean_check() {
     echo "Total: $(_clean_human "$total"). Nothing was deleted. To clean up: bass clean run"
   fi
   if ((notify && found)) && command -v notify-send >/dev/null 2>&1; then
-    notify-send --app-name=Bass --icon=edit-clear-all \
+    notify-send --app-name=Bass --icon=bass-cleanup \
       "Bass cleanup: about $(_clean_human "$total") can be freed" \
       "Open Bass Control Center > Extras > Clean up, or run: bass clean run. Nothing is deleted without your OK." || true
   fi

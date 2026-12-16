@@ -8,6 +8,7 @@ from .base import Page
 
 class NetworkPage(Page):
     title = "Network"
+    icon = "network-wired"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)

@@ -19,6 +19,7 @@ class GamesPage(Page):
     override are off for every game until switched on here for that game."""
 
     title = "Games"
+    icon = "bass-game"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)

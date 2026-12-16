@@ -16,6 +16,7 @@ def mangohud_conf() -> Path:
 
 class ShortcutsPage(Page):
     title = "Shortcuts"
+    icon = "preferences-desktop-keyboard-shortcuts"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)

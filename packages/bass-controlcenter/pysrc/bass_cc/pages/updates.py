@@ -13,6 +13,7 @@ UPDATE_CMD = ("paru", "-Syu", "--repo")
 
 class UpdatesPage(Page):
     title = "Updates"
+    icon = "system-software-update"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)

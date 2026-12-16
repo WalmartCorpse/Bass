@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QStackedWidget, QVBoxLayout, QWidget)
 
 from .bg import call_async
@@ -29,6 +31,7 @@ class ControlCenter(QMainWindow):
         super().__init__()
         self.client = client or BassClient()
         self.setWindowTitle("Bass Control Center")
+        self.setWindowIcon(QIcon.fromTheme("bass-controlcenter"))
         self.resize(820, 560)
         root = QWidget()
         outer = QVBoxLayout(root)
@@ -39,11 +42,14 @@ class ControlCenter(QMainWindow):
         outer.addWidget(self.banner)
         row = QHBoxLayout()
         self.nav = QListWidget()
-        self.nav.setMaximumWidth(180)
+        self.nav.setMaximumWidth(200)
+        self.nav.setIconSize(QSize(22, 22))
         self.stack = QStackedWidget()
         self.pages = [P(self.client) for P in PAGES]
         for p in self.pages:
-            self.nav.addItem(p.title)
+            item = QListWidgetItem(QIcon.fromTheme(p.icon), p.title)
+            item.setData(Qt.UserRole, p.icon)
+            self.nav.addItem(item)
             self.stack.addWidget(p)
         row.addWidget(self.nav)
         row.addWidget(self.stack, 1)

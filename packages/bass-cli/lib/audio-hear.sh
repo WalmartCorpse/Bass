@@ -359,7 +359,7 @@ _hear_restart() {
   # PC). Not restarted for him: he may be in a call.
   if pgrep -u "$(id -u)" -x vesktop >/dev/null 2>&1; then
     echo "Vesktop is open: restart it so it sees the new sound devices (tray icon > Quit, then start it again)."
-    notify-send --app-name=Bass --icon=audio-headphones "Restart Vesktop" \
+    notify-send --app-name=Bass --icon=bass-hear "Restart Vesktop" \
       "Sound was restarted. Quit Vesktop (tray icon > Quit) and start it again so Discord finds your mic and headphones." \
       >/dev/null 2>&1 || true
   fi

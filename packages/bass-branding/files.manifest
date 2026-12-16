@@ -7,6 +7,23 @@ os-release /usr/share/bass/os-release 644
 libalpm/scripts/bass-branding /usr/share/libalpm/scripts/bass-branding 755
 libalpm/hooks/zz-bass-os-release.hook /usr/share/libalpm/hooks/zz-bass-os-release.hook 644
 logo/bass.svg /usr/share/icons/hicolor/scalable/apps/bass.svg 644
+# Bass icons, made by scripts/make-icons.py. No icon-cache step (as for logo/bass.svg):
+# Plasma picks up new hicolor icons by itself; gtk-update-icon-cache, when installed,
+# refreshes the GTK cache through its own pacman hook.
+icons/bass-controlcenter.svg /usr/share/icons/hicolor/scalable/apps/bass-controlcenter.svg 644
+icons/bass-welcome.svg /usr/share/icons/hicolor/scalable/apps/bass-welcome.svg 644
+icons/bass-boost-on.svg /usr/share/icons/hicolor/scalable/apps/bass-boost-on.svg 644
+icons/bass-boost-off.svg /usr/share/icons/hicolor/scalable/apps/bass-boost-off.svg 644
+icons/bass-show-mode.svg /usr/share/icons/hicolor/scalable/apps/bass-show-mode.svg 644
+icons/bass-fan.svg /usr/share/icons/hicolor/scalable/apps/bass-fan.svg 644
+icons/bass-hear.svg /usr/share/icons/hicolor/scalable/apps/bass-hear.svg 644
+icons/bass-mic.svg /usr/share/icons/hicolor/scalable/apps/bass-mic.svg 644
+icons/bass-game.svg /usr/share/icons/hicolor/scalable/apps/bass-game.svg 644
+icons/bass-snapshot.svg /usr/share/icons/hicolor/scalable/apps/bass-snapshot.svg 644
+icons/bass-backup.svg /usr/share/icons/hicolor/scalable/apps/bass-backup.svg 644
+icons/bass-cleanup.svg /usr/share/icons/hicolor/scalable/apps/bass-cleanup.svg 644
+icons/bass-display.svg /usr/share/icons/hicolor/scalable/apps/bass-display.svg 644
+icons/bass-voice.svg /usr/share/icons/hicolor/scalable/apps/bass-voice.svg 644
 wallpapers/metadata.json /usr/share/wallpapers/Bass/metadata.json 644
 wallpapers/bass-preview.png /usr/share/wallpapers/Bass/contents/screenshot.png 644
 wallpapers/bass-2560x1080.png /usr/share/wallpapers/Bass/contents/images/2560x1080.png 644

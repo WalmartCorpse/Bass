@@ -19,6 +19,7 @@ class ExtrasPage(Page):
     """Bass 1.1+ extras. Everything here is off until switched on."""
 
     title = "Extras"
+    icon = "bass-hear"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)

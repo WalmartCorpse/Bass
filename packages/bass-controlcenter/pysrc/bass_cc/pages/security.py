@@ -8,6 +8,7 @@ from .base import Page
 
 class SecurityPage(Page):
     title = "Security"
+    icon = "security-high"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)
