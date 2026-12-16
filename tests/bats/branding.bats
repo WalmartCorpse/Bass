@@ -171,9 +171,9 @@ make_arch_root() { # a fake root as Arch's filesystem package leaves it
 
 # ---- panel layout ----------------------------------------------------------------
 
-EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.desktop,applications:vesktop.desktop,applications:org.kde.dolphin.desktop,applications:org.bass.controlcenter.desktop,applications:org.kde.konsole.desktop,applications:grimoire.desktop'
+EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.desktop,applications:vesktop.desktop,applications:org.kde.dolphin.desktop,applications:org.bass.controlcenter.desktop,applications:org.bass.boost-toggle.desktop,applications:org.kde.konsole.desktop,applications:grimoire.desktop'
 
-@test "panel layout pins the eight apps in order" {
+@test "panel layout pins the apps in order" {
   command -v node >/dev/null || skip "node not installed"
   run node "$HARNESS" "$LAYOUT" 2
   [ "$status" -eq 0 ]
@@ -203,6 +203,14 @@ EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.deskt
   [ "$(jq -r '.panels[1].widgets[0].config["General/showOnlyCurrentScreen"]' <<<"$output")" = true ]
   # slimmer than the main panel
   jq -e '.panels[1].height < .panels[0].height' <<<"$output"
+}
+
+@test "panel layout has the Bass Boost button right after the Control Center" {
+  command -v node >/dev/null || skip "node not installed"
+  run node "$HARNESS" "$LAYOUT" 1
+  [ "$status" -eq 0 ]
+  pins="$(jq -r '.panels[0].widgets[] | select(.plugin=="org.kde.plasma.icontasks") | .config["General/launchers"]' <<<"$output")"
+  [[ ",$pins," == *",applications:org.bass.controlcenter.desktop,applications:org.bass.boost-toggle.desktop,"* ]]
 }
 
 @test "single-monitor layout makes only the main panel" {

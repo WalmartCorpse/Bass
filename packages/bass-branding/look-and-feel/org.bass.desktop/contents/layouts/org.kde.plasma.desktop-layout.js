@@ -1,7 +1,8 @@
 // Bass desktop layout (runs once, on a new user's first Plasma start).
 //
-//  * Main panel on the primary screen (screen 0): app launcher, pinned apps,
-//    open windows, system tray, clock.
+//  * Main panel on the primary screen (screen 0): app launcher, pinned apps
+//    (with the Bass Boost on/off button after the Control Center), open
+//    windows, system tray, clock.
 //  * Slim panel on the second screen, if there is one: task manager that shows
 //    only that screen's windows.
 //  * Bass wallpaper on every desktop.
@@ -12,6 +13,7 @@ var pinned = [
     "applications:vesktop.desktop",
     "applications:org.kde.dolphin.desktop",
     "applications:org.bass.controlcenter.desktop",
+    "applications:org.bass.boost-toggle.desktop",   // Bass Boost on/off (bass-cli)
     "applications:org.kde.konsole.desktop",
     "applications:grimoire.desktop"
 ];

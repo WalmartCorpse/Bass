@@ -251,3 +251,24 @@ balanced() { local t; t="$(grep -v "brace in a string" "$1")"; [ "$(tr -cd "{" <
   grep -q 'systemd-inhibit' "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-show-hold"
   grep -q 'sleep' "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-show-hold"
 }
+
+# ---- competitive list (per-game sound "auto") ---------------------------------
+
+@test "competitive list: one '<appid> # <name>' per line, installed to /usr/share/bass/games" {
+  local f="$SETTINGS/games/competitive.list" line
+  [ -f "$f" ]
+  [ "$(manifest_dest games/competitive.list)" = /usr/share/bass/games/competitive.list ]
+  while IFS= read -r line; do
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    [[ "$line" =~ ^[0-9]{1,10}\ \#\ [^[:cntrl:]]+$ ]] || { echo "bad line: $line" >&2; return 1; }
+  done <"$f"
+  # no appid twice
+  [ -z "$(grep -oE '^[0-9]+' "$f" | sort | uniq -d)" ]
+}
+
+@test "competitive list has the games from the plan (each checked against its Steam store page)" {
+  local f="$SETTINGS/games/competitive.list" id
+  for id in 730 570 440 1422450 1172470 359550 578080 2357570 2767030 2073850 252490 594650; do
+    grep -qE "^$id # " "$f" || { echo "missing $id" >&2; return 1; }
+  done
+}

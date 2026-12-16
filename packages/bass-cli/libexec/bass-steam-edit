@@ -9,6 +9,9 @@
       Take "bass-game " out again (a bare "bass-game %command%" becomes "").
   bass-steam-edit launch-get <localconfig.vdf> <appid>
       Print the raw launch options (empty if none).
+  bass-steam-edit launch-bass <localconfig.vdf>
+      Print the appid of every game whose launch options have
+      "bass-game %command%", one per line (read only).
   bass-steam-edit proton <config.vdf> <appid> <tool-name|"">
       Set (or with "" remove) the game's compatibility tool in
       CompatToolMapping, like Steam's "Force the use of a specific Steam Play
@@ -176,6 +179,34 @@ def cmd_launch(path, appid, mode):
     return write(path, set_value(lines, "LaunchOptions", want, gop, gcl, eol))
 
 
+def cmd_launch_bass(path):
+    lines, _ = read(path)
+    sc = scope(lines, SCOPE_LOCAL)
+    if not sc:
+        return 3
+    _, start, end = sc
+    found = find_block(lines, "apps", start, end, icase=True)
+    if not found:
+        return 0
+    _, aop, acl = found
+    key = re.compile(r'^\s*"([0-9]{1,10})"\s*$')
+    i, depth = aop + 1, 0
+    while i < acl:
+        m = key.match(lines[i]) if depth == 0 else None
+        if m and i + 1 < acl and lines[i + 1].strip() == "{":
+            close = block_end(lines, i + 1)
+            if close is None or close >= acl:
+                return 3
+            v = find_value(lines, "LaunchOptions", i + 2, close)
+            if v and "bass-game %command%" in v[1]:
+                print(m.group(1))
+            i = close + 1
+            continue
+        depth += delta(lines[i])
+        i += 1
+    return 0
+
+
 def cmd_proton(path, appid, tool):
     lines, eol = read(path)
     sc = scope(lines, SCOPE_CONFIG)
@@ -230,6 +261,11 @@ def write(path, lines):
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == "launch-bass":
+        if not os.path.isfile(argv[1]):
+            print("bass-steam-edit: no such file: " + argv[1], file=sys.stderr)
+            return 3
+        return cmd_launch_bass(argv[1])
     if len(argv) < 3 or not re.fullmatch(r"[0-9]{1,10}", argv[2] if len(argv) > 2 else ""):
         print(__doc__, file=sys.stderr)
         return 2

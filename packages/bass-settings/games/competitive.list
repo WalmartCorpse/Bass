@@ -1,0 +1,16 @@
+# Bass competitive games: per-game sound "auto" gives these the competitive
+# tuning (footsteps and callouts clearer), every other game the full 7.1.
+# One Steam appid per line, then "# name". Each appid was checked against its
+# Steam store page (store.steampowered.com/app/<appid>/) on 2026-12-16.
+730 # Counter-Strike 2
+570 # Dota 2
+440 # Team Fortress 2
+1422450 # Deadlock
+1172470 # Apex Legends
+359550 # Tom Clancy's Rainbow Six Siege
+578080 # PUBG: BATTLEGROUNDS
+2357570 # Overwatch 2 (store title now "Overwatch")
+2767030 # Marvel Rivals
+2073850 # THE FINALS
+252490 # Rust
+594650 # Hunt: Showdown 1896

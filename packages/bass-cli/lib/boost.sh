@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bass boost on|off|status [--json] - Bass Boost, one toggle for max gaming perf.
+# bass boost on|off|toggle|status [--json] - Bass Boost, one toggle for max gaming perf.
 # shellcheck shell=bash
 #
 # Design (spec: "Bass Boost"). Work is split by who can reach what:
@@ -212,6 +212,32 @@ _boost_off() {
   echo "Bass Boost: off"
 }
 
+# _boost_toggle: Boost by hand (the Meta+Shift+B shortcut and the panel
+# button, both org.bass.boost-toggle.desktop): flip it, show Plasma's OSD; the
+# on/off sound comes from _boost_on/_boost_off. A hand choice wins over a
+# game's automatic Boost: the game no longer switches it off when it exits
+# (bin/bass-game's game-boost.owned marker is dropped).
+_boost_toggle() {
+  local rc=0
+  rm -f "$(_boost_rt)/game-boost.owned"
+  if bass_boost_is_on; then
+    (_boost_off) || rc=$?
+    if ((rc)); then
+      bass_osd bass-boost-on "Bass Boost couldn't turn off"
+    else
+      bass_osd bass-boost-off "Bass Boost off"
+    fi
+  else
+    (_boost_on) || rc=$?
+    if ((rc)); then
+      bass_osd bass-boost-off "Bass Boost couldn't turn on"
+    else
+      bass_osd bass-boost-on "Bass Boost on"
+    fi
+  fi
+  return "$rc"
+}
+
 bass_boost_main() {
   local action="" json=0 a
   for a in "$@"; do
@@ -223,6 +249,7 @@ bass_boost_main() {
   case "$action" in
     on) _boost_on ;;
     off) _boost_off ;;
+    toggle) _boost_toggle ;;
     restore-session)
       # Login-time cleanup after a crash/reboot: boost is off but KDE was left
       # reduced. Does nothing while boost is on.
@@ -236,7 +263,7 @@ bass_boost_main() {
       fi
       ;;
     *)
-      echo "Usage: bass boost on|off|status|restore-session [--json]" >&2
+      echo "Usage: bass boost on|off|toggle|status|restore-session [--json]" >&2
       return 2
       ;;
   esac

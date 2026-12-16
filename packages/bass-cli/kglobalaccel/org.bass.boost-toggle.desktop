@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Bass Boost
+GenericName=Max gaming performance
+Comment=Turn Bass Boost on or off
+Exec=bass boost toggle
+Icon=bass-boost-on
+Terminal=false
+StartupNotify=false
+Categories=System;
+Keywords=boost;performance;gaming;
+X-KDE-Shortcuts=Meta+Shift+B

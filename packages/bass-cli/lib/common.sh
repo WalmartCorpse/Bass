@@ -71,6 +71,22 @@ bass_json() {
   printf '%s}\n' "$out"
 }
 
+# bass_osd <icon> <text>: Plasma's on-screen display (the volume/brightness
+# popup), via plasmashell's org.kde.osdService.showText(icon, text) (Plasma 6
+# shell/osd.cpp). qdbus6, else Qt 5's qdbus. A silent no-op, always exit 0,
+# without either tool or without plasmashell on the session bus. Steam's
+# overlay and runtime libraries are kept out of qdbus; it can never hang.
+bass_osd() {
+  local q
+  for q in qdbus6 qdbus; do
+    command -v "$q" >/dev/null 2>&1 || continue
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 5 "$q" org.kde.plasmashell /org/kde/osdService \
+      org.kde.osdService.showText "$1" "$2" </dev/null >/dev/null 2>&1
+    return 0
+  done
+  return 0
+}
+
 # bass_root <action> [args]: run a privileged action through polkit.
 bass_root() {
   "${BASS_PKEXEC:-pkexec}" /usr/lib/bass/bass-root "$@"

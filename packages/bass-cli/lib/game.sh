@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# bass game list|show|set|reset|add|remove|report - game helper and profiles.
+# bass game list|show|set|reset|add|remove|proton|report|sound|prompt - game
+# helper and profiles.
 # shellcheck shell=bash
 #
 # One Steam launch option per game, `bass-game %command%`, hands the game to
@@ -9,12 +10,20 @@
 # tool) edit Steam's files and refuse while Steam runs.
 #
 # Profiles: ~/.config/bass/games/<appid>.conf (KEY=value), else the Bass
-# default in /usr/share/bass/games/<appid>.conf, else all defaults (off).
+# default in /usr/share/bass/games/<appid>.conf, else all defaults.
 #   ARGS        extra arguments for the game, e.g. -dx11 (DX11 instead of DX12)
 #   ULTRAWIDE   off | center (16:9 in the middle) | stretch | native (2560x1080), via gamescope
 #   MANGOHUD    0|1   FPS overlay (Shift_L+F2 records a log for `bass game report`)
 #   BOOST       0|1   Bass Boost while the game runs (back off when it exits,
-#                     unless Boost was already on before)
+#                     unless Boost was already on before). Default 1 (1.3):
+#                     every game that starts through Bass gets Boost
+#   SURROUND    0|1   the Bass 7.1 (hear-better's virtual surround). Default 1
+#   SOUND       auto | competitive | full. Default auto: competitive tuning
+#               (footsteps and callouts clearer) for a game on the competitive
+#               list (/usr/share/bass/games/competitive.list), full sound for
+#               the rest. `bass game sound <appid>` prints where the game's
+#               sound goes: surround | comp | stereo (SURROUND=0) | none
+#               (hear-better off: bass-game routes nothing)
 #   FRAMEGEN    0|1   lsfg-vk frame generation (needs Lossless Scaling on Steam)
 #   FRAMEGEN_MULT 2|3|4
 #   DLSS        0|1   newest DLSS presets + DLL update (CachyOS dlss-swapper set)
@@ -28,7 +37,7 @@
 # for a game whose profile turns them on; bass-game sets DISABLE_LSFGVK=1
 # otherwise. Nothing here touches game files or memory.
 
-BASS_GAME_KEYS=(NAME ARGS ULTRAWIDE MANGOHUD BOOST FRAMEGEN FRAMEGEN_MULT DLSS FPS_CAP PROTON)
+BASS_GAME_KEYS=(NAME ARGS ULTRAWIDE MANGOHUD BOOST SURROUND SOUND FRAMEGEN FRAMEGEN_MULT DLSS FPS_CAP PROTON)
 
 _game_dir() { bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/bass/games"; }
 _game_sysdir() { bass_path /usr/share/bass/games; }
@@ -71,7 +80,8 @@ _game_profile_file() {
 # shellcheck disable=SC2034  # G_* are read by bin/bass-game and _game_show
 bass_game_load() {
   local f k v line
-  G_NAME="" G_ARGS="" G_ULTRAWIDE=off G_MANGOHUD=0 G_BOOST=0 G_FRAMEGEN=0 G_FRAMEGEN_MULT=2 G_DLSS=0 G_FPS_CAP=off G_PROTON=""
+  G_NAME="" G_ARGS="" G_ULTRAWIDE=off G_MANGOHUD=0 G_BOOST=1 G_SURROUND=1 G_SOUND=auto
+  G_FRAMEGEN=0 G_FRAMEGEN_MULT=2 G_DLSS=0 G_FPS_CAP=off G_PROTON=""
   f="$(_game_profile_file "$1")"
   [[ -n "$f" ]] || return 0
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -89,7 +99,8 @@ _game_check() {
     NAME) [[ ${#2} -le 120 && ! "$2" =~ [[:cntrl:]] ]] ;;
     ARGS) [[ ${#2} -le 300 && "$2" =~ ^[A-Za-z0-9\ _.,:=+/-]*$ ]] ;;
     ULTRAWIDE) [[ "$2" =~ ^(off|center|stretch|native)$ ]] ;;
-    MANGOHUD | BOOST | FRAMEGEN | DLSS) [[ "$2" =~ ^[01]$ ]] ;;
+    MANGOHUD | BOOST | SURROUND | FRAMEGEN | DLSS) [[ "$2" =~ ^[01]$ ]] ;;
+    SOUND) [[ "$2" =~ ^(auto|competitive|full)$ ]] ;;
     FRAMEGEN_MULT) [[ "$2" =~ ^[234]$ ]] ;;
     FPS_CAP) [[ "$2" =~ ^(off|auto)$ ]] || { [[ "$2" =~ ^[1-9][0-9]{1,3}$ ]] && (($2 >= 30 && $2 <= 1000)); } ;;
     PROTON) [[ -z "$2" || "$2" =~ ^[A-Za-z0-9._\ +-]{1,64}$ ]] ;;
@@ -116,8 +127,54 @@ _game_is_tool() {
   [[ "$2" =~ ^(Proton |Steam\ Linux\ Runtime) ]]
 }
 
-_game_list() {
-  local json="$1" lib f id name out="" seen=" " prof
+# bass_game_is_competitive <appid>: 0 if the appid is on Bass's competitive
+# list (one appid per line, "# name" comments).
+bass_game_is_competitive() {
+  local f id rest
+  _game_valid_id "$1" || return 1
+  f="$(_game_sysdir)/competitive.list"
+  [[ -f "$f" ]] || return 1
+  while read -r id rest || [[ -n "$id" ]]; do
+    [[ "$id" == "$1" ]] && return 0
+  done <"$f"
+  return 1
+}
+
+# _game_hear_on: 0 while hear-better is on (the way `bass audio hear status`
+# tells: its PipeWire drop-in exists).
+_game_hear_on() {
+  [[ -f "$(bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire.conf.d/60-bass-hear.conf")" ]]
+}
+
+# bass_game_sound <appid>: print where the game's sound goes, from the loaded
+# profile (call bass_game_load first): surround | comp | stereo | none.
+# The value is the bass.game.sound property that the hear-better pulse rules
+# match. SURROUND=0 is stereo whatever SOUND says (the stereo sink has the
+# correction only). none = hear-better off, so nothing is routed.
+bass_game_sound() {
+  if ! _game_hear_on; then
+    echo none
+  elif [[ "$G_SURROUND" == 0 ]]; then
+    echo stereo
+  else
+    case "$G_SOUND" in
+      competitive) echo comp ;;
+      full) echo surround ;;
+      *) if bass_game_is_competitive "$1"; then echo comp; else echo surround; fi ;;
+    esac
+  fi
+}
+
+_game_sound() {
+  _game_valid_id "$1" || { echo "bass game: bad app id: $1" >&2; return 2; }
+  bass_game_load "$1"
+  bass_game_sound "$1"
+}
+
+# _game_installed: "<appid><TAB><name>" for every installed game, once each,
+# Steam tools left out.
+_game_installed() {
+  local lib f id name seen=" "
   while IFS= read -r lib; do
     for f in "$lib"/appmanifest_*.acf; do
       [[ -f "$f" ]] || continue
@@ -128,15 +185,47 @@ _game_list() {
       seen+="$id "
       name="$(sed -n 's/^[[:space:]]*"name"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$f" | head -n1)"
       _game_is_tool "$id" "$name" && continue
-      prof=false
-      [[ -n "$(_game_profile_file "$id")" ]] && prof=true
-      if ((json)); then
-        out+="${out:+,}{\"appid\":\"$id\",\"name\":$(jq -Rn --arg n "$name" '$n'),\"profile\":$prof}"
-      else
-        printf '%-10s %-5s %s\n' "$id" "$([[ "$prof" == true ]] && echo '*' || echo '')" "$name"
-      fi
+      printf '%s\t%s\n' "$id" "$name"
     done
   done < <(_game_libraries)
+}
+
+# _game_userconfigs: every Steam user's localconfig.vdf, one per line.
+_game_userconfigs() {
+  local root f
+  root="$(_game_steam_root)" || return 0
+  for f in "$(bass_path "$root")"/userdata/*/config/localconfig.vdf; do
+    [[ -f "$f" ]] && printf '%s\n' "$f"
+  done
+  return 0
+}
+
+# _game_through: " id id ... " of the games whose launch option is
+# bass-game %command% for every Steam user (none without a Steam user).
+_game_through() {
+  local f n=0 ids=""
+  while IFS= read -r f; do
+    n=$((n + 1))
+    ids+="$(_game_edit launch-bass "$f" 2>/dev/null | sort -u)"$'\n'
+  done < <(_game_userconfigs)
+  ((n)) || { echo " "; return 0; }
+  printf ' %s\n' "$(grep -E '^[0-9]+$' <<<"$ids" | sort | uniq -c | awk -v n="$n" '$1 == n {printf "%s ", $2}')"
+}
+
+_game_list() {
+  local json="$1" id name out="" prof through tb
+  through="$(_game_through)"
+  while IFS=$'\t' read -r id name; do
+    prof=false
+    [[ -n "$(_game_profile_file "$id")" ]] && prof=true
+    tb=false
+    [[ "$through" == *" $id "* ]] && tb=true
+    if ((json)); then
+      out+="${out:+,}{\"appid\":\"$id\",\"name\":$(jq -Rn --arg n "$name" '$n'),\"profile\":$prof,\"through_bass\":$tb}"
+    else
+      printf '%-10s %-5s %s\n' "$id" "$([[ "$prof" == true ]] && echo '*' || echo '')" "$name"
+    fi
+  done < <(_game_installed)
   ((json)) && printf '{"games":[%s]}\n' "$out"
   return 0
 }
@@ -235,6 +324,54 @@ _game_launch() {
   fi
 }
 
+# _game_add_all: the launch option for every installed game not yet through
+# Bass (for every Steam user), Steam tools skipped; a game's profile PROTON is
+# applied like `bass game add` does. Steam must be closed. Idempotent: a game
+# already through Bass is not touched, so a second run writes nothing.
+_game_add_all() {
+  local root f id name through n=0 rc
+  local -a cfgs=()
+  root="$(_game_steam_root)" || bass_die 3 "Steam is not set up yet"
+  _game_steam_running && bass_die 1 "Steam is running. Quit Steam (Steam > Exit) and try again; Steam rewrites its settings when it closes."
+  mapfile -t cfgs < <(_game_userconfigs)
+  ((${#cfgs[@]})) || bass_die 3 "no Steam user found; start Steam and log in once first"
+  through="$(_game_through)"
+  while IFS=$'\t' read -r id name; do
+    [[ "$through" == *" $id "* ]] && continue
+    for f in "${cfgs[@]}"; do
+      rc=0
+      _game_edit launch-add "$f" "$id" || rc=$?
+      ((rc == 0)) || bass_die 1 "could not edit $f (left unchanged); $n games were added before it"
+    done
+    echo "  $name ($id)"
+    n=$((n + 1))
+    bass_game_load "$id"
+    if [[ -n "$G_PROTON" ]]; then
+      _game_proton "$id" >/dev/null || return $?
+    fi
+  done < <(_game_installed)
+  if ((n == 0)); then
+    echo "Every installed game already starts through Bass."
+  elif ((n == 1)); then
+    echo "1 game now starts through Bass (launch option: bass-game %command%)."
+  else
+    echo "$n games now start through Bass (launch option: bass-game %command%)."
+  fi
+}
+
+# GAME_PROMPT in bass.conf (on|off, default on): whether bass-game shows the
+# game-start window for a game without a profile. bass_game_prompt_on: 0 if
+# on; `bass game prompt [on|off]` prints or sets it.
+bass_game_prompt_on() { [[ "$(bass_conf_get GAME_PROMPT | tail -n1)" != off ]]; }
+_game_prompt() {
+  case "${1:-}" in
+    "") if bass_game_prompt_on; then echo on; else echo off; fi ;;
+    on | off) bass_conf_set GAME_PROMPT "$1" || bass_die 1 "could not write bass.conf"
+      echo "$1" ;;
+    *) echo "Usage: bass game prompt [on|off]" >&2; return 2 ;;
+  esac
+}
+
 # _game_proton <appid>: apply the profile's PROTON to Steam's config.vdf.
 _game_proton() {
   local id="$1" root cfg rc=0
@@ -316,17 +453,24 @@ bass_game_main() {
     show) _game_show "${args[1]:-}" "$json" ;;
     set) _game_set "${args[@]:1}" ;;
     reset) _game_reset "${args[1]:-}" ;;
-    add) _game_launch add "${args[1]:-}" ;;
+    add)
+      if [[ "${args[1]:-}" == --all ]]; then _game_add_all; else _game_launch add "${args[1]:-}"; fi
+      ;;
     remove) _game_launch remove "${args[1]:-}" ;;
     proton) _game_proton "${args[1]:-}" ;;
     report) _game_report "$json" "${args[1]:-}" ;;
+    sound) _game_sound "${args[1]:-}" ;;
+    prompt) _game_prompt "${args[1]:-}" ;;
     *)
       cat >&2 <<'USAGE'
 Usage: bass game list [--json]
        bass game show <appid> [--json]
-       bass game set <appid> key=value ...   (args ultrawide mangohud boost framegen framegen_mult dlss proton)
+       bass game set <appid> key=value ...   (args ultrawide mangohud boost surround sound framegen framegen_mult dlss fps_cap proton)
        bass game reset <appid>
        bass game add|remove <appid>          (the Steam launch option; Steam must be closed)
+       bass game add --all                   (every installed game not yet through Bass; Steam must be closed)
+       bass game sound <appid>               (where its sound goes: surround|comp|stereo|none)
+       bass game prompt [on|off]             (the game-start window for games without a profile)
        bass game proton <appid>              (apply the profile's Proton version; Steam must be closed)
        bass game report [log.csv] [--json]   (stutter report from a MangoHud log)
 USAGE

@@ -73,7 +73,7 @@ Press **Delete** while the PC starts to open the BIOS.
 
 ## 7. Everyday stuff
 
-- **Bass Boost** (max gaming performance): `bass boost on` / `bass boost off`, or use the **Control Center** pinned in the taskbar.
+- **Bass Boost** (max gaming performance): on by itself while a game that starts through Bass runs. By hand: **Meta+Shift+B** or the **Bass Boost** button next to the Control Center in the taskbar (`bass boost toggle`; also `bass boost on` / `bass boost off`). A popup shows on or off. (Plasma already uses Meta+B to switch power profiles.)
 - **Controller:** click the **Bluetooth** icon in the taskbar, then *Add device*. Hold the PowerA's **pair** button until the lights flash, then pick it.
 - **MangoHud FPS overlay:** press **Right Shift + F12** in a game. In Steam, add `mangohud %command%` to a game's launch options first.
 - **Updates:** Control Center, Updates, *Update now*. A snapshot is taken automatically first.
@@ -113,7 +113,9 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 - **Game settings per game:** Control Center, **Games**. Pick a game, set what you want, **Save**, then **Use these settings in Steam** once (Steam must be closed). Or in a terminal: `bass game set <id> boost=1 args=-dx11`, then `bass game add <id>` (ids: `bass game list`).
   - *Launch options*, e.g. `-dx11`: DX11 is often faster than DX12 on NVIDIA.
   - *Ultrawide*: for games without 21:9, run them 16:9 in the middle, stretched, or forced to 2560×1080.
-  - *Bass Boost while this game runs*: on when the game starts, off when it closes. Deadlock has this on by default.
+  - *Bass Boost while this game runs*: on when the game starts, off when it closes. On by default for every game since 1.3 (`bass game set <id> boost=0` turns it off for one game).
+- **Every game through Bass at once:** quit Steam, then `bass game add --all`. Steam tools (Proton, Steam Linux Runtime) are skipped; run it again after installing new games.
+- **Sound per game** (with Hear better on): each game gets the Bass 7.1, with competitive tuning (footsteps and callouts clearer) for competitive games such as CS2, Deadlock or Apex, and full sound for the rest. `bass game set <id> surround=0` plays a game in stereo, `sound=full` or `sound=competitive` overrides Bass's choice, and `bass game sound <id>` shows where a game's sound goes.
   - *FPS overlay*: MangoHud. In game, **Shift+F2** starts and stops a recording, and `bass game report` then shows average FPS, 1 % lows and stutters.
   - *Frame generation* (needs Lossless Scaling from Steam) and *Newest DLSS*: they hook into the game, so they are off everywhere until you turn them on for one game. Only use them in single-player games.
   - *Proton version*: then `bass game proton <id>` (Steam closed).

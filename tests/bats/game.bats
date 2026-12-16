@@ -18,12 +18,15 @@ setup() {
     >"$STEAM/userdata/123/config/localconfig.vdf"
   # Bass's Deadlock default, installed like the package does
   install -Dm644 "$BASS_REPO_DIR/packages/bass-settings/games/1422450.conf" "$BASS_ROOT/usr/share/bass/games/1422450.conf"
+  install -Dm644 "$BASS_REPO_DIR/packages/bass-settings/games/competitive.list" "$BASS_ROOT/usr/share/bass/games/competitive.list"
+  mkdir -p "$BASS_ROOT/proc/sys/kernel/random"
+  echo 11111111-aaaa >"$BASS_ROOT/proc/sys/kernel/random/boot_id"
   # a fake game: records its arguments and the environment bass-game set
   mkdir -p "$BASS_ROOT/bin"
   cat >"$BASS_ROOT/bin/fakegame" <<SH
 #!/usr/bin/env bash
 printf 'fakegame %s\n' "\$*" >>"$BASS_TEST_LOG"
-env | grep -E '^(PROTON_|DISABLE_LSFGVK|LSFGVK_|DXVK_NVAPI|PULSE_SINK|MANGOHUD_CONFIG)' | sort >"$BASS_ROOT/game-env"
+env | grep -E '^(PROTON_|DISABLE_LSFGVK|LSFGVK_|DXVK_NVAPI|PULSE_SINK|PULSE_PROP|MANGOHUD_CONFIG)' | sort >"$BASS_ROOT/game-env"
 exit \${FAKEGAME_RC:-0}
 SH
   chmod +x "$BASS_ROOT/bin/fakegame"
@@ -61,14 +64,16 @@ teardown() {
   [ "$status" -eq 0 ]
 }
 
-@test "bass-game with no profile runs the game unchanged, with NVAPI and frame generation off" {
+@test "bass-game with no profile runs the game unchanged, with NVAPI, frame generation off and Boost on" {
   SteamAppId=570 run "$GAME" fakegame -foo
   [ "$status" -eq 0 ]
   assert_called "fakegame -foo"
   grep -qx 'PROTON_ENABLE_NVAPI=1' "$BASS_ROOT/game-env"
   grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
-  ! grep -q 'LSFGVK_ENV\|DXVK_NVAPI_DRS\|MANGOHUD_CONFIG' "$BASS_ROOT/game-env"
-  ! grep -q '^bass boost\|^kscreen-doctor\|^mangohud' "$BASS_TEST_LOG"
+  ! grep -q 'LSFGVK_ENV\|DXVK_NVAPI_DRS\|MANGOHUD_CONFIG' "$BASS_ROOT/game-env" || false
+  ! grep -q '^kscreen-doctor\|^mangohud' "$BASS_TEST_LOG" || false
+  # Boost is on by default for every game that starts through Bass (1.3)
+  [ "$(grep -E '^(bass boost|fakegame)' "$BASS_TEST_LOG" | tr '\n' '|')" = "bass boost on|fakegame -foo|bass boost off|" ]
 }
 
 @test "frame generation and the DLSS override are never on unless the game's profile says so" {
@@ -162,18 +167,22 @@ SH
   "$BASS" game set 570 boost=1
   run "$BASS" game show 570 --json
   echo "$output" | jq -e '.boost == "1" and .name == "Dota 2"'
-  "$BASS" game reset 570
+  "$BASS" game set 570 boost=0
   run "$BASS" game show 570 --json
   echo "$output" | jq -e '.boost == "0"'
+  "$BASS" game reset 570
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.boost == "1"'
 }
 
 @test "a profile file is parsed, never run as code" {
   mkdir -p "$BASS_ROOT/home/tester/.config/bass/games"
-  printf 'ARGS=$(touch %s/pwned)\nBOOST=1;touch %s/pwned2\nMANGOHUD=1\n' "$BASS_ROOT" "$BASS_ROOT" \
+  printf 'ARGS=$(touch %s/pwned)\nBOOST=0;touch %s/pwned2\nMANGOHUD=1\n' "$BASS_ROOT" "$BASS_ROOT" \
     >"$BASS_ROOT/home/tester/.config/bass/games/570.conf"
   SteamAppId=570 run "$GAME" fakegame
   [ ! -e "$BASS_ROOT/pwned" ] && [ ! -e "$BASS_ROOT/pwned2" ]
-  ! grep -q '^bass boost' "$BASS_TEST_LOG"
+  # the bad BOOST line is skipped, so Boost keeps its default (on)
+  assert_called "bass boost on"
   assert_called "mangohud fakegame"
 }
 
@@ -373,4 +382,233 @@ SH
   "$BASS" game reset 570
   run "$BASS" game show 570 --json
   echo "$output" | jq -e '.fps_cap == "off"'
+}
+
+# ---- 1.3: per-game sound, automatic Boost, add --all ---------------------------
+
+hear_on() {
+  mkdir -p "$BASS_ROOT/home/tester/.config/pipewire/pipewire.conf.d"
+  : >"$BASS_ROOT/home/tester/.config/pipewire/pipewire.conf.d/60-bass-hear.conf"
+}
+add_game() {
+  printf '"AppState"\n{\n\t"appid"\t\t"%s"\n\t"name"\t\t"%s"\n}\n' "$1" "$2" >"$STEAM/steamapps/appmanifest_$1.acf"
+}
+launch_of() { "$BASS_STEAM_EDIT" launch-get "$STEAM/userdata/123/config/localconfig.vdf" "$1"; }
+# wait_called "<line>": for calls made in the background; poll briefly.
+wait_called() {
+  local i
+  for i in $(seq 1 40); do
+    grep -qxF -- "$1" "$BASS_TEST_LOG" && return 0
+    sleep 0.05
+  done
+  assert_called "$1"
+}
+
+@test "new profile keys default to 7.1 on, sound auto, Boost on" {
+  run "$BASS" game show 292030 --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.surround == "1" and .sound == "auto" and .boost == "1"'
+  # Bass's own Deadlock default says nothing about sound: the defaults hold
+  run "$BASS" game show 1422450 --json
+  echo "$output" | jq -e '.surround == "1" and .sound == "auto" and .boost == "1"'
+}
+
+@test "surround and sound values are checked" {
+  for kv in surround=2 surround=on surround= sound=loud sound=Competitive sound=; do
+    run "$BASS" game set 570 "$kv"
+    [ "$status" -eq 2 ]
+  done
+  for kv in surround=0 surround=1 sound=auto sound=competitive sound=full; do
+    run "$BASS" game set 570 "$kv"
+    [ "$status" -eq 0 ]
+  done
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.surround == "1" and .sound == "full"'
+  # a bad value in a profile file is skipped: the default holds
+  printf 'SURROUND=yes\nSOUND=loud\n' >"$BASS_ROOT/home/tester/.config/bass/games/570.conf"
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.surround == "1" and .sound == "auto"'
+}
+
+@test "the competitive list decides auto: bass_game_is_competitive" {
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; source "$1/packages/bass-cli/lib/game.sh"
+    bass_game_is_competitive 730 && bass_game_is_competitive 570 && bass_game_is_competitive 1422450 &&
+    ! bass_game_is_competitive 292030 && ! bass_game_is_competitive 73 && ! bass_game_is_competitive 7300 &&
+    ! bass_game_is_competitive "" && ! bass_game_is_competitive "730 # x"' _ "$BASS_REPO_DIR"
+  [ "$status" -eq 0 ]
+  rm "$BASS_ROOT/usr/share/bass/games/competitive.list"
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; source "$1/packages/bass-cli/lib/game.sh"
+    bass_game_is_competitive 730' _ "$BASS_REPO_DIR"
+  [ "$status" -eq 1 ]
+}
+
+@test "game sound prints the routing decision: none while hear-better is off" {
+  run "$BASS" game sound 730
+  [ "$status" -eq 0 ]
+  [ "$output" = none ]
+  hear_on
+  run "$BASS" game sound 730
+  [ "$output" = comp ]
+  run "$BASS" game sound 292030
+  [ "$output" = surround ]
+  "$BASS" game set 292030 surround=0
+  run "$BASS" game sound 292030
+  [ "$output" = stereo ]
+  "$BASS" game set 730 sound=full
+  run "$BASS" game sound 730
+  [ "$output" = surround ]
+  "$BASS" game set 292030 surround=1 sound=competitive
+  run "$BASS" game sound 292030
+  [ "$output" = comp ]
+  # 7.1 off wins over competitive tuning (the stereo sink has no tuning)
+  "$BASS" game set 730 sound=competitive surround=0
+  run "$BASS" game sound 730
+  [ "$output" = stereo ]
+  run "$BASS" game sound ../730
+  [ "$status" -eq 2 ]
+}
+
+@test "hear-better on: a competitive game (CS2) goes to the competitive sink" {
+  hear_on
+  SteamAppId=730 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -qx 'PULSE_PROP=bass.game.sound=comp' "$BASS_ROOT/game-env"
+  grep -qx 'PULSE_SINK=bass_hear_game_comp' "$BASS_ROOT/game-env"
+}
+
+@test "hear-better on: a game not on the list gets the full 7.1" {
+  hear_on
+  SteamAppId=292030 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -qx 'PULSE_PROP=bass.game.sound=surround' "$BASS_ROOT/game-env"
+  grep -qx 'PULSE_SINK=bass_hear_game' "$BASS_ROOT/game-env"
+}
+
+@test "hear-better on: SURROUND=0 plays stereo, SOUND=full on CS2 plays the full 7.1" {
+  hear_on
+  "$BASS" game set 292030 surround=0
+  SteamAppId=292030 run "$GAME" fakegame
+  grep -qx 'PULSE_PROP=bass.game.sound=stereo' "$BASS_ROOT/game-env"
+  grep -qx 'PULSE_SINK=bass_hear_game_stereo' "$BASS_ROOT/game-env"
+  "$BASS" game set 730 sound=full
+  SteamAppId=730 run "$GAME" fakegame
+  grep -qx 'PULSE_PROP=bass.game.sound=surround' "$BASS_ROOT/game-env"
+  grep -qx 'PULSE_SINK=bass_hear_game' "$BASS_ROOT/game-env"
+}
+
+@test "hear-better off: no routing variables, and one notice per boot" {
+  export XDG_RUNTIME_DIR=/run/user/1000
+  SteamAppId=730 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  if grep -q '^PULSE_' "$BASS_ROOT/game-env"; then cat "$BASS_ROOT/game-env" >&2; return 1; fi
+  wait_called "notify-send --app-name=Bass --icon=bass-hear Bass 7.1 isn't set up yet: Control Center > Sound > Set up 7.1"
+  # a second game in the same boot: no second notice
+  SteamAppId=292030 run "$GAME" fakegame
+  sleep 0.3
+  [ "$(grep -c '^notify-send' "$BASS_TEST_LOG")" -eq 1 ]
+  # next boot: one notice again
+  echo 22222222-bbbb >"$BASS_ROOT/proc/sys/kernel/random/boot_id"
+  SteamAppId=292030 run "$GAME" fakegame
+  for _ in $(seq 40); do [ "$(grep -c '^notify-send' "$BASS_TEST_LOG")" -eq 2 ] && break; sleep 0.05; done
+  [ "$(grep -c '^notify-send' "$BASS_TEST_LOG")" -eq 2 ]
+}
+
+@test "the hear-better notice never stops a game (no boot id, failing notify-send)" {
+  rm "$BASS_ROOT/proc/sys/kernel/random/boot_id"
+  echo "1 *" >"$FX/notify-send.rc"
+  SteamAppId=730 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+}
+
+@test "game list --json says which games start through Bass" {
+  run "$BASS" game list --json
+  echo "$output" | jq -e '[.games[] | {appid, through_bass}] | sort_by(.appid) == [{"appid":"1422450","through_bass":false},{"appid":"570","through_bass":false}]'
+  "$BASS" game add 570
+  run "$BASS" game list --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '[.games[] | {appid, through_bass}] | sort_by(.appid) == [{"appid":"1422450","through_bass":false},{"appid":"570","through_bass":true}]'
+}
+
+@test "game add --all puts every installed game through Bass, skips Steam tools, keeps launch options" {
+  add_game 292030 "The Witcher 3: Wild Hunt"
+  add_game 1493710 "Proton Experimental"
+  add_game 1628350 "Steam Linux Runtime 3.0 (sniper)"
+  add_game 2348590 "Proton 9.0"
+  add_game 228980 "Steamworks Common Redistributables"
+  run "$BASS" game add --all
+  [ "$status" -eq 0 ]
+  [ "$(launch_of 570)" = "bass-game %command% -novid" ]
+  [ "$(launch_of 1422450)" = "bass-game %command%" ]
+  [ "$(launch_of 292030)" = "bass-game %command%" ]
+  for t in 1493710 1628350 2348590 228980; do
+    [ "$(launch_of "$t")" = "" ] || { echo "tool $t was given the launch option" >&2; return 1; }
+  done
+  [[ "$output" == *"3 games"* ]]
+  run "$BASS" game list --json
+  echo "$output" | jq -e '[.games[].through_bass] | all'
+}
+
+@test "game add --all is idempotent and leaves the file alone the second time" {
+  "$BASS" game add 570
+  run "$BASS" game add --all
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"1 game "* ]]
+  [ "$(launch_of 570)" = "bass-game %command% -novid" ]
+  cp "$STEAM/userdata/123/config/localconfig.vdf" "$BASS_ROOT/before"
+  run "$BASS" game add --all
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already"* ]]
+  cmp "$BASS_ROOT/before" "$STEAM/userdata/123/config/localconfig.vdf"
+}
+
+@test "game add --all refuses while Steam runs and changes nothing" {
+  echo steam >"$FX/pgrep.running"
+  cp "$STEAM/userdata/123/config/localconfig.vdf" "$BASS_ROOT/before"
+  run "$BASS" game add --all
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Steam is running"* ]]
+  cmp "$BASS_ROOT/before" "$STEAM/userdata/123/config/localconfig.vdf"
+}
+
+@test "game add --all covers every Steam user and applies a profile's Proton version" {
+  mkdir -p "$STEAM/userdata/456/config"
+  cp "$STEAM/userdata/123/config/localconfig.vdf" "$STEAM/userdata/456/config/localconfig.vdf"
+  "$BASS" game set 570 proton=GE-Proton11-18
+  run "$BASS" game add --all
+  [ "$status" -eq 0 ]
+  for u in 123 456; do
+    [ "$("$BASS_STEAM_EDIT" launch-get "$STEAM/userdata/$u/config/localconfig.vdf" 1422450)" = "bass-game %command%" ]
+  done
+  grep -A3 '"570"' "$STEAM/config/config.vdf" | grep -q '"name"[[:space:]]*"GE-Proton11-18"'
+}
+
+@test "steam edit launch-bass lists the apps that start through Bass" {
+  run "$BASS_STEAM_EDIT" launch-bass "$STEAM/userdata/123/config/localconfig.vdf"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  "$BASS" game add 570
+  "$BASS" game add 1422450
+  run "$BASS_STEAM_EDIT" launch-bass "$STEAM/userdata/123/config/localconfig.vdf"
+  [ "$(sort <<<"$output" | tr '\n' ' ')" = "1422450 570 " ]
+  echo 'not a vdf' >"$BASS_ROOT/x.vdf"
+  run "$BASS_STEAM_EDIT" launch-bass "$BASS_ROOT/x.vdf"
+  [ "$status" -eq 3 ]
+}
+
+@test "GAME_PROMPT in bass.conf: on by default, bass game prompt on|off" {
+  run "$BASS" game prompt
+  [ "$status" -eq 0 ]
+  [ "$output" = on ]
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; source "$1/packages/bass-cli/lib/game.sh"; bass_game_prompt_on' _ "$BASS_REPO_DIR"
+  [ "$status" -eq 0 ]
+  run "$BASS" game prompt off
+  [ "$status" -eq 0 ]
+  grep -qx 'GAME_PROMPT=off' "$BASS_ROOT/home/tester/.config/bass/bass.conf"
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; source "$1/packages/bass-cli/lib/game.sh"; bass_game_prompt_on' _ "$BASS_REPO_DIR"
+  [ "$status" -eq 1 ]
+  run "$BASS" game prompt maybe
+  [ "$status" -eq 2 ]
+  run "$BASS" game prompt on
+  [ "$("$BASS" game prompt)" = on ]
 }

@@ -339,3 +339,104 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   grep -q 'systemctl --global preset bass-boost-restore.service' "$d/bass-cli.install"
   grep -q 'post_upgrade' "$d/bass-cli.install"
 }
+
+# ---- boost toggle (Meta+Shift+B, panel button) ---------------------------------
+
+OSD="qdbus6 org.kde.plasmashell /org/kde/osdService org.kde.osdService.showText"
+install_boost_sounds() {
+  local br="$BASS_REPO_DIR/packages/bass-branding" s d m
+  while read -r s d m; do
+    case "$d" in */bass-boost-*.oga) install -Dm644 "$br/$s" "$BASS_ROOT$d" ;; esac
+  done <"$br/files.manifest"
+}
+wait_called() {
+  local i
+  for i in $(seq 1 40); do
+    grep -qxF -- "$1" "$BASS_TEST_LOG" && return 0
+    sleep 0.05
+  done
+  assert_called "$1"
+}
+
+@test "boost toggle turns Boost on, shows the OSD and plays the sound" {
+  install_boost_sounds
+  run "$BASS" boost toggle
+  [ "$status" -eq 0 ]
+  [ "$(cat "$(state_file)")" = "on" ]
+  assert_called "$OSD bass-boost-on Bass Boost on"
+  wait_called "pw-play $BASS_ROOT/usr/share/sounds/Bass/stereo/bass-boost-on.oga"
+}
+
+@test "boost toggle turns Boost off again, with its OSD and sound" {
+  install_boost_sounds
+  "$BASS" boost on
+  : >"$BASS_TEST_LOG"
+  run "$BASS" boost toggle
+  [ "$status" -eq 0 ]
+  [ ! -f "$(state_file)" ] || [ "$(cat "$(state_file)")" != "on" ]
+  assert_called "$OSD bass-boost-off Bass Boost off"
+  wait_called "pw-play $BASS_ROOT/usr/share/sounds/Bass/stereo/bass-boost-off.oga"
+}
+
+@test "boost toggle by hand takes Boost over from a game" {
+  mkdir -p "$BASS_ROOT/run/user/1000/bass/game-boost"
+  : >"$BASS_ROOT/run/user/1000/bass/game-boost.owned"
+  run "$BASS" boost toggle
+  [ "$status" -eq 0 ]
+  # the game that turned Boost on no longer turns it off when it exits
+  [ ! -e "$BASS_ROOT/run/user/1000/bass/game-boost.owned" ]
+}
+
+@test "boost toggle that fails says so on screen and exits 1" {
+  export BASS_PKEXEC="$BASS_REPO_DIR/tests/stubs/pkexec"
+  echo "126 *" >"$FX/pkexec.rc"
+  run "$BASS" boost toggle
+  [ "$status" -eq 1 ]
+  assert_called "$OSD bass-boost-off Bass Boost couldn't turn on"
+  if grep -qF "$OSD bass-boost-on" "$BASS_TEST_LOG"; then return 1; fi
+}
+
+@test "bass_osd is a silent no-op without qdbus6 or without plasmashell" {
+  run env -i HOME=/tmp PATH=/nonexistent /bin/bash -c 'source "$1/packages/bass-cli/lib/common.sh"; bass_osd bass-boost-on "Bass Boost on"' _ "$BASS_REPO_DIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  echo "1 *" >"$FX/qdbus6.rc"
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; bass_osd bass-boost-on "Bass Boost on"' _ "$BASS_REPO_DIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+  assert_called "$OSD bass-boost-on Bass Boost on"
+}
+
+@test "bass_osd falls back to qdbus (Qt 5) when qdbus6 is missing" {
+  local bin
+  bin="$(mktemp -d)"
+  ln -s "$BASS_REPO_DIR/tests/stubs/qdbus6" "$bin/qdbus"
+  local t
+  for t in env timeout bash basename dirname readlink cat; do ln -s "$(command -v "$t")" "$bin/$t"; done
+  run env PATH="$bin" /bin/bash -c 'source "$1/packages/bass-cli/lib/common.sh"; bass_osd bass-boost-off "Bass Boost off"' _ "$BASS_REPO_DIR"
+  rm -rf "$bin"
+  [ "$status" -eq 0 ]
+  assert_called "qdbus org.kde.plasmashell /org/kde/osdService org.kde.osdService.showText bass-boost-off Bass Boost off"
+}
+
+@test "the Boost shortcut: one desktop file for kglobalaccel and the panel" {
+  local f="$BASS_REPO_DIR/packages/bass-cli/kglobalaccel/org.bass.boost-toggle.desktop"
+  [ -f "$f" ]
+  grep -qx 'Type=Application' "$f"
+  grep -qx 'Exec=bass boost toggle' "$f"
+  grep -qx 'X-KDE-Shortcuts=Meta+Shift+B' "$f"
+  grep -qx 'Icon=bass-boost-on' "$f"
+  grep -qx 'StartupNotify=false' "$f"
+  # kglobalacceld skips NoDisplay files in kglobalaccel/
+  if grep -qi '^NoDisplay=true' "$f"; then return 1; fi
+  if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$f"; fi
+  local pb="$BASS_REPO_DIR/packages/bass-cli/PKGBUILD"
+  grep -qF '"$src/kglobalaccel/org.bass.boost-toggle.desktop" "$pkgdir/usr/share/kglobalaccel/org.bass.boost-toggle.desktop"' "$pb"
+  grep -qF '"$src/kglobalaccel/org.bass.boost-toggle.desktop" "$pkgdir/usr/share/applications/org.bass.boost-toggle.desktop"' "$pb"
+}
+
+@test "boost usage lists toggle" {
+  run "$BASS" boost
+  [ "$status" -eq 2 ]
+  [[ "$output" == *toggle* ]]
+}

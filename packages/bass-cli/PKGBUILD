@@ -41,6 +41,10 @@ package() {
     "$pkgdir/usr/lib/systemd/system/bass-bootreport@.service"
   install -Dm644 "$src/systemd/bass-boot-session-ok.service" \
     "$pkgdir/usr/lib/systemd/user/bass-boot-session-ok.service"
+  # Bass Boost by hand: one desktop file, read by kglobalaccel (the global
+  # shortcut, X-KDE-Shortcuts) and by the panel launcher (applications:).
+  install -Dm644 "$src/kglobalaccel/org.bass.boost-toggle.desktop" "$pkgdir/usr/share/kglobalaccel/org.bass.boost-toggle.desktop"
+  install -Dm644 "$src/kglobalaccel/org.bass.boost-toggle.desktop" "$pkgdir/usr/share/applications/org.bass.boost-toggle.desktop"
   install -Dm644 "$src/systemd/80-bass.preset" \
     "$pkgdir/usr/lib/systemd/system-preset/80-bass.preset"
   install -Dm644 "$src/systemd/80-bass-user.preset" \

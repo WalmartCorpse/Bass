@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # bass-game - Steam launch option wrapper: `bass-game %command%`.
 # Reads this game's Bass profile (bass game set <appid> ...; see lib/game.sh)
-# and starts the game with it. With no profile it only adds NVAPI (DLSS and
-# Reflex support in Proton) and turns frame generation off, then runs the
+# and starts the game with it. With no profile it adds NVAPI (DLSS and
+# Reflex support in Proton), turns frame generation off, turns Bass Boost on
+# while the game runs and (hear-better on) routes its sound, then runs the
 # game unchanged. Never touches game files or memory.
 set -u
 
@@ -98,10 +99,31 @@ if [[ "$G_DLSS" == 1 ]]; then
   export DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=render_preset_latest
 fi
 
-# Hear-better on: games output 7.1 into the virtual surround sink.
-if [[ -f "$(bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire.conf.d/60-bass-hear.conf")" ]]; then
-  export PULSE_SINK=bass_hear_game
-fi
+# Per-game sound (hear-better on): the game's streams carry the property
+# bass.game.sound, which the hear-better pulse rules match, and start on the
+# matching sink. Proton games see a 7.1 device and output real surround.
+#   surround -> bass_hear_game (full 7.1)   comp -> bass_hear_game_comp
+#   stereo   -> bass_hear_game_stereo       none -> hear-better is off
+snd="$(bass_game_sound "${appid:-0}")"
+case "$snd" in
+  surround) export PULSE_PROP="bass.game.sound=surround" PULSE_SINK=bass_hear_game ;;
+  comp) export PULSE_PROP="bass.game.sound=comp" PULSE_SINK=bass_hear_game_comp ;;
+  stereo) export PULSE_PROP="bass.game.sound=stereo" PULSE_SINK=bass_hear_game_stereo ;;
+  *)
+    # Hear-better off: route nothing; say once per boot how to set up the 7.1
+    # (boot_id marker, like the boot sound). In the background, without
+    # Steam's libraries: the game never waits for it.
+    idf="$(bass_path /proc/sys/kernel/random/boot_id)"
+    bid=""
+    [[ -r "$idf" ]] && bid="$(cat "$idf" 2>/dev/null)"
+    mk="$(bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/hear-notice")"
+    if [[ -n "$bid" && "$(cat "$mk" 2>/dev/null)" != "$bid" ]] &&
+      mkdir -p "${mk%/*}" 2>/dev/null && printf '%s\n' "$bid" >"$mk" 2>/dev/null; then
+      (env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 10 notify-send --app-name=Bass --icon=bass-hear \
+        Bass "7.1 isn't set up yet: Control Center > Sound > Set up 7.1" </dev/null >/dev/null 2>&1 3>&- &)
+    fi
+    ;;
+esac
 
 cmd=("$@")
 if [[ -n "$G_ARGS" ]]; then
