@@ -10,7 +10,8 @@ choosing; if he walks away the game still starts).
 Contract with bass-game:
   exit 0     play (Play, Enter, Esc, closing the window, the countdown)
   stdout     one KEY=VALUE line per setting shown: SURROUND SOUND MANGOHUD
-             FPS_CAP ULTRAWIDE, and FRAMEGEN only when it was saved. bass-game
+             FPS_CAP ULTRAWIDE, and FRAMEGEN where the switch is shown (FRAMEGEN=1
+             only when Play saved it; off is always printed). bass-game
              applies them to this launch on top of the profile.
   Remember   (ticked by default) with Play or Enter writes them with `bass game
              set`, so the window never shows again for that game. Closing the
@@ -21,7 +22,8 @@ Contract with bass-game:
 
 Ban safety: frame generation is never offered for a game on the competitive
 list, and only ever comes from the saved profile: with Remember unticked the
-switch is greyed out, and it is never printed unless Play saved it.
+switch is off and greyed out, and FRAMEGEN=1 is never printed unless Play
+saved it.
 Bass never touches GoXLR faders; nothing here does either.
 """
 
@@ -419,7 +421,7 @@ class GameStartWindow(QDialog):
         b = lambda x: "1" if x.isChecked() else "0"  # noqa: E731
         v = {"SURROUND": b(self.surround), "SOUND": self._sound_value(), "MANGOHUD": b(self.mangohud),
              "FPS_CAP": self.fps_cap.value(), "ULTRAWIDE": self.ultrawide.value()}
-        if self.framegen is not None and self.remember.isChecked():
+        if self.framegen is not None:  # off without Remember (see _sync_framegen)
             v["FRAMEGEN"] = b(self.framegen)
         return v
 
@@ -473,8 +475,8 @@ class GameStartWindow(QDialog):
                 saved = True
             except Exception as e:  # the game starts anyway, with these settings
                 print(f"bass-game-start: could not remember the settings: {e}", file=sys.stderr)
-        if not saved:  # frame generation only ever from the saved profile
-            vals.pop("FRAMEGEN", None)
+        if not saved and vals.get("FRAMEGEN") == "1":  # on only ever from the saved profile
+            del vals["FRAMEGEN"]
         self.result = vals
         self.done(0)
 
@@ -511,7 +513,8 @@ def run(appid: str, client: BassClient | None = None, out: TextIO | None = None,
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
-    if len(argv) != 2 or not argv[1].isdigit() or len(argv[1]) > 10:
+    # 0 is a non-Steam shortcut: no game to ask about (bass-game skips it too).
+    if len(argv) != 2 or not argv[1].isdigit() or len(argv[1]) > 10 or int(argv[1]) == 0:
         print("usage: bass-game-start <steam appid>  (run by bass-game)", file=sys.stderr)
         return 2
     try:

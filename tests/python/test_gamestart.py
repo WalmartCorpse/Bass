@@ -310,7 +310,7 @@ def test_unticked_remember_greys_out_frame_generation(qapp):
     w.remember.click()
     assert not w.framegen.isEnabled() and not w.framegen.isChecked()
     assert w.framegen_note.isVisibleTo(w)
-    assert "FRAMEGEN" not in w.values()
+    assert w.values()["FRAMEGEN"] == "0"  # shown off, so printed off
     w.remember.click()  # ticked again: the switch comes back as it was
     assert w.framegen.isEnabled() and w.framegen.isChecked() and w.values()["FRAMEGEN"] == "1"
 
@@ -393,6 +393,8 @@ def test_main_exit_codes_never_block_the_game(qapp, monkeypatch):
     from bass_cc import gamestart
     assert gamestart.main(["bass-game-start"]) == 2
     assert gamestart.main(["bass-game-start", "../x"]) == 2
+    assert gamestart.main(["bass-game-start", "0"]) == 2   # a non-Steam shortcut: no window
+    assert gamestart.main(["bass-game-start", "000"]) == 2
     c = BassClient(fake({("bass", "game", "show", "570", "--json"): (1, "")}))
     out = io.StringIO()
     assert gamestart.run("570", client=c, out=out) == 1   # bass-game then plays with defaults
@@ -404,3 +406,23 @@ def test_a_long_game_name_is_shortened_with_the_full_name_as_tooltip(qapp):
     w, _ = window(qapp, "2183900", name, False)
     assert w.title.text().endswith("…") and w.title.toolTip() == name
     assert w.windowTitle() == f"{name} - Bass"
+
+
+@pytest.mark.parametrize("how", ["switch", "untick"])
+def test_frame_generation_shown_off_is_printed_off_over_a_bass_default(qapp, how):
+    """A Bass default profile with FRAMEGEN=1: play with what is shown means off."""
+    from bass_cc.gamestart import run as run_window
+    c, calls = client_for("292030", "The Witcher 3", False, framegen="1")
+    out = io.StringIO()
+
+    def choose(w):
+        assert w.framegen.isChecked()
+        if how == "switch":
+            w.framegen.click()
+        else:
+            w.remember.click()
+        assert not w.framegen.isChecked()
+        w.close()
+    assert run_window("292030", client=c, out=out, on_show=choose) == 0
+    assert sets(calls) == []
+    assert lines(out.getvalue())["FRAMEGEN"] == "0"

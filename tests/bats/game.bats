@@ -882,3 +882,23 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   [ "$status" -eq 2 ]
   [[ "$output" == *usage* ]]
 }
+
+@test "no game-start window for app id 0 (a non-Steam shortcut)" {
+  fake_window 'exit 0'
+  SteamAppId=0 SteamGameId=12345678901 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  SteamAppId=000 run "$GAME" fakegame -y
+  assert_called "fakegame -y"
+  if grep -q '^bass-game-start' "$BASS_TEST_LOG"; then cat "$BASS_TEST_LOG" >&2; return 1; fi
+}
+
+@test "the window's temporary output lives in the session's runtime dir and is removed" {
+  export XDG_RUNTIME_DIR="$BASS_ROOT/run"
+  mkdir -p "$XDG_RUNTIME_DIR"
+  fake_window 'ls "$XDG_RUNTIME_DIR" >>"$BASS_TEST_LOG"; echo MANGOHUD=1'
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -q '^bass-game-start\.' "$BASS_TEST_LOG"
+  [ -z "$(ls "$XDG_RUNTIME_DIR" | grep '^bass-game-start' || true)" ]
+}

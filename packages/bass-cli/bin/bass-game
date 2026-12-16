@@ -67,24 +67,27 @@ _game_valid_id "$appid" || appid=""
 
 # The game-start window (bass_cc.gamestart, /usr/bin/bass-game-start), on a
 # game's first start through Bass: no profile of the owner's yet (Bass's own
-# default profiles do not count) and GAME_PROMPT=on (`bass game prompt`). It
+# default profiles do not count) and GAME_PROMPT=on (`bass game prompt`); not
+# for app id 0 (a non-Steam shortcut). It
 # runs before the profile is read, so Remember (which writes the profile with
 # `bass game set`) counts for this very launch, and before the game-start
 # sound, which plays when the game really starts.
 # Contract: `bass-game-start <appid>` exits 0 to play and prints one KEY=VALUE
 # line per setting it shows: SURROUND SOUND MANGOHUD FPS_CAP ULTRAWIDE, and
-# FRAMEGEN only when Play saved it (Remember ticked, a game off the
-# competitive list). Those apply to this launch on top of the profile; only
+# FRAMEGEN for a game off the competitive list (FRAMEGEN=1 only when Play
+# saved it). Those apply to this launch on top of the profile; only
 # Play (or Enter) with Remember saves, while closing it and its countdown
 # (10 s, then 30 s after each touch) play without saving.
 # The window can never keep the game from starting: Steam's overlay and
 # runtime libraries are kept out of it, a hard outer timeout ends it (120 s:
 # TERM, then KILL 5 s later), and anything but exit 0 (missing, crashed, killed)
-# means play with the profile as it is. Its stdout goes to a file, so nothing
-# it leaves behind can hold bass-game up.
+# means play with the profile as it is. Its stdout goes to a file (in the
+# session's runtime dir when it can, so even one left by a killed bass-game
+# goes at logout), so nothing it leaves behind can hold bass-game up.
 gs_lines=""
-if [[ -n "$appid" && ! -f "$(_game_dir)/$appid.conf" ]] && bass_game_prompt_on &&
-  gs_out="$(mktemp "${TMPDIR:-/tmp}/bass-game-start.XXXXXX" 2>/dev/null)"; then
+if [[ -n "$appid" ]] && ((10#$appid > 0)) && [[ ! -f "$(_game_dir)/$appid.conf" ]] && bass_game_prompt_on &&
+  gs_out="$(mktemp "${XDG_RUNTIME_DIR:-/nonexistent}/bass-game-start.XXXXXX" 2>/dev/null ||
+    mktemp "${TMPDIR:-/tmp}/bass-game-start.XXXXXX" 2>/dev/null)"; then
   if env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout -k 5 "${BASS_GAME_START_TIMEOUT:-120}" \
     "${BASS_GAME_START:-/usr/bin/bass-game-start}" "$appid" </dev/null >"$gs_out" 3>&-; then
     gs_lines="$(head -c 4096 "$gs_out")"
