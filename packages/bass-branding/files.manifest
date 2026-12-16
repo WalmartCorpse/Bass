@@ -29,12 +29,25 @@ wallpapers/bass-preview.png /usr/share/wallpapers/Bass/contents/screenshot.png 6
 wallpapers/bass-2560x1080.png /usr/share/wallpapers/Bass/contents/images/2560x1080.png 644
 plymouth/bass/bass.plymouth /usr/share/plymouth/themes/bass/bass.plymouth 644
 plymouth/bass/bass.script /usr/share/plymouth/themes/bass/bass.script 644
+# Boot, login, lock and Plasma splash art: made by scripts/make-splash.py.
 plymouth/bass/logo.png /usr/share/plymouth/themes/bass/logo.png 644
+plymouth/bass/glow.png /usr/share/plymouth/themes/bass/glow.png 644
+plymouth/bass/bar.png /usr/share/plymouth/themes/bass/bar.png 644
+login/metadata.json /usr/share/wallpapers/BassLogin/metadata.json 644
+login/bass-login-preview.png /usr/share/wallpapers/BassLogin/contents/screenshot.png 644
+login/bass-login-2560x1080.png /usr/share/wallpapers/BassLogin/contents/images/2560x1080.png 644
+login/bass-login-1920x1080.png /usr/share/wallpapers/BassLogin/contents/images/1920x1080.png 644
 sddm/10-bass.conf /usr/lib/sddm/sddm.conf.d/10-bass.conf 644
 sddm/theme.conf.user /usr/share/sddm/themes/breeze/theme.conf.user 644
+xdg/kscreenlockerrc /etc/xdg/kscreenlockerrc 644
+xdg/ksplashrc /etc/xdg/ksplashrc 644
 look-and-feel/org.bass.desktop/metadata.json /usr/share/plasma/look-and-feel/org.bass.desktop/metadata.json 644
 look-and-feel/org.bass.desktop/contents/defaults /usr/share/plasma/look-and-feel/org.bass.desktop/contents/defaults 644
 look-and-feel/org.bass.desktop/contents/layouts/org.kde.plasma.desktop-layout.js /usr/share/plasma/look-and-feel/org.bass.desktop/contents/layouts/org.kde.plasma.desktop-layout.js 644
+look-and-feel/org.bass.desktop/contents/splash/Splash.qml /usr/share/plasma/look-and-feel/org.bass.desktop/contents/splash/Splash.qml 644
+look-and-feel/org.bass.desktop/contents/splash/images/logo.png /usr/share/plasma/look-and-feel/org.bass.desktop/contents/splash/images/logo.png 644
+look-and-feel/org.bass.desktop/contents/splash/images/glow.png /usr/share/plasma/look-and-feel/org.bass.desktop/contents/splash/images/glow.png 644
+look-and-feel/org.bass.desktop/contents/splash/images/bar.png /usr/share/plasma/look-and-feel/org.bass.desktop/contents/splash/images/bar.png 644
 xdg/kdeglobals /etc/xdg/kdeglobals 644
 xdg/konsolerc /etc/xdg/konsolerc 644
 konsole/Bass.colorscheme /usr/share/konsole/Bass.colorscheme 644

@@ -1,0 +1,8 @@
+# Bass: the lock screen shows the login picture (made by scripts/make-splash.py).
+# System-wide default; a user's own choice in System Settings > Screen Locking wins.
+[Greeter]
+WallpaperPlugin=org.kde.image
+
+[Greeter][Wallpaper][org.kde.image][General]
+Image=file:///usr/share/wallpapers/BassLogin
+PreviewImage=file:///usr/share/wallpapers/BassLogin/contents/screenshot.png

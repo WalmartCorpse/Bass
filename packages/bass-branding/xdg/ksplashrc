@@ -1,0 +1,5 @@
+# Bass: the Plasma splash is the Bass one (look-and-feel org.bass.desktop, splash/Splash.qml).
+# System-wide default; a user's own choice in System Settings > Splash Screen wins.
+[KSplash]
+Engine=KSplashQML
+Theme=org.bass.desktop

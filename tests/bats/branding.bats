@@ -240,36 +240,167 @@ EXPECTED_PINS='applications:steam.desktop,applications:app.zen_browser.zen.deskt
   awk '/^\[KDE\]/{g=1;next} /^\[/{g=0} g && /^LookAndFeelPackage=org.bass.desktop$/{f=1} END{exit !f}' "$BR/$kg"
 }
 
-@test "look-and-feel defaults set the Bass lock screen wallpaper" {
-  grep -qx '\[kscreenlockerrc\]\[Greeter\]\[Wallpaper\]\[org.kde.image\]\[General\]' "$BR/look-and-feel/org.bass.desktop/contents/defaults"
-  grep -qx 'Image=file:///usr/share/wallpapers/Bass' "$BR/look-and-feel/org.bass.desktop/contents/defaults"
+# ---- loading screens (1.3): lock screen, login, Plasma splash, boot ------------------------
+
+LF="look-and-feel/org.bass.desktop/contents"
+PLY_IMAGES="logo.png glow.png bar.png"
+
+# value of key $3 in [group] $2 of KDE-style ini $1 (group written as in the file, e.g. [a][b])
+ini_get() { awk -v g="$2" -v k="$3" '$0==g {f=1; next} /^\[/ {f=0} f && index($0, k"=")==1 {print substr($0, length(k)+2)}' "$1"; }
+
+@test "login / lock picture: a wallpaper package with 2560x1080 and 1920x1080 images" {
+  for size in 2560x1080 1920x1080; do
+    f="$BR/login/bass-login-$size.png"
+    [ "$(identify -format '%wx%h %m' "$f")" = "$size PNG" ]
+    [ "$(manifest_dest "login/bass-login-$size.png")" = "/usr/share/wallpapers/BassLogin/contents/images/$size.png" ]
+  done
+  [ "$(manifest_dest login/metadata.json)" = /usr/share/wallpapers/BassLogin/metadata.json ]
+  [ "$(manifest_dest login/bass-login-preview.png)" = /usr/share/wallpapers/BassLogin/contents/screenshot.png ]
+  run jq -e '.KPlugin.Id == "BassLogin" and .KPackageStructure == "Wallpaper/Images" and (.KPlugin.Name | length > 0)' "$BR/login/metadata.json"
+  [ "$status" -eq 0 ]
 }
 
-# ---- SDDM, Plymouth ------------------------------------------------------------------
+@test "lock screen uses the login picture: /etc/xdg/kscreenlockerrc and the look-and-feel defaults" {
+  # kscreenlocker reads [Greeter][Wallpaper][<plugin>][General] of kscreenlockerrc; Plasma 6's
+  # look-and-feel manager does not copy kscreenlockerrc from contents/defaults, so the
+  # system-wide file is what makes it work (the defaults entry is kept for the KCM).
+  x="$BR/$(manifest_src /etc/xdg/kscreenlockerrc)"
+  [ -f "$x" ]
+  [ "$(ini_get "$x" '[Greeter]' WallpaperPlugin)" = org.kde.image ]
+  [ "$(ini_get "$x" '[Greeter][Wallpaper][org.kde.image][General]' Image)" = file:///usr/share/wallpapers/BassLogin ]
+  d="$BR/$LF/defaults"
+  [ "$(ini_get "$d" '[kscreenlockerrc][Greeter][Wallpaper][org.kde.image][General]' Image)" = file:///usr/share/wallpapers/BassLogin ]
+  # the picture it names is shipped
+  awk '!/^#/ && NF {print $2}' "$MAN" | grep -qx '/usr/share/wallpapers/BassLogin/contents/images/2560x1080.png'
+}
 
-@test "SDDM uses Breeze with the Bass wallpaper as background (no fork)" {
+@test "SDDM: Breeze with the Bass login picture and its dark colour (no third-party theme)" {
   [ "$(manifest_dest sddm/10-bass.conf)" = /usr/lib/sddm/sddm.conf.d/10-bass.conf ]
   [ "$(manifest_dest sddm/theme.conf.user)" = /usr/share/sddm/themes/breeze/theme.conf.user ]
   awk '/^\[Theme\]/{g=1;next} /^\[/{g=0} g && /^Current=breeze$/{f=1} END{exit !f}' "$BR/sddm/10-bass.conf"
-  grep -qx 'background=/usr/share/wallpapers/Bass/contents/images/2560x1080.png' "$BR/sddm/theme.conf.user"
-  grep -qx 'type=image' "$BR/sddm/theme.conf.user"
+  conf="$BR/sddm/theme.conf.user"
+  [ "$(ini_get "$conf" '[General]' type)" = image ]
+  [ "$(ini_get "$conf" '[General]' color)" = '#0b0d14' ]
+  bg="$(ini_get "$conf" '[General]' background)"
+  [ "$bg" = /usr/share/wallpapers/BassLogin/contents/images/2560x1080.png ]
+  # SDDM points at a file the package ships
+  src="$(manifest_src "$bg")"
+  [ -n "$src" ] && [ -f "$BR/$src" ]
   ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -q 'sddm/themes/bass' || false
 }
 
-@test "Plymouth theme: script module with logo, installed under themes/bass" {
+@test "look-and-feel names its splash: Splash.qml, its images, ksplashrc defaults and /etc/xdg/ksplashrc" {
+  [ "$(manifest_dest "$LF/splash/Splash.qml" | sed 's|.*/look-and-feel/||')" = org.bass.desktop/contents/splash/Splash.qml ]
+  for img in $PLY_IMAGES; do
+    [ "$(manifest_dest "$LF/splash/images/$img")" = "/usr/share/plasma/look-and-feel/org.bass.desktop/contents/splash/images/$img" ]
+    grep -q "\"images/$img\"" "$BR/$LF/splash/Splash.qml"
+  done
+  [ "$(ini_get "$BR/$LF/defaults" '[ksplashrc][KSplash]' Theme)" = org.bass.desktop ]
+  [ "$(ini_get "$BR/$LF/defaults" '[ksplashrc][KSplash]' Engine)" = KSplashQML ]
+  # a desktop set up before 1.3 never re-reads the defaults (kdedefaults/package), so
+  # the system-wide file switches the splash on there
+  x="$BR/$(manifest_src /etc/xdg/ksplashrc)"
+  [ "$(ini_get "$x" '[KSplash]' Theme)" = org.bass.desktop ]
+  [ "$(ini_get "$x" '[KSplash]' Engine)" = KSplashQML ]
+  # ksplashqml contract: a root `stage` property; only QtQuick (loads without Plasma)
+  grep -qE '^\s*property int stage' "$BR/$LF/splash/Splash.qml"
+  [ "$(grep -E '^import ' "$BR/$LF/splash/Splash.qml")" = 'import QtQuick' ]
+}
+
+@test "Plymouth theme: script module named bass, images from make-splash.py, all installed" {
   p="$BR/plymouth/bass"
+  grep -qx 'Name=Bass' "$p/bass.plymouth"
   grep -qx 'ModuleName=script' "$p/bass.plymouth"
   grep -qx 'ImageDir=/usr/share/plymouth/themes/bass' "$p/bass.plymouth"
   grep -qx 'ScriptFile=/usr/share/plymouth/themes/bass/bass.script' "$p/bass.plymouth"
   [ "$(manifest_dest plymouth/bass/bass.script)" = /usr/share/plymouth/themes/bass/bass.script ]
   [ "$(manifest_dest plymouth/bass/bass.plymouth)" = /usr/share/plymouth/themes/bass/bass.plymouth ]
-  [ "$(manifest_dest plymouth/bass/logo.png)" = /usr/share/plymouth/themes/bass/logo.png ]
-  [ -s "$p/logo.png" ]
-  grep -q 'Image("logo.png")' "$p/bass.script"
-  # every Image("...") the script loads must ship
-  for img in $(grep -o 'Image("[^"]*")' "$p/bass.script" | sed 's/Image("\(.*\)")/\1/' | sort -u); do
+  # the script loads exactly the generated images, and each one ships
+  used="$(grep -o 'Image("[^"]*")' "$p/bass.script" | sed 's/Image("\(.*\)")/\1/' | sort -u | xargs)"
+  [ "$used" = "$(tr ' ' '\n' <<<"$PLY_IMAGES" | sort | xargs)" ]
+  for img in $PLY_IMAGES; do
     [ -f "$p/$img" ]
+    [ "$(manifest_dest "plymouth/bass/$img")" = "/usr/share/plymouth/themes/bass/$img" ]
+    grep -q "\"$img\"" "$BASS_REPO_DIR/scripts/make-splash.py"
   done
+  [ "$(ls "$p" | sort | xargs)" = "$(printf '%s\n' bass.plymouth bass.script $PLY_IMAGES | sort | xargs)" ]
+}
+
+@test "Plymouth script parses (Plymouth 24 grammar) and runs on both screens, with prompts and a hotplug" {
+  run python3 "$BASS_REPO_DIR/scripts/plymouth-preview.py" check "$BR/plymouth/bass" --displays 2560x1080,1920x1080 --frames 200
+  [ "$status" -eq 0 ]
+  [ "$output" = ok ]
+}
+
+@test "Plymouth script keeps the password prompt and message handling" {
+  s="$BR/plymouth/bass/bass.script"
+  for f in SetRefreshFunction SetDisplayPasswordFunction SetDisplayNormalFunction \
+           SetDisplayMessageFunction SetHideMessageFunction SetDisplayHotplugFunction; do
+    grep -q "Plymouth\.$f(" "$s" || { echo "missing $f" >&2; false; }
+  done
+  # placed from the middle of the shared canvas, never from Window.GetX/GetY (which is
+  # off centre when two screens of different widths are connected)
+  ! grep -qE 'Window\.Get[XY]\(' "$s" || false
+}
+
+@test "plymouth-preview catches broken scripts: missing ';', a stray '};', a missing image, an unknown call" {
+  t="$BASS_ROOT/theme"
+  mkdir -p "$t"
+  printf '[Plymouth Theme]\nName=T\nModuleName=script\n[script]\nImageDir=/x\nScriptFile=/x/t.script\n' >"$t/t.plymouth"
+  for bad in 'a = 1\nb = 2;\n' 'fun f() { a = 1; };\n' 'i = Image("nope.png");\n' 'Nothing.Here(1);\n' 'x = 1 +;\n'; do
+    printf "$bad" >"$t/t.script"
+    run python3 "$BASS_REPO_DIR/scripts/plymouth-preview.py" check "$t" --displays 640x480 --frames 3
+    [ "$status" -eq 1 ] || { echo "accepted: $bad" >&2; false; }
+  done
+  printf 'fun f(a) { return a + 1; }\nx = f(1);\nif (x == 2) y = [1, 2]; else y = NULL;\n' >"$t/t.script"
+  run python3 "$BASS_REPO_DIR/scripts/plymouth-preview.py" check "$t" --displays 640x480 --frames 3
+  [ "$status" -eq 0 ]
+}
+
+@test "generated images have the sizes bass.script and Splash.qml expect" {
+  s="$BR/plymouth/bass/bass.script"
+  c() { sed -n "s/^$1 = \([0-9.]*\);.*/\1/p" "$s"; }
+  [ "$(identify -format '%wx%h' "$BR/plymouth/bass/logo.png")" = "$(c LOGO)x$(c LOGO)" ]
+  [ "$(identify -format '%wx%h' "$BR/plymouth/bass/glow.png")" = "$(c GLOW)x$(c GLOW)" ]
+  [ "$(identify -format '%wx%h' "$BR/plymouth/bass/bar.png")" = "$(c BAR_W)x$(c BAR_H)" ]
+  [ "$(c BAR_H)" -eq $(( $(c SEGS) * $(c SEG_PITCH) - ($(c SEG_PITCH) - $(c SEG_H)) )) ]
+  # Splash.qml shows the same art: identical files
+  for img in $PLY_IMAGES; do cmp "$BR/plymouth/bass/$img" "$BR/$LF/splash/images/$img"; done
+  # and the same geometry in make-splash.py
+  for k in LOGO GLOW BARS BAR_W BAR_PITCH SEGS SEG_H SEG_PITCH METER_GAP; do
+    grep -qE "^$k = $(c "$k")\b" "$BASS_REPO_DIR/scripts/make-splash.py" || { echo "make-splash.py $k" >&2; false; }
+  done
+  q="$BR/$LF/splash/Splash.qml"
+  grep -q "property int bars: $(c BARS)\$" "$q"
+  grep -q "property int segs: $(c SEGS)\$" "$q"
+  grep -q "px($(c BAR_W))" "$q"
+  grep -q "px($(c BAR_H))" "$q"
+  grep -q "px($(c LOGO))" "$q"
+  grep -q "px($(c GLOW))" "$q"
+}
+
+@test "make-splash.py regenerates the same pixels" {
+  out="$BASS_ROOT/art"
+  run python3 "$BASS_REPO_DIR/scripts/make-splash.py" "$out"
+  [ "$status" -eq 0 ]
+  run python3 - "$BR" "$out" <<'PY'
+import os, sys
+import numpy as np
+from PIL import Image
+br, out = sys.argv[1:]
+n = 0
+for d, _, files in os.walk(out):
+    for f in files:
+        rel = os.path.relpath(os.path.join(d, f), out)
+        a = np.asarray(Image.open(os.path.join(br, rel)), np.int16)
+        b = np.asarray(Image.open(os.path.join(out, rel)), np.int16)
+        assert a.shape == b.shape, rel
+        assert np.abs(a - b).max() <= 1, rel
+        n += 1
+print(n)
+PY
+  [ "$status" -eq 0 ]
+  [ "$output" -eq 9 ]
 }
 
 # ---- terminal ----------------------------------------------------------------------

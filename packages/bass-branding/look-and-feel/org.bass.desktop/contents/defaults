@@ -7,6 +7,11 @@ widgetStyle=Breeze
 [plasmarc][Theme]
 name=breeze-dark
 
+[ksplashrc][KSplash]
+Engine=KSplashQML
+Theme=org.bass.desktop
+
+# Plasma 6 does not apply kscreenlockerrc from here; /etc/xdg/kscreenlockerrc does it.
 [kscreenlockerrc][Greeter][Wallpaper][org.kde.image][General]
-Image=file:///usr/share/wallpapers/Bass
-PreviewImage=file:///usr/share/wallpapers/Bass
+Image=file:///usr/share/wallpapers/BassLogin
+PreviewImage=file:///usr/share/wallpapers/BassLogin/contents/screenshot.png

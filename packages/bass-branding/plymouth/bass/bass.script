@@ -1,39 +1,250 @@
-# Bass Plymouth theme: dark background, centered logo that gently pulses.
+# Bass boot splash (Plymouth script theme).
+#
+# The Bass mark in the middle of the screen and, under it, a row of meter columns that
+# a wave runs through from left to right while the system starts: segments light from
+# purple at the bottom to cyan at the top, fall back slowly, and a peak segment holds
+# for a second like on a meter bridge.
+#
+# Images (logo.png, glow.png, bar.png) are made by scripts/make-splash.py at the size
+# for a 1080-line screen; they are scaled here for other screens. Plymouth draws every
+# display from one canvas as big as the biggest display, with each display centred in
+# it, so the middle of the canvas is the middle of every screen: the picture is placed
+# from there and sized for the smallest display, so it fits on all of them.
+# Preview without booting: scripts/plymouth-preview.py render <this dir> ...
 
-Window.SetBackgroundTopColor(0.027, 0.031, 0.055);
-Window.SetBackgroundBottomColor(0.051, 0.047, 0.094);
+Window.SetBackgroundTopColor(0.043, 0.051, 0.078);     # #0b0d14, the logo's background
+Window.SetBackgroundBottomColor(0.071, 0.059, 0.129);  # #120f21
 
-# Logo, scaled to a fifth of the screen height (works on 21:9 and 16:9).
-logo_image = Image("logo.png");
-logo_size = Window.GetHeight() / 5;
-logo_image = logo_image.Scale(logo_size, logo_size);
-logo_sprite = Sprite(logo_image);
-logo_sprite.SetPosition(Window.GetX() + Window.GetWidth() / 2 - logo_size / 2,
-                        Window.GetY() + Window.GetHeight() / 2 - logo_size / 2,
-                        10);
+# Geometry at 1080 lines (the same numbers as scripts/make-splash.py and Splash.qml).
+REF_H = 1080;
+LOGO = 216;
+GLOW = 640;
+BARS = 31;
+BAR_W = 8;
+BAR_PITCH = 14;
+SEGS = 16;
+SEG_H = 5;
+SEG_PITCH = 7;
+BAR_H = 110;
+METER_GAP = 64;
+GHOST = 0.07;        # unlit segments
+FPS = 50;            # Plymouth calls refresh_callback 50 times a second
+RELEASE = 0.018;     # fall per frame (a full column falls in just over a second)
+HOLD = 50;           # peak hold, frames
+PEAK_FALL = 0.006;
+
+logo_src = Image("logo.png");
+glow_src = Image("glow.png");
+bar_src = Image("bar.png");
+
+glow_sprite = Sprite();
+logo_sprite = Sprite();
+prompt_sprite = Sprite();
+message_sprite = Sprite();
+# One entry per column, made here so they are global (a name first set inside a
+# function is local to it).
+for (n = 0; n < BARS; n++) {
+  ghost[n] = Sprite();
+  lit_sprite[n] = Sprite();
+  part_sprite[n] = Sprite();
+  peak_sprite[n] = Sprite();
+  level[n] = 0;
+  peak[n] = 0;
+  hold[n] = 0;
+  bar_x[n] = 0;
+}
+for (n = 0; n < SEGS; n++) {
+  seg_bottom[n] = 0;
+  seg_img[n] = NULL;
+  lit_img[n + 1] = NULL;
+}
 
 frame = 0;
+fade = 0;
+dim = 1;
+dim_target = 1;
+prompt_text = "";
+message_text = "";
+
+fun px(v) {
+  return Math.Int(v * scale + 0.5);
+}
+
+# Size images and place every sprite for the displays Plymouth has now. Run again when
+# a display comes or goes (the graphics driver taking over from the firmware's).
+fun layout() {
+  min_w = Window.GetWidth(0);
+  min_h = Window.GetHeight(0);
+  if (!min_w || !min_h)
+    return;
+  for (d = 1; Window.GetWidth(d); d++) {
+    min_w = Math.Min(min_w, Window.GetWidth(d));
+    min_h = Math.Min(min_h, Window.GetHeight(d));
+  }
+  global.scale = Math.Min(min_h / REF_H, min_w / 1920);
+  global.cx = Window.GetWidth() / 2;
+  global.cy = Window.GetHeight() / 2;
+
+  if (px(LOGO) == logo_src.GetWidth())
+    logo_img = logo_src;
+  else
+    logo_img = logo_src.Scale(px(LOGO), px(LOGO));
+  logo_sprite.SetImage(logo_img);
+  logo_sprite.SetPosition(cx - logo_img.GetWidth() / 2, cy - logo_img.GetHeight() / 2, 10);
+
+  if (px(GLOW) == glow_src.GetWidth())
+    glow_img = glow_src;
+  else
+    glow_img = glow_src.Scale(px(GLOW), px(GLOW));
+  glow_sprite.SetImage(glow_img);
+  glow_sprite.SetPosition(cx - glow_img.GetWidth() / 2, cy - glow_img.GetHeight() / 2, 1);
+
+  bw = px(BAR_W);
+  global.bh = px(BAR_H);
+  global.seg_h = px(SEG_H);
+  if (bw == bar_src.GetWidth() && bh == bar_src.GetHeight())
+    bar_img = bar_src;
+  else
+    bar_img = bar_src.Scale(bw, bh);
+  # lit_img[k]: the bottom k segments; seg_img[j]: segment j alone (0 = bottom)
+  for (k = 0; k < SEGS; k++) {
+    seg_bottom[k] = px(k * SEG_PITCH);
+    seg_img[k] = bar_img.Crop(0, bh - seg_bottom[k] - seg_h, bw, seg_h);
+    lit_img[k + 1] = bar_img.Crop(0, bh - seg_bottom[k] - seg_h, bw, seg_bottom[k] + seg_h);
+  }
+
+  meter_w = px((BARS - 1) * BAR_PITCH) + bw;
+  global.meter_bottom = cy + px(LOGO / 2 + METER_GAP) + bh;
+  for (i = 0; i < BARS; i++) {
+    bar_x[i] = Math.Int(cx - meter_w / 2) + px(i * BAR_PITCH);
+    ghost[i].SetImage(bar_img);
+    ghost[i].SetPosition(bar_x[i], meter_bottom - bh, 20);
+  }
+  place_text();
+  draw();
+}
+
+# Target level (0..1) of column i at time t seconds: three waves running left to right,
+# a little higher in the middle. scripts/make-splash.py wave() is the same formula.
+fun wave(i, t) {
+  x = i / (BARS - 1);
+  tau = 2 * Math.Pi;
+  w1 = 0.5 + 0.5 * Math.Sin(tau * (0.23 * t - 0.85 * x));
+  w2 = 0.5 + 0.5 * Math.Sin(tau * (0.61 * t - 1.9 * x) + 1.3);
+  w3 = 0.5 + 0.5 * Math.Sin(tau * (1.37 * t - 3.7 * x) + 0.4);
+  arch = 0.78 + 0.22 * Math.Sin(Math.Pi * x);
+  return Math.Clamp((0.10 + 0.52 * w1 * w1 + 0.24 * w2 + 0.12 * w3) * arch, 0, 1);
+}
+
+fun draw() {
+  shown = fade * dim;
+  energy = 0;
+  for (i = 0; i < BARS; i++) {
+    energy += level[i];
+    ghost[i].SetOpacity(GHOST * shown);
+    v = level[i] * SEGS;
+    k = Math.Int(v);
+    if (k >= SEGS) {
+      k = SEGS;
+      part_sprite[i].SetOpacity(0);
+    } else {
+      # the segment above the lit ones fades in as the level gets there
+      part_sprite[i].SetImage(seg_img[k]);
+      part_sprite[i].SetPosition(bar_x[i], meter_bottom - seg_bottom[k] - seg_h, 21);
+      part_sprite[i].SetOpacity((v - k) * shown);
+    }
+    if (k > 0) {
+      lit_sprite[i].SetImage(lit_img[k]);
+      lit_sprite[i].SetPosition(bar_x[i], meter_bottom - lit_img[k].GetHeight(), 21);
+      lit_sprite[i].SetOpacity(shown);
+    } else {
+      lit_sprite[i].SetOpacity(0);
+    }
+    p = Math.Min(Math.Int(peak[i] * SEGS), SEGS - 1);
+    if (p > k) {
+      peak_sprite[i].SetImage(seg_img[p]);
+      peak_sprite[i].SetPosition(bar_x[i], meter_bottom - seg_bottom[p] - seg_h, 22);
+      peak_sprite[i].SetOpacity(0.9 * shown);
+    } else {
+      peak_sprite[i].SetOpacity(0);
+    }
+  }
+  energy = energy / BARS;
+  logo_sprite.SetOpacity(fade * (0.88 + 0.12 * energy));
+  glow_sprite.SetOpacity(fade * (0.55 + 0.45 * energy));
+}
+
 fun refresh_callback() {
   frame++;
-  logo_sprite.SetOpacity(0.78 + 0.22 * Math.Sin(frame / 18.0));
+  t = frame / FPS;
+  fade = Math.Min(frame / 35, 1);          # 0.7 s fade in
+  dim += (dim_target - dim) * 0.15;
+  for (i = 0; i < BARS; i++) {
+    target = wave(i, t);
+    if (target > level[i])
+      level[i] += (target - level[i]) * 0.45;   # quick attack
+    else
+      level[i] = Math.Max(target, level[i] - RELEASE);
+    if (level[i] >= peak[i]) {
+      peak[i] = level[i];
+      hold[i] = HOLD;
+    } else if (hold[i] > 0) {
+      hold[i]--;
+    } else {
+      peak[i] = Math.Max(level[i], peak[i] - PEAK_FALL);
+    }
+  }
+  draw();
 }
-Plymouth.SetRefreshFunction(refresh_callback);
 
-# Disk-encryption password prompt (only shown if the system asks for one).
-prompt_sprite = Sprite();
+# Text under the meter: the password prompt (disk encryption) and Plymouth messages.
+fun text_image(text) {
+  return Image.Text(text, 0.86, 0.85, 0.96, 1, "Sans " + Math.Int(12 * scale + 0.5));
+}
+
+fun place_text() {
+  if (prompt_text != "") {
+    prompt_image = text_image(prompt_text);
+    prompt_sprite.SetImage(prompt_image);
+    prompt_sprite.SetPosition(cx - prompt_image.GetWidth() / 2, meter_bottom + px(48), 30);
+  }
+  if (message_text != "") {
+    message_image = text_image(message_text);
+    message_sprite.SetImage(message_image);
+    message_sprite.SetPosition(cx - message_image.GetWidth() / 2, meter_bottom + px(100), 30);
+  }
+}
+
 fun display_password_callback(prompt, bullets) {
   text = prompt + ": ";
-  for (i = 0; i < bullets; i++)
+  for (b = 0; b < bullets; b++)
     text = text + "*";
-  prompt_image = Image.Text(text, 0.9, 0.9, 1.0);
-  prompt_sprite.SetImage(prompt_image);
-  prompt_sprite.SetPosition(Window.GetX() + Window.GetWidth() / 2 - prompt_image.GetWidth() / 2,
-                            Window.GetY() + Window.GetHeight() * 0.75,
-                            20);
+  global.prompt_text = text;
+  global.dim_target = 0.3;
+  place_text();
   prompt_sprite.SetOpacity(1);
 }
+
 fun display_normal_callback() {
+  global.dim_target = 1;
   prompt_sprite.SetOpacity(0);
 }
+
+fun display_message_callback(text) {
+  global.message_text = text;
+  place_text();
+  message_sprite.SetOpacity(0.8);
+}
+
+fun hide_message_callback(text) {
+  if (text == message_text)
+    message_sprite.SetOpacity(0);
+}
+
+layout();
+Plymouth.SetRefreshFunction(refresh_callback);
+Plymouth.SetDisplayHotplugFunction(layout);
 Plymouth.SetDisplayPasswordFunction(display_password_callback);
 Plymouth.SetDisplayNormalFunction(display_normal_callback);
+Plymouth.SetDisplayMessageFunction(display_message_callback);
+Plymouth.SetHideMessageFunction(hide_message_callback);

@@ -1,6 +1,6 @@
 [Plymouth Theme]
 Name=Bass
-Description=Bass boot splash: speaker-cone logo on a dark background
+Description=Bass boot splash: the Bass mark over a meter row with a wave running through it
 ModuleName=script
 
 [script]

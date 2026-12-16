@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Wallpaper/Images",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Bass"
+            }
+        ],
+        "Description": "Bass login and lock screen: the Bass wallpaper, darkened, with the boot meter",
+        "Id": "BassLogin",
+        "License": "GPL-3.0-or-later",
+        "Name": "Bass Login"
+    }
+}
