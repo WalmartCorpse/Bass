@@ -63,8 +63,8 @@ def boost_off():
     r = 9.5
     dash = 3.0
     gap = 2 * math.pi * r / 10 - dash  # ten whole dashes round the ring
-    return [circle(12, 12, r, stroke_dasharray=f"{num(dash)} {num(gap)}", opacity="0.7"),
-            path(BOLT, opacity="0.5")]
+    return [circle(12, 12, r, stroke_dasharray=f"{num(dash)} {num(gap)}", opacity="0.85"),
+            path(BOLT, opacity="0.7")]
 
 
 def show_mode():
@@ -135,7 +135,7 @@ def controlcenter():
 
 def welcome():
     # the Bass mark: a sound wave spreading out in rings, as on the logo
-    return [dot(12, 12, 2), circle(12, 12, 5.5, opacity="0.85"), circle(12, 12, 9.5, opacity="0.55")]
+    return [dot(12, 12, 2), circle(12, 12, 5.5, opacity="0.9"), circle(12, 12, 9.5, opacity="0.7")]
 
 
 def voice():
