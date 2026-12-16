@@ -4,21 +4,24 @@ bass-game runs it on a game's first start through Bass (no profile of the
 owner's yet, GAME_PROMPT=on), before the game. It shows the game's sound
 (the Bass 7.1 and competitive tuning, pre-set by Bass) on top and a few play
 options below, counts down from 10 and then starts the game with what it
-shows. Touching any control stops the countdown; then Play (or Enter, or
-closing the window) starts the game.
+shows. Each touch of a control restarts the countdown at 30 s (the owner is
+choosing; if he walks away the game still starts).
 
 Contract with bass-game:
   exit 0     play (Play, Enter, Esc, closing the window, the countdown)
   stdout     one KEY=VALUE line per setting shown: SURROUND SOUND MANGOHUD
-             FPS_CAP ULTRAWIDE, and FRAMEGEN for a game off the competitive
-             list. bass-game applies them to this launch on top of the profile.
-  Remember   (ticked by default) also writes them with `bass game set`, so the
-             window never shows again for that game. The countdown writes
-             nothing: the window asks again next time.
+             FPS_CAP ULTRAWIDE, and FRAMEGEN only when it was saved. bass-game
+             applies them to this launch on top of the profile.
+  Remember   (ticked by default) with Play or Enter writes them with `bass game
+             set`, so the window never shows again for that game. Closing the
+             window, Esc and the countdown save nothing: the window asks again
+             next time.
   exit != 0  bad arguments or the profile could not be read: bass-game starts
              the game with the profile as it is (any failure means play).
 
-Frame generation is never offered for a game on the competitive list.
+Ban safety: frame generation is never offered for a game on the competitive
+list, and only ever comes from the saved profile: with Remember unticked the
+switch is greyed out, and it is never printed unless Play saved it.
 Bass never touches GoXLR faders; nothing here does either.
 """
 
@@ -35,7 +38,10 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QDia
 from .client import BassClient, GameProfile
 
 ICON = "bass-game"
-COUNTDOWN = 10
+COUNTDOWN = 10   # seconds before the game starts on its own
+RESTART = 30     # after each touch of a control
+WIDTH, MARGIN = 470, 22
+HEAR_NOTE = "7.1 isn't set up yet: Control Center \u203a Sound"
 
 FPS_CAP = [("Off", "off"), ("Auto", "auto")]
 ULTRAWIDE = [("Off", "off"), ("Centered", "center"), ("Stretch", "stretch"), ("Native", "native")]
@@ -228,10 +234,12 @@ def _card() -> tuple[QFrame, QVBoxLayout]:
 
 
 class GameStartWindow(QDialog):
-    def __init__(self, client: BassClient, profile: GameProfile, seconds: int = COUNTDOWN, parent=None):
+    def __init__(self, client: BassClient, profile: GameProfile, seconds: int = COUNTDOWN,
+                 hear_ready: bool = True, parent=None):
         super().__init__(parent)
         self.client, self.profile, self.appid = client, profile, profile.appid
-        self.outcome: str | None = None  # "play" (owner) or "timeout"
+        self.outcome: str | None = None  # "play" (Play/Enter), "close" (window/Esc) or "timeout"
+        self.result: dict[str, str] = {}  # what bass-game gets for this launch
         name = profile.name or f"Game {profile.appid}"
         self.setObjectName("gamestart")
         self.setWindowTitle(f"{name} - Bass")
@@ -239,10 +247,10 @@ class GameStartWindow(QDialog):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.setPalette(_dark_palette())
         self.setStyleSheet(STYLE)
-        self.setFixedWidth(470)
+        self.setFixedWidth(WIDTH)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(22, 20, 22, 18)
+        outer.setContentsMargins(MARGIN, 20, MARGIN, 18)
         outer.setSpacing(14)
 
         # Header: icon, game name, what Bass picked for its sound.
@@ -254,11 +262,20 @@ class GameStartWindow(QDialog):
             icon.setPixmap(pm)
             head.addWidget(icon)
         self.title = _label(name, "title")
+        # One line next to the tag: a long name gets a smaller font, then "...".
+        tf = QFont(self.font())
+        tf.setPixelSize(12)
+        tf.setWeight(QFont.DemiBold)
+        tag_w = max(QFontMetrics(tf).horizontalAdvance(t) for t in ("Competitive", "Full sound", "Stereo")) + 22
+        room = WIDTH - 2 * MARGIN - (52 if not pm.isNull() else 0) - 12 - tag_w - 4
         f = QFont(self.title.font())
-        f.setPixelSize(22)
         f.setWeight(QFont.Bold)
+        for px in (22, 20, 18):
+            f.setPixelSize(px)
+            if QFontMetrics(f).horizontalAdvance(name) <= room:
+                break
         self.title.setFont(f)
-        short = QFontMetrics(f).elidedText(name, Qt.ElideRight, 250)  # room for the tag
+        short = QFontMetrics(f).elidedText(name, Qt.ElideRight, room)
         if short != name:
             self.title.setText(short)
             self.title.setToolTip(name)
@@ -282,6 +299,12 @@ class GameStartWindow(QDialog):
         lay.addWidget(self.competitive)
         self.comp_hint = _label("Footsteps and callouts clearer", "hint")
         lay.addWidget(self.comp_hint)
+        # Hear-better off: the switches still count (remembered for later).
+        self.hear_note: QLabel | None = None
+        if not hear_ready:
+            lay.addSpacing(6)
+            self.hear_note = _label(HEAR_NOTE, "note")
+            lay.addWidget(self.hear_note)
         outer.addWidget(card)
 
         # Play: compact.
@@ -326,6 +349,8 @@ class GameStartWindow(QDialog):
         self.surround.toggled.connect(self._sync)
         self.competitive.toggled.connect(self._sync)
         self._sync()
+        self._framegen_on = bool(self.framegen and self.framegen.isChecked())
+        self.remember.toggled.connect(self._sync_framegen)
 
         # Touching any control means the owner is choosing: stop the countdown.
         for sig in (self.surround.toggled, self.competitive.toggled, self.mangohud.toggled,
@@ -370,6 +395,19 @@ class GameStartWindow(QDialog):
         else:
             self.tag.setText("Full sound")
 
+    def _sync_framegen(self, remember: bool):
+        # Frame generation only ever through the saved profile: without
+        # Remember it is off and greyed out (back as it was when re-ticked).
+        if self.framegen is None:
+            return
+        if remember:
+            self.framegen.setEnabled(True)
+            self.framegen.setChecked(self._framegen_on)
+        else:
+            self._framegen_on = self.framegen.isChecked()
+            self.framegen.setChecked(False)
+            self.framegen.setEnabled(False)
+
     def _sound_value(self) -> str:
         on = self.competitive.isChecked()
         if on == self._comp0:
@@ -381,7 +419,7 @@ class GameStartWindow(QDialog):
         b = lambda x: "1" if x.isChecked() else "0"  # noqa: E731
         v = {"SURROUND": b(self.surround), "SOUND": self._sound_value(), "MANGOHUD": b(self.mangohud),
              "FPS_CAP": self.fps_cap.value(), "ULTRAWIDE": self.ultrawide.value()}
-        if self.framegen is not None:
+        if self.framegen is not None and self.remember.isChecked():
             v["FRAMEGEN"] = b(self.framegen)
         return v
 
@@ -390,7 +428,7 @@ class GameStartWindow(QDialog):
         self.countdown.setText(f"Starting in {self.remaining}…")
 
     def _tick(self):
-        if self.remaining < 0 or self.outcome is not None:
+        if self.outcome is not None:
             return
         self.remaining -= 1
         if self.remaining <= 0:
@@ -399,10 +437,11 @@ class GameStartWindow(QDialog):
             self._show_countdown()
 
     def _touched(self, *_):
-        if self.remaining >= 0:
-            self.timer.stop()
-            self.remaining = -1  # stopped for good: only Play or closing starts the game
-            self.countdown.setText("")
+        # The owner is choosing: give him 30 s from his last touch.
+        if self.outcome is None:
+            self.remaining = RESTART
+            self._show_countdown()
+            self.timer.start()
 
     def eventFilter(self, obj: QObject, ev: QEvent) -> bool:
         if ev.type() in (QEvent.MouseButtonPress, QEvent.KeyPress, QEvent.Wheel):
@@ -413,11 +452,11 @@ class GameStartWindow(QDialog):
     def play_now(self):
         self._finish("play")
 
-    def reject(self):  # Esc: the game still starts, with what is shown
-        self._finish("play")
+    def reject(self):  # Esc: the game still starts, with what is shown; nothing saved
+        self._finish("close")
 
-    def closeEvent(self, ev):  # closing never cancels the game
-        self._finish("play")
+    def closeEvent(self, ev):  # closing never cancels the game; nothing saved
+        self._finish("close")
         ev.accept()
 
     def _finish(self, how: str):
@@ -426,11 +465,17 @@ class GameStartWindow(QDialog):
         self.outcome = how
         self.timer.stop()
         self.hide()
+        vals = self.values()
+        saved = False
         if how == "play" and self.remember.isChecked():
             try:
-                self.client.set_game(self.appid, **{k.lower(): v for k, v in self.values().items()})
+                self.client.set_game(self.appid, **{k.lower(): v for k, v in vals.items()})
+                saved = True
             except Exception as e:  # the game starts anyway, with these settings
                 print(f"bass-game-start: could not remember the settings: {e}", file=sys.stderr)
+        if not saved:  # frame generation only ever from the saved profile
+            vals.pop("FRAMEGEN", None)
+        self.result = vals
         self.done(0)
 
 
@@ -444,7 +489,12 @@ def run(appid: str, client: BassClient | None = None, out: TextIO | None = None,
     except Exception as e:
         print(f"bass-game-start: could not read the game's profile: {e}", file=sys.stderr)
         return 1
-    w = GameStartWindow(client, profile, seconds)
+    try:  # 7.1 not set up yet? Unknown counts as set up (no line).
+        st = client.hear()
+        hear_ready = st.hear or not st.available
+    except Exception:
+        hear_ready = True
+    w = GameStartWindow(client, profile, seconds, hear_ready=hear_ready)
     w.show()
     w.raise_()
     w.activateWindow()
@@ -453,7 +503,7 @@ def run(appid: str, client: BassClient | None = None, out: TextIO | None = None,
     w.exec()
     if w.outcome is None:
         return 1
-    for k, v in w.values().items():
+    for k, v in w.result.items():
         out.write(f"{k}={v}\n")
     out.flush()
     return 0

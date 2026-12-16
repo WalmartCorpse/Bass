@@ -46,8 +46,9 @@ def show_json(appid, name, competitive, **kw):
     return json.dumps(d)
 
 
-def client_for(appid="1422450", name="Deadlock", competitive=True, **kw):
-    run = fake({("bass", "game", "show", appid, "--json"): (0, show_json(appid, name, competitive, **kw))})
+def client_for(appid="1422450", name="Deadlock", competitive=True, hear=True, **kw):
+    run = fake({("bass", "game", "show", appid, "--json"): (0, show_json(appid, name, competitive, **kw)),
+                ("bass", "audio", "hear", "status", "--json"): (0, json.dumps({"hear": hear, "surround": hear}))})
     return BassClient(run), run
 
 
@@ -55,10 +56,10 @@ def sets(run):
     return [c for c in run.calls if c[:3] == ["bass", "game", "set"]]
 
 
-def window(qapp, appid="1422450", name="Deadlock", competitive=True, seconds=10, **kw):
+def window(qapp, appid="1422450", name="Deadlock", competitive=True, seconds=10, hear=True, **kw):
     from bass_cc.gamestart import GameStartWindow
     c, run = client_for(appid, name, competitive, **kw)
-    w = GameStartWindow(c, c.game(appid), seconds=seconds)
+    w = GameStartWindow(c, c.game(appid), seconds=seconds, hear_ready=hear)
     return w, run
 
 
@@ -191,25 +192,37 @@ def test_countdown_is_visible_and_counts_down(qapp):
 
 
 @pytest.mark.parametrize("touch", ["switch", "segment", "remember", "press"])
-def test_touching_any_control_stops_the_countdown(qapp, touch):
-    w, _ = window(qapp, "292030", "The Witcher 3", False, seconds=10)
+def test_touching_any_control_restarts_a_30_s_countdown(qapp, touch):
+    w, run = window(qapp, "292030", "The Witcher 3", False, seconds=10)
     w.show()
-    if touch == "switch":
-        w.mangohud.click()
-    elif touch == "segment":
-        w.ultrawide.buttons()[1].click()
-    elif touch == "remember":
-        w.remember.click()
-    else:  # a press that changes nothing yet (the owner is about to choose)
-        QTest.mousePress(w.fps_cap.buttons()[0], Qt.LeftButton)
-        QTest.mouseRelease(w.fps_cap.buttons()[0], Qt.LeftButton)
-    assert not w.timer.isActive()
-    assert "Starting" not in w.countdown.text()
-    for _ in range(12):
+
+    def do_touch():
+        if touch == "switch":
+            w.mangohud.click()
+        elif touch == "segment":
+            w.ultrawide.buttons()[1].click()
+        elif touch == "remember":
+            w.remember.click()
+        else:  # a press that changes nothing yet (the owner is about to choose)
+            QTest.mousePress(w.fps_cap.buttons()[0], Qt.LeftButton)
+            QTest.mouseRelease(w.fps_cap.buttons()[0], Qt.LeftButton)
+    for _ in range(5):
+        w._tick()
+    do_touch()
+    assert w.timer.isActive()
+    assert w.countdown.text() == "Starting in 30\u2026"
+    for _ in range(20):
+        w._tick()
+    assert w.countdown.text() == "Starting in 10\u2026" and w.outcome is None
+    do_touch()  # every interaction starts the 30 s again
+    assert w.countdown.text() == "Starting in 30\u2026"
+    for _ in range(29):
         w._tick()
     assert w.outcome is None and w.isVisible()
-    w.play.click()
-    assert w.outcome == "play"
+    w._tick()
+    # walked away: plays with what is shown, saves nothing (even with Remember ticked)
+    assert w.outcome == "timeout"
+    assert sets(run) == []
 
 
 def test_timeout_plays_with_the_defaults_and_writes_nothing(qapp):
@@ -261,25 +274,107 @@ def test_unticked_remember_plays_these_choices_for_this_launch_only(qapp):
 
 
 @pytest.mark.parametrize("how", ["close", "escape"])
-def test_closing_the_window_plays_with_what_is_shown(qapp, how):
-    w, run = window(qapp)
-    w.show()
-    w.mangohud.click()
-    if how == "close":
-        w.close()
-    else:
-        QTest.keyClick(w, Qt.Key_Escape)
-    assert w.outcome == "play"
-    assert sets(run) and "mangohud=1" in sets(run)[0]
+def test_closing_the_window_plays_with_what_is_shown_and_never_saves(qapp, how):
+    from bass_cc.gamestart import run as run_window
+    c, calls = client_for("1422450", "Deadlock", True)
+    out = io.StringIO()
+
+    def choose(w):
+        assert w.remember.isChecked()
+        w.mangohud.click()
+        if how == "close":
+            w.close()
+        else:
+            QTest.keyClick(w, Qt.Key_Escape)
+    assert run_window("1422450", client=c, out=out, on_show=choose) == 0
+    assert sets(calls) == []
+    assert lines(out.getvalue())["MANGOHUD"] == "1"
 
 
-def test_enter_plays(qapp):
+def test_enter_plays_and_honours_remember(qapp):
     w, run = window(qapp, "292030", "The Witcher 3", False)
     w.show()
     w.ultrawide.buttons()[2].setFocus()
     QTest.keyClick(w, Qt.Key_Return)
     assert w.outcome == "play"
     assert w.values()["ULTRAWIDE"] == "off"  # Enter on a segment plays, it does not pick it
+    assert len(sets(run)) == 1
+
+
+# -- frame generation: only ever through the saved profile ---------------------------
+
+def test_unticked_remember_greys_out_frame_generation(qapp):
+    w, _ = window(qapp, "292030", "The Witcher 3", False)
+    w.framegen.click()
+    assert w.framegen.isChecked() and w.values()["FRAMEGEN"] == "1"
+    w.remember.click()
+    assert not w.framegen.isEnabled() and not w.framegen.isChecked()
+    assert w.framegen_note.isVisibleTo(w)
+    assert "FRAMEGEN" not in w.values()
+    w.remember.click()  # ticked again: the switch comes back as it was
+    assert w.framegen.isEnabled() and w.framegen.isChecked() and w.values()["FRAMEGEN"] == "1"
+
+
+@pytest.mark.parametrize("end", ["close", "timeout"])
+def test_frame_generation_is_never_printed_when_nothing_is_saved(qapp, end):
+    from bass_cc.gamestart import run as run_window
+    c, calls = client_for("292030", "The Witcher 3", False)
+    out = io.StringIO()
+
+    def choose(w):
+        w.framegen.click()
+        if end == "close":
+            w.close()
+        else:
+            for _ in range(30):
+                w._tick()
+    assert run_window("292030", client=c, out=out, on_show=choose) == 0
+    assert sets(calls) == []
+    assert "FRAMEGEN" not in lines(out.getvalue())
+
+
+def test_play_with_remember_saves_frame_generation_and_prints_it(qapp):
+    from bass_cc.gamestart import run as run_window
+    c, calls = client_for("292030", "The Witcher 3", False)
+    out = io.StringIO()
+
+    def choose(w):
+        w.framegen.click()
+        w.play.click()
+    assert run_window("292030", client=c, out=out, on_show=choose) == 0
+    assert sets(calls) and "framegen=1" in sets(calls)[0]
+    assert lines(out.getvalue())["FRAMEGEN"] == "1"
+
+
+# -- 7.1 not set up yet -------------------------------------------------------------
+
+def test_7_1_not_set_up_shows_one_quiet_line_and_keeps_the_switches(qapp):
+    w, _ = window(qapp, hear=False)
+    assert w.hear_note.isVisibleTo(w)
+    assert w.hear_note.text() == "7.1 isn't set up yet: Control Center \u203a Sound"
+    assert w.surround.isEnabled() and w.competitive.isEnabled()
+    w.competitive.click()
+    assert w.values()["SOUND"] == "full"
+    w2, _ = window(qapp, hear=True)
+    assert w2.hear_note is None or not w2.hear_note.isVisibleTo(w2)
+
+
+def test_run_asks_whether_7_1_is_set_up(qapp):
+    from bass_cc.gamestart import run as run_window
+    seen = {}
+    for hear in (False, True):
+        c, calls = client_for("1422450", "Deadlock", True, hear=hear)
+
+        def look(w):
+            seen[hear] = w.hear_note is not None and w.hear_note.isVisibleTo(w)
+            w.play.click()
+        assert run_window("1422450", client=c, out=io.StringIO(), on_show=look) == 0
+        assert ["bass", "audio", "hear", "status", "--json"] in calls.calls
+    assert seen == {False: True, True: False}
+    # an unreadable status shows no line (quiet), and the window still opens
+    c, calls = client_for("1422450", "Deadlock", True)
+    c._run = lambda argv, _r=c._run: (1, "") if argv[:3] == ["bass", "audio", "hear"] else _r(argv)
+    assert run_window("1422450", client=c, out=io.StringIO(), on_show=lambda w: w.play.click()) == 0
 
 
 def test_a_failing_remember_still_plays(qapp):

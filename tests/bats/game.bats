@@ -802,13 +802,30 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   ! grep -q 'DXVK_NVAPI_DRS\|MANGOHUD_CONFIG' "$BASS_ROOT/game-env"
   ! grep -q '^gamescope\|^mangohud' "$BASS_TEST_LOG"
   assert_called "bass boost on"
-  # a game off the competitive list: the frame generation switch counts
+}
+
+@test "frame generation from the window only counts when the saved profile turns it on" {
   mkdir -p "$STEAM/steamapps/common/Lossless Scaling"
   : >"$STEAM/steamapps/common/Lossless Scaling/Lossless.dll"
-  fake_window 'printf "FRAMEGEN=1\n"'
-  SteamAppId=292030 run "$GAME" fakegame
+  # a this-launch-only FRAMEGEN=1 (nothing saved): ignored, even off the competitive list
+  fake_window 'printf "FRAMEGEN=1\nMANGOHUD=1\n"'
+  SteamAppId=292030 run "$GAME" fakegame -a
+  [ "$status" -eq 0 ]
+  assert_called "mangohud fakegame -a"
+  grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
+  ! grep -q '^LSFGVK_' "$BASS_ROOT/game-env"
+  ! user_profile 292030
+  # Remember saved it: the saved profile backs it, so it applies to this launch
+  fake_window "\"$BASS\" game set 292030 framegen=1 >/dev/null 2>&1; printf 'FRAMEGEN=1\n'"
+  SteamAppId=292030 run "$GAME" fakegame -b
   [ "$status" -eq 0 ]
   grep -qx 'LSFGVK_ENV=1' "$BASS_ROOT/game-env"
+  # and the window may always turn it off for a launch
+  "$BASS" game reset 292030
+  install -Dm644 /dev/stdin "$BASS_ROOT/usr/share/bass/games/292030.conf" <<<'FRAMEGEN=1'
+  fake_window 'printf "FRAMEGEN=0\n"'
+  SteamAppId=292030 run "$GAME" fakegame -c
+  grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
 }
 
 @test "a failing, crashing or missing window starts the game with the profile defaults" {
@@ -848,8 +865,8 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   [ "$took" -le 9 ] || { echo "took $took s" >&2; return 1; }
 }
 
-@test "bass-game runs the window under a 60 s outer timeout by default" {
-  grep -q 'BASS_GAME_START_TIMEOUT:-60' "$GAME"
+@test "bass-game runs the window under a 120 s outer timeout by default" {
+  grep -q 'BASS_GAME_START_TIMEOUT:-120}' "$GAME"
   grep -q 'env -u LD_PRELOAD -u LD_LIBRARY_PATH' "$GAME"
 }
 

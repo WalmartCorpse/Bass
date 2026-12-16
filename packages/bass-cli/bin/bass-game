@@ -73,17 +73,19 @@ _game_valid_id "$appid" || appid=""
 # sound, which plays when the game really starts.
 # Contract: `bass-game-start <appid>` exits 0 to play and prints one KEY=VALUE
 # line per setting it shows: SURROUND SOUND MANGOHUD FPS_CAP ULTRAWIDE, and
-# FRAMEGEN for a game off the competitive list. Those apply to this launch on
-# top of the profile, whether or not Remember was ticked.
+# FRAMEGEN only when Play saved it (Remember ticked, a game off the
+# competitive list). Those apply to this launch on top of the profile; only
+# Play (or Enter) with Remember saves, while closing it and its countdown
+# (10 s, then 30 s after each touch) play without saving.
 # The window can never keep the game from starting: Steam's overlay and
-# runtime libraries are kept out of it, a hard outer timeout ends it (TERM,
-# then KILL 5 s later), and anything but exit 0 (missing, crashed, killed)
+# runtime libraries are kept out of it, a hard outer timeout ends it (120 s:
+# TERM, then KILL 5 s later), and anything but exit 0 (missing, crashed, killed)
 # means play with the profile as it is. Its stdout goes to a file, so nothing
 # it leaves behind can hold bass-game up.
 gs_lines=""
 if [[ -n "$appid" && ! -f "$(_game_dir)/$appid.conf" ]] && bass_game_prompt_on &&
   gs_out="$(mktemp "${TMPDIR:-/tmp}/bass-game-start.XXXXXX" 2>/dev/null)"; then
-  if env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout -k 5 "${BASS_GAME_START_TIMEOUT:-60}" \
+  if env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout -k 5 "${BASS_GAME_START_TIMEOUT:-120}" \
     "${BASS_GAME_START:-/usr/bin/bass-game-start}" "$appid" </dev/null >"$gs_out" 3>&-; then
     gs_lines="$(head -c 4096 "$gs_out")"
   fi
@@ -97,15 +99,16 @@ else
 fi
 
 # The window's choices for this launch: only the keys it shows, each value
-# checked like a profile's; frame generation never for a competitive game.
+# checked like a profile's. Ban safety: frame generation only ever comes from
+# the saved profile, so FRAMEGEN=1 counts only when the profile just loaded
+# already turns it on (which also keeps it off for competitive games, whose
+# window never offers it); FRAMEGEN=0 may always turn it off.
 while IFS= read -r line; do
   [[ "$line" =~ ^(SURROUND|SOUND|MANGOHUD|FPS_CAP|ULTRAWIDE|FRAMEGEN)=(.*)$ ]] || continue
   k="${BASH_REMATCH[1]}"
   v="${BASH_REMATCH[2]}"
   _game_check "$k" "$v" 2>/dev/null || continue
-  if [[ "$k" == FRAMEGEN && "$v" == 1 ]] && bass_game_is_competitive "$appid"; then
-    continue
-  fi
+  [[ "$k" == FRAMEGEN && "$v" == 1 && "$G_FRAMEGEN" != 1 ]] && continue
   printf -v "G_$k" '%s' "$v"
 done <<<"$gs_lines"
 
