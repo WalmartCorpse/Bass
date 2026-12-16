@@ -137,7 +137,8 @@ class CleanReport:
 
 STARTUP_APPS = ("steam", "vesktop", "easyeffects", "goxlr")
 
-GAME_KEYS = ("args", "ultrawide", "mangohud", "boost", "framegen", "framegen_mult", "dlss", "fps_cap", "proton")
+GAME_KEYS = ("args", "ultrawide", "mangohud", "boost", "surround", "sound", "framegen", "framegen_mult", "dlss",
+             "fps_cap", "proton")
 
 
 @dataclass
@@ -160,6 +161,9 @@ class GameProfile:
     dlss: bool = False
     proton: str = ""
     fps_cap: str = "off"
+    surround: bool = True     # the Bass 7.1 (SURROUND=1)
+    sound: str = "auto"       # auto | competitive | full
+    competitive: bool = False  # on Bass's competitive list (what auto follows)
 
 
 @dataclass
@@ -364,7 +368,9 @@ class BassClient:
         on = lambda k: str(d.get(k, "0")) == "1"  # noqa: E731
         return GameProfile(str(appid), str(d.get("name", "")), str(d.get("args", "")), str(d.get("ultrawide", "off")),
                            on("mangohud"), on("boost"), on("framegen"), int(d.get("framegen_mult") or 2),
-                           on("dlss"), str(d.get("proton", "")), fps_cap=str(d.get("fps_cap") or "off"))
+                           on("dlss"), str(d.get("proton", "")), fps_cap=str(d.get("fps_cap") or "off"),
+                           surround=str(d.get("surround", "1")) != "0", sound=str(d.get("sound") or "auto"),
+                           competitive=d.get("competitive") is True)
 
     def set_game(self, appid: str, **values) -> None:
         if not str(appid).isdigit():

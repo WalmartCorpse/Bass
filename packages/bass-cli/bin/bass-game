@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # bass-game - Steam launch option wrapper: `bass-game %command%`.
 # Reads this game's Bass profile (bass game set <appid> ...; see lib/game.sh)
-# and starts the game with it. With no profile it adds NVAPI (DLSS and
-# Reflex support in Proton), turns frame generation off, turns Bass Boost on
-# while the game runs and (hear-better on) routes its sound, then runs the
-# game unchanged. Never touches game files or memory.
+# and starts the game with it. On a game's first start through Bass it first
+# shows the game-start window (sound and play options; see below). With no
+# profile it adds NVAPI (DLSS and Reflex support in Proton), turns frame
+# generation off, turns Bass Boost on while the game runs and (hear-better on)
+# routes its sound, then runs the game unchanged. Never touches game files or
+# memory.
 set -u
 
 BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
@@ -62,11 +64,50 @@ done
 bass_game_migrate # once per user: 1.3's Boost-on default for old profiles
 appid="${SteamAppId:-${SteamGameId:-}}"
 _game_valid_id "$appid" || appid=""
+
+# The game-start window (bass_cc.gamestart, /usr/bin/bass-game-start), on a
+# game's first start through Bass: no profile of the owner's yet (Bass's own
+# default profiles do not count) and GAME_PROMPT=on (`bass game prompt`). It
+# runs before the profile is read, so Remember (which writes the profile with
+# `bass game set`) counts for this very launch, and before the game-start
+# sound, which plays when the game really starts.
+# Contract: `bass-game-start <appid>` exits 0 to play and prints one KEY=VALUE
+# line per setting it shows: SURROUND SOUND MANGOHUD FPS_CAP ULTRAWIDE, and
+# FRAMEGEN for a game off the competitive list. Those apply to this launch on
+# top of the profile, whether or not Remember was ticked.
+# The window can never keep the game from starting: Steam's overlay and
+# runtime libraries are kept out of it, a hard outer timeout ends it (TERM,
+# then KILL 5 s later), and anything but exit 0 (missing, crashed, killed)
+# means play with the profile as it is. Its stdout goes to a file, so nothing
+# it leaves behind can hold bass-game up.
+gs_lines=""
+if [[ -n "$appid" && ! -f "$(_game_dir)/$appid.conf" ]] && bass_game_prompt_on &&
+  gs_out="$(mktemp "${TMPDIR:-/tmp}/bass-game-start.XXXXXX" 2>/dev/null)"; then
+  if env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout -k 5 "${BASS_GAME_START_TIMEOUT:-60}" \
+    "${BASS_GAME_START:-/usr/bin/bass-game-start}" "$appid" </dev/null >"$gs_out" 3>&-; then
+    gs_lines="$(head -c 4096 "$gs_out")"
+  fi
+  rm -f "$gs_out"
+fi
+
 if [[ -n "$appid" ]]; then
   bass_game_load "$appid"
 else
   bass_game_load 0
 fi
+
+# The window's choices for this launch: only the keys it shows, each value
+# checked like a profile's; frame generation never for a competitive game.
+while IFS= read -r line; do
+  [[ "$line" =~ ^(SURROUND|SOUND|MANGOHUD|FPS_CAP|ULTRAWIDE|FRAMEGEN)=(.*)$ ]] || continue
+  k="${BASH_REMATCH[1]}"
+  v="${BASH_REMATCH[2]}"
+  _game_check "$k" "$v" 2>/dev/null || continue
+  if [[ "$k" == FRAMEGEN && "$v" == 1 ]] && bass_game_is_competitive "$appid"; then
+    continue
+  fi
+  printf -v "G_$k" '%s' "$v"
+done <<<"$gs_lines"
 
 # NVAPI: Proton's NVIDIA layer, needed for DLSS and Reflex (not an injection).
 export PROTON_ENABLE_NVAPI=1

@@ -7,12 +7,16 @@ BASS_REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #   BASS_TEST_LOG  empty file in its own temp dir; stubs append one line per call
 #   BASS_LIB       absolute path to packages/bass-cli/lib
 #   PATH           tests/stubs (absolute) is placed first
+#   BASS_GAME_START  a path under BASS_ROOT (no game-start window unless faked)
 setup_bass_env() {
   BASS_ROOT="$(mktemp -d)"
   BASS_TEST_LOG="$(mktemp -d)/calls.log"
   : > "$BASS_TEST_LOG"
   BASS_LIB="$BASS_REPO_DIR/packages/bass-cli/lib"
   export BASS_ROOT BASS_TEST_LOG BASS_LIB
+  # bass-game's game-start window: never the installed one in a test; absent
+  # unless the test puts a fake there (game.bats fake_window)
+  export BASS_GAME_START="$BASS_ROOT/bin/bass-game-start"
   export PATH="$BASS_REPO_DIR/tests/stubs:$PATH"
 }
 

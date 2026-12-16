@@ -259,6 +259,9 @@ _game_show() {
       v="G_$k"
       out+="${out:+,}\"${k,,}\":$(jq -Rn --arg v "${!v}" '$v')"
     done
+    # competitive: on Bass's competitive list (what SOUND=auto follows; the
+    # game-start window never offers frame generation for such a game)
+    if bass_game_is_competitive "$id"; then out+=',"competitive":true'; else out+=',"competitive":false'; fi
     printf '{"appid":"%s",%s}\n' "$id" "$out"
   else
     echo "Game $id ${G_NAME:+($G_NAME)}"

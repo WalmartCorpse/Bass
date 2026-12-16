@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bass Game Start
+Comment=Sound and play options on a game's first start through Bass
+Exec=bass-game-start
+Icon=bass-game
+Terminal=false
+NoDisplay=true
+StartupWMClass=org.bass.gamestart

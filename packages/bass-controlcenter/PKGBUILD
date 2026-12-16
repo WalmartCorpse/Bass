@@ -18,4 +18,9 @@ package() {
   install -Dm755 "$src/bass-controlcenter" "$pkgdir/usr/bin/bass-controlcenter"
   install -Dm644 "$src/org.bass.controlcenter.desktop" \
     "$pkgdir/usr/share/applications/org.bass.controlcenter.desktop"
+  # The game-start window (run by bass-game; the hidden .desktop gives it the
+  # bass-game icon on Wayland).
+  install -Dm755 "$src/bass-game-start" "$pkgdir/usr/bin/bass-game-start"
+  install -Dm644 "$src/org.bass.gamestart.desktop" \
+    "$pkgdir/usr/share/applications/org.bass.gamestart.desktop"
 }

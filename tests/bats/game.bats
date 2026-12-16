@@ -703,3 +703,165 @@ pre13_profile() { # a profile as 1.2's `bass game set` wrote it: every key, BOOS
   run "$BASS" game show 570 --json
   echo "$output" | jq -e '.boost == "0"'
 }
+
+# ---- 1.3: the game-start window --------------------------------------------------
+
+# fake_window '<bash body>': a stand-in for /usr/bin/bass-game-start that logs
+# its call and whether Steam's libraries reached it, then runs the body.
+fake_window() {
+  cat >"$BASS_GAME_START" <<SH
+#!/usr/bin/env bash
+printf 'bass-game-start %s preload=%s libpath=%s\n' "\$*" "\${LD_PRELOAD-unset}" "\${LD_LIBRARY_PATH-unset}" >>"$BASS_TEST_LOG"
+$1
+SH
+  chmod +x "$BASS_GAME_START"
+}
+user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
+
+@test "game show --json says whether the game is on the competitive list" {
+  run "$BASS" game show 1422450 --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.competitive == true and .name == "Deadlock"'
+  run "$BASS" game show 292030 --json
+  echo "$output" | jq -e '.competitive == false'
+}
+
+@test "the game-start window opens on a game's first start through Bass, without Steam's libraries, before the game and its sound" {
+  export XDG_RUNTIME_DIR=/run/user/1000
+  BR="$BASS_REPO_DIR/packages/bass-branding"
+  install -Dm644 "$BR/sounds/Bass/stereo/bass-game-start.oga" "$BASS_ROOT/usr/share/sounds/Bass/stereo/bass-game-start.oga"
+  fake_window 'exit 0'
+  LD_PRELOAD=/steam/overlay.so LD_LIBRARY_PATH=/steam/runtime SteamAppId=570 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "bass-game-start 570 preload=unset libpath=unset"
+  wait_called "pw-play $BASS_ROOT/usr/share/sounds/Bass/stereo/bass-game-start.oga"
+  order="$(grep -E '^(bass-game-start|pw-play|bass boost on|fakegame)' "$BASS_TEST_LOG" | cut -d' ' -f1 | tr '\n' ' ')"
+  [[ "$order" == "bass-game-start "* ]] || { echo "$order" >&2; return 1; }
+  assert_called "fakegame -x"
+  # Bass's own default profile is not the owner's: the window opens for it too
+  : >"$BASS_TEST_LOG"
+  SteamAppId=1422450 run "$GAME" fakegame
+  assert_called "bass-game-start 1422450 preload=unset libpath=unset"
+}
+
+@test "no game-start window with a profile of the owner's, with GAME_PROMPT=off or without an app id" {
+  fake_window 'exit 0'
+  "$BASS" game set 570 mangohud=0
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  "$BASS" game prompt off
+  SteamAppId=292030 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  "$BASS" game prompt on
+  run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  SteamAppId=../1 run "$GAME" fakegame
+  if grep -q '^bass-game-start' "$BASS_TEST_LOG"; then cat "$BASS_TEST_LOG" >&2; return 1; fi
+  [ "$(grep -c '^fakegame' "$BASS_TEST_LOG")" -eq 4 ]
+}
+
+@test "the window's choices (KEY=VALUE on stdout) apply to this launch only" {
+  hear_on
+  fake_window 'printf "SURROUND=0\nSOUND=full\nMANGOHUD=1\nFPS_CAP=141\n"'
+  SteamAppId=730 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "mangohud fakegame -x"
+  grep -qx 'PULSE_SINK=bass_hear_game_stereo' "$BASS_ROOT/game-env"
+  grep -qx 'MANGOHUD_CONFIG=read_cfg,fps_limit=141' "$BASS_ROOT/game-env"
+  fake_window 'printf "SURROUND=1\nSOUND=full\nULTRAWIDE=center\n"'
+  SteamAppId=730 run "$GAME" fakegame -y
+  assert_called "gamescope -W 2560 -H 1080 -w 1920 -h 1080 -S fit -f -- fakegame -y"
+  ! user_profile 730
+  # nothing remembered: the next start asks again; without the window, the defaults
+  fake_window 'exit 0'
+  : >"$BASS_TEST_LOG"
+  SteamAppId=730 run "$GAME" fakegame -z
+  assert_called "bass-game-start 730 preload=unset libpath=unset"
+  grep -qx 'PULSE_SINK=bass_hear_game_comp' "$BASS_ROOT/game-env"
+  assert_called "fakegame -z"
+}
+
+@test "Remember: the window writes the profile with bass game set and this very launch reads it" {
+  fake_window "\"$BASS\" game set 570 mangohud=1 ultrawide=native >/dev/null"
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  assert_called "gamescope -W 2560 -H 1080 -w 2560 -h 1080 -f -- mangohud fakegame"
+  user_profile 570
+  # the window never shows again for that game
+  : >"$BASS_TEST_LOG"
+  SteamAppId=570 run "$GAME" fakegame
+  ! grep -q '^bass-game-start' "$BASS_TEST_LOG"
+}
+
+@test "the window cannot turn on frame generation for a competitive game, nor anything it does not show" {
+  fake_window 'printf "FRAMEGEN=1\nDLSS=1\nARGS=-evil\nBOOST=0\nULTRAWIDE=huge\nFPS_CAP=5\nNAME=x\nrm -rf /\n MANGOHUD=1\n"'
+  SteamAppId=730 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
+  ! grep -q 'DXVK_NVAPI_DRS\|MANGOHUD_CONFIG' "$BASS_ROOT/game-env"
+  ! grep -q '^gamescope\|^mangohud' "$BASS_TEST_LOG"
+  assert_called "bass boost on"
+  # a game off the competitive list: the frame generation switch counts
+  mkdir -p "$STEAM/steamapps/common/Lossless Scaling"
+  : >"$STEAM/steamapps/common/Lossless Scaling/Lossless.dll"
+  fake_window 'printf "FRAMEGEN=1\n"'
+  SteamAppId=292030 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -qx 'LSFGVK_ENV=1' "$BASS_ROOT/game-env"
+}
+
+@test "a failing, crashing or missing window starts the game with the profile defaults" {
+  hear_on
+  fake_window 'printf "MANGOHUD=1\nSURROUND=0\n"; exit 1'
+  SteamAppId=730 run "$GAME" fakegame -a
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -a"
+  grep -qx 'PULSE_SINK=bass_hear_game_comp' "$BASS_ROOT/game-env"
+  ! grep -q '^mangohud' "$BASS_TEST_LOG"
+  fake_window 'printf "MANGOHUD=1\n"; kill -SEGV $$'
+  SteamAppId=730 run "$GAME" fakegame -b
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -b"
+  ! grep -q '^mangohud' "$BASS_TEST_LOG"
+  rm "$BASS_GAME_START"
+  SteamAppId=730 run "$GAME" fakegame -c
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -c"
+  echo 'not a program' >"$BASS_GAME_START"
+  SteamAppId=730 run "$GAME" fakegame -d
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -d"
+}
+
+@test "a hung window can never keep the game from starting (hard outer timeout)" {
+  export BASS_GAME_START_TIMEOUT=1
+  # ignores SIGTERM, and leaves a child holding its stdout open
+  fake_window "sleep 30 2>/dev/null & echo \$! >\"$BASS_ROOT/child\"; trap '' TERM; echo MANGOHUD=1; while :; do sleep 0.1; done"
+  start=$SECONDS
+  SteamAppId=730 run "$GAME" fakegame -x
+  took=$((SECONDS - start))
+  kill "$(cat "$BASS_ROOT/child")" 2>/dev/null || true
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  ! grep -q '^mangohud' "$BASS_TEST_LOG"
+  [ "$took" -le 9 ] || { echo "took $took s" >&2; return 1; }
+}
+
+@test "bass-game runs the window under a 60 s outer timeout by default" {
+  grep -q 'BASS_GAME_START_TIMEOUT:-60' "$GAME"
+  grep -q 'env -u LD_PRELOAD -u LD_LIBRARY_PATH' "$GAME"
+}
+
+@test "the bass-game-start command ships with the Control Center and runs bass_cc.gamestart" {
+  CC="$BASS_REPO_DIR/packages/bass-controlcenter"
+  grep -q 'install -Dm755 "$src/bass-game-start" "$pkgdir/usr/bin/bass-game-start"' "$CC/PKGBUILD"
+  grep -q '"$pkgdir/usr/share/applications/org.bass.gamestart.desktop"' "$CC/PKGBUILD"
+  grep -qx 'Icon=bass-game' "$CC/org.bass.gamestart.desktop"
+  grep -qx 'NoDisplay=true' "$CC/org.bass.gamestart.desktop"
+  [ -x "$CC/bass-game-start" ]
+  # bad arguments: exit 2 at once, no window (bass-game then plays with the defaults)
+  run env PYTHONPATH="$CC/pysrc" QT_QPA_PLATFORM=offscreen python3 "$CC/bass-game-start"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *usage* ]]
+}
