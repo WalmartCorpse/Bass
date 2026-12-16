@@ -235,11 +235,25 @@ played() { wait_called "pw-play $BASS_ROOT$SYS/$1.oga"; }
   run play bass-boost-off
   [ "$output" = rc=0 ]
   sleep 0.3
-  ! grep -q '^pw-play\|^canberra' "$BASS_TEST_LOG"
+  if grep -q '^pw-play\|^canberra' "$BASS_TEST_LOG"; then echo "played something" >&2; return 1; fi
   # no player at all
   export XDG_RUNTIME_DIR=/run/user/1000
   run env PATH=/usr/bin:/bin bash -c 'command -v pw-play >/dev/null && exit 9; source "$1/common.sh"; source "$1/sound.sh"; bass_sound_play bass-voice-ok; echo rc=$?' _ "$BASS_LIB"
   [ "$status" -eq 9 ] || [ "$output" = rc=0 ]
+}
+
+@test "bass_sound_play gives the player at most 10 s (a stalled PipeWire cannot leave it behind)" {
+  export XDG_RUNTIME_DIR=/run/user/1000
+  mkdir -p "$BASS_ROOT/bin"
+  # timeout stand-in: logs how it was asked to run the player
+  printf '#!/usr/bin/env bash\nprintf "timeout %%s\\n" "$*" >>"%s"\n' "$BASS_TEST_LOG" >"$BASS_ROOT/bin/timeout"
+  chmod +x "$BASS_ROOT/bin/timeout"
+  ln -s "$BASS_REPO_DIR/tests/stubs/pw-play" "$BASS_ROOT/bin/canberra-gtk-play"
+  PATH="$BASS_ROOT/bin:$PATH" bash -c 'source "$1/common.sh"; source "$1/sound.sh"; bass_sound_play bass-voice-ok' _ "$BASS_LIB"
+  wait_called "timeout 10 pw-play $BASS_ROOT$SYS/bass-voice-ok.oga"
+  rm -f "$BASS_ROOT$SYS/bass-voice-ok.oga"
+  PATH="$BASS_ROOT/bin:$PATH" bash -c 'source "$1/common.sh"; source "$1/sound.sh"; bass_sound_play bass-voice-ok' _ "$BASS_LIB"
+  wait_called "timeout 10 canberra-gtk-play -i bass-voice-ok"
 }
 
 @test "bass_sound_play falls back to canberra-gtk-play when the Bass file is gone" {
@@ -307,6 +321,25 @@ played() { wait_called "pw-play $BASS_ROOT$SYS/$1.oga"; }
   true
 }
 
+@test "boost on while already on does nothing: no pkexec, no sound" {
+  export BASS_PKEXEC="$BASS_REPO_DIR/tests/stubs/pkexec-direct" XDG_RUNTIME_DIR=/run/user/1000
+  run "$BASS" boost on
+  [ "$status" -eq 0 ]
+  played bass-boost-on
+  # the gamemoderun stub exits at once: a live `sleep` stands in for the holder
+  local pf="$BASS_ROOT/run/user/1000/bass/boost-gamemode.pid"
+  sleep 300 3>&- &
+  echo $! >"$pf"
+  sleep 0.2
+  : >"$BASS_TEST_LOG"
+  run "$BASS" boost on
+  kill "$(cat "$pf")" 2>/dev/null
+  [ "$status" -eq 0 ]
+  [ "$output" = "Bass Boost: on" ]
+  sleep 0.3
+  if [ -s "$BASS_TEST_LOG" ]; then echo "second boost on did something:" >&2; cat "$BASS_TEST_LOG" >&2; return 1; fi
+}
+
 @test "a failed boost on plays nothing" {
   export BASS_PKEXEC="$BASS_REPO_DIR/tests/stubs/pkexec" XDG_RUNTIME_DIR=/run/user/1000
   echo "126 *" >"$FX/pkexec.rc"
@@ -334,7 +367,7 @@ played() { wait_called "pw-play $BASS_ROOT$SYS/$1.oga"; }
   WS_RC=1 BASS_OBS_WS="$BASS_ROOT/bin/ws" run "$BASS" obs replay save
   [ "$status" -eq 1 ]
   sleep 0.3
-  ! grep -q '^pw-play' "$BASS_TEST_LOG"
+  if grep -q '^pw-play' "$BASS_TEST_LOG"; then echo "played after a failed save" >&2; return 1; fi
   BASS_OBS_WS="$BASS_ROOT/bin/ws" run "$BASS" obs replay save
   [ "$status" -eq 0 ]
   played bass-replay-saved

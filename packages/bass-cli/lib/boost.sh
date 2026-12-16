@@ -175,7 +175,21 @@ _boost_kde_reload() {
   fi
 }
 
+# _boost_fully_on: Boost state is on AND this session's GameMode holder lives
+# (when GameMode is installed). /run/bass/boost survives a logout, the holder
+# does not; state without a holder is repaired by a full `boost on`.
+_boost_fully_on() {
+  bass_boost_is_on || return 1
+  command -v gamemoderun >/dev/null 2>&1 || return 0
+  _boost_holder_alive "$(_boost_rt)/boost-gamemode.pid"
+}
+
 _boost_on() {
+  # Already fully on: nothing to do, no pkexec, no sound (like Show Mode).
+  if _boost_fully_on; then
+    echo "Bass Boost: on"
+    return 0
+  fi
   # Privileged half first: if auth is refused nothing user-side is touched.
   bass_root boost-on || bass_die 1 "could not enable Bass Boost (privileged step failed)"
   _boost_pause_on

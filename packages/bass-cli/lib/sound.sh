@@ -78,7 +78,8 @@ _sound_file() {
 # or a missing file are a silent no-op. Steam's overlay preload and runtime
 # libraries and a game's sound routing (PULSE_SINK/PULSE_PROP from bass-game)
 # are kept away from the player. Not in Steam's or the caller's way: the player
-# runs detached, with no terminal output and no fd of the caller left open.
+# runs detached, with no terminal output and no fd of the caller left open,
+# and is killed after 10 s if PipeWire stalls (the longest sound is 2 s).
 bass_sound_play() {
   local ev="${1:-}" f
   [[ "${BASS_SOUND_QUIET:-}" == 1 ]] && return 0
@@ -86,9 +87,9 @@ bass_sound_play() {
   _sound_is_event "$ev" || return 0
   local -a clean=(env -u LD_PRELOAD -u LD_LIBRARY_PATH -u PULSE_SINK -u PULSE_PROP)
   if command -v pw-play >/dev/null 2>&1 && f="$(_sound_file "$ev")"; then
-    ("${clean[@]}" pw-play "$f" </dev/null >/dev/null 2>&1 3>&- &)
+    ("${clean[@]}" timeout 10 pw-play "$f" </dev/null >/dev/null 2>&1 3>&- &)
   elif command -v canberra-gtk-play >/dev/null 2>&1; then
-    ("${clean[@]}" canberra-gtk-play -i "$ev" </dev/null >/dev/null 2>&1 3>&- &)
+    ("${clean[@]}" timeout 10 canberra-gtk-play -i "$ev" </dev/null >/dev/null 2>&1 3>&- &)
   fi
   return 0
 }
