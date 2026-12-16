@@ -35,6 +35,9 @@ depends=(
   # audio + GoXLR (lsp-plugins-lv2: also the compressor and limiter in the
   # hear-better game sinks, bass audio hear on)
   'easyeffects' 'lsp-plugins-lv2' 'goxlr-utility' 'goxlr-utility-ui'
+  # Talk to Bass (bass voice): offline speech recognition (Vosk, Arch extra)
+  # and its small English model (packages/aur/bass-voice-model)
+  'python-vosk' 'bass-voice-model'
   # games / mods (CurseForge: official AppImage, see docs/INSTALL.md)
   'grimoire-bin'
   # snapshots, boot, security

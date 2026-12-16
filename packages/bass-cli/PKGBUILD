@@ -6,7 +6,7 @@ pkgdesc='Bass command-line tool, root helper and polkit policy'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
 license=('GPL-3.0-or-later')
-depends=('bash' 'polkit' 'jq' 'pacman-contrib' 'python' 'dmidecode' 'bubblewrap' 'sbctl' 'terminus-font' 'qrencode' 'kbd' 'gzip' 'coreutils' 'util-linux' 'btrfs-progs' 'arch-install-scripts' 'ethtool' 'restic' 'libsecret' 'libnotify' 'python-gobject' 'kde-cli-tools' 'systemd' 'procps-ng')
+depends=('bash' 'polkit' 'jq' 'pacman-contrib' 'python' 'dmidecode' 'bubblewrap' 'sbctl' 'terminus-font' 'qrencode' 'kbd' 'gzip' 'coreutils' 'util-linux' 'btrfs-progs' 'arch-install-scripts' 'ethtool' 'restic' 'libsecret' 'libnotify' 'python-gobject' 'kde-cli-tools' 'systemd' 'procps-ng' 'libpulse')
 install=bass-cli.install
 source=()
 
@@ -17,6 +17,7 @@ package() {
   install -Dm755 "$src/libexec/bass-steam-edit" "$pkgdir/usr/lib/bass/bass-steam-edit"
   install -Dm755 "$src/libexec/bass-obs-ws" "$pkgdir/usr/lib/bass/bass-obs-ws"
   install -Dm755 "$src/libexec/bass-display" "$pkgdir/usr/lib/bass/bass-display"
+  install -Dm755 "$src/libexec/bass-voice-recognise" "$pkgdir/usr/lib/bass/bass-voice-recognise"
   local f
   for f in "$src"/lib/*.sh; do
     install -Dm644 "$f" "$pkgdir/usr/lib/bass/$(basename "$f")"
@@ -45,6 +46,11 @@ package() {
   # shortcut, X-KDE-Shortcuts) and by the panel launcher (applications:).
   install -Dm644 "$src/kglobalaccel/org.bass.boost-toggle.desktop" "$pkgdir/usr/share/kglobalaccel/org.bass.boost-toggle.desktop"
   install -Dm644 "$src/kglobalaccel/org.bass.boost-toggle.desktop" "$pkgdir/usr/share/applications/org.bass.boost-toggle.desktop"
+  # Talk to Bass (Meta+Z runs `bass voice listen`): kglobalaccel/ only, never
+  # applications/, so the user override written by `bass voice off` really
+  # turns it off (kglobalacceld also loads every application with
+  # X-KDE-Shortcuts, whatever kglobalaccel/ says).
+  install -Dm644 "$src/kglobalaccel/org.bass.voice.desktop" "$pkgdir/usr/share/kglobalaccel/org.bass.voice.desktop"
   install -Dm644 "$src/systemd/80-bass.preset" \
     "$pkgdir/usr/lib/systemd/system-preset/80-bass.preset"
   install -Dm644 "$src/systemd/80-bass-user.preset" \

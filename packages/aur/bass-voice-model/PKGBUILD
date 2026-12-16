@@ -1,0 +1,26 @@
+# Maintainer: Bass <https://github.com/WalmartCorpse/bass>
+# Not an AUR mirror: Bass packages the Vosk project's small English model
+# itself, pinned by checksum, so `bass voice` works offline from the first
+# boot (bass-voice-recognise opens /usr/share/bass/voice/model by path and
+# never lets Vosk download a model). Kept with the third-party packages
+# because the content is upstream's, unchanged. The Vosk Python module is
+# python-vosk from Arch [extra].
+# Nothing here runs at boot or login: no install hook, no service.
+pkgname=bass-voice-model
+pkgver=0.15
+pkgrel=1
+pkgdesc='Offline English speech model for Bass voice control (Vosk vosk-model-small-en-us-0.15)'
+arch=('any')
+url='https://alphacephei.com/vosk/models'
+license=('Apache-2.0')
+options=('!strip')
+source=("vosk-model-small-en-us-${pkgver}.zip::https://alphacephei.com/vosk/models/vosk-model-small-en-us-${pkgver}.zip")
+sha256sums=('30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498')
+
+package() {
+  local m="$pkgdir/usr/share/bass/voice/model"
+  install -d "$pkgdir/usr/share/bass/voice"
+  cp -r --no-preserve=ownership "$srcdir/vosk-model-small-en-us-${pkgver}" "$m"
+  find "$m" -type d -exec chmod 755 {} +
+  find "$m" -type f -exec chmod 644 {} +
+}

@@ -40,3 +40,13 @@ until SIGTERM and does not run its wrapped command (used by the Show Mode tests)
 Its `.rc` fixture is checked before printing, so a failing `-j` prints nothing.
 
 `mangohud` logs its call, then runs the wrapped command (like `bwrap`).
+
+`parec` logs its call, writes its PID to `parec.pid` next to `$BASS_TEST_LOG`,
+prints the `parec` fixture (raw audio) if any, then stays alive like a real
+recording until killed (30 s at most).
+
+`steam -shutdown` takes the `steam` line out of the `pgrep.running` fixture
+(Steam exits): at once, after 0.5 s with a `steam.lingers` fixture, or never
+with `steam.stays`.
+
+`busctl` is the plain logging stub (with `.rc` rules).

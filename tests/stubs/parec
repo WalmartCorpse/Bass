@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Test stub for parec: logs "parec <args>" to $BASS_TEST_LOG, writes its PID to
+# parec.pid next to the log, prints the parec fixture (raw audio) if any, then,
+# like the real one, keeps recording (stays alive) until it is killed (30 s max).
+name="$(basename "$0")"
+args="${*}"
+printf '%s\n' "$name${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+[ -n "${BASS_TEST_LOG:-}" ] && echo $$ >"$(dirname "$BASS_TEST_LOG")/parec.pid"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+[ -f "$fxdir/$name" ] && cat "$fxdir/$name"
+exec sleep 30

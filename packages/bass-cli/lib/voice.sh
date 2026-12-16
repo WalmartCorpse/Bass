@@ -1,0 +1,420 @@
+#!/usr/bin/env bash
+# bass voice listen | shutdown | status [--json] | on | off - Talk to Bass.
+# shellcheck shell=bash
+#
+# Tap to talk: the global shortcut (Meta+Z, /usr/share/kglobalaccel/
+# org.bass.voice.desktop, read by Plasma's kglobalacceld) runs `bass voice
+# listen`. Nothing runs in the background: no service, no timer, no
+# autostart, no always-open microphone. Each tap:
+#   1. does nothing if voice control is off or another tap is still listening
+#      ($XDG_RUNTIME_DIR/bass/voice.lock);
+#   2. shows Plasma's OSD "Listening…" (bass-voice icon);
+#   3. mutes Vesktop's microphone streams (pactl set-source-output-mute <id> 1;
+#      application.name or application.process.binary "vesktop", any case), so
+#      Discord cannot hear the owner talk to Bass. Only streams that were not
+#      muted already, and only those are unmuted again: on every exit (trap
+#      EXIT/INT/TERM/HUP), and, if `listen` was killed outright, by the next
+#      tap ($XDG_RUNTIME_DIR/bass/voice.muted). A Vesktop stream that opens
+#      while Bass listens is muted too. If Vesktop's streams cannot be listed
+#      or muted, Bass does not listen;
+#   4. records 16 kHz mono from the GoXLR Chat Mic (the Headset source, as in
+#      the Bass GoXLR routing; the default source without a GoXLR) with parec;
+#      bass-voice-recognise stops after 0.8 s of silence once speech started,
+#      or at 5 s, and recognises offline with Vosk and the Bass grammar;
+#   5. on a command: the low bass ding (bass-voice-ok), then
+#        goodnight  "Bass, goodnight"       systemctl suspend
+#        shutdown   "Bass, kill frequency"  bass voice shutdown (below)
+#        cancel     "Bass, cancel"          stops a shutdown countdown
+#      on nothing: OSD "Didn't catch that", no ding. Bass never talks back.
+#
+# bass voice shutdown: refuses while grandMA3 runs (OSD + notification "Save
+# your show and close grandMA3 first"). Else the countdown window
+# (bass_cc.countdown: 10 s, always on top, not fullscreen; any key, a click,
+# Cancel or "Bass, cancel" stop it; a window that fails to show never shuts
+# down), then `steam -shutdown` (only if Steam runs; waits up to 20 s for it
+# to exit), then Plasma's own shutdown (org.kde.Shutdown.logoutAndShutdown,
+# which closes the other apps cleanly); systemctl poweroff only if Plasma's
+# shutdown cannot be reached. One countdown at a time.
+#
+# bass voice off|on: kglobalacceld (kglobalacceld master,
+# GlobalShortcutsRegistry::loadSettings) reads kglobalaccel/*.desktop from
+# ~/.local/share first, then /usr/share, and skips a file with NoDisplay=true.
+# `off` writes such a user copy of org.bass.voice.desktop (which hides the
+# system one at the next login) and drops the live shortcut now, the way
+# System Settings' Shortcuts page removes one (the component's cleanUp() over
+# D-Bus). `on` removes the copy and registers it again now, the way the
+# Shortcuts page adds an application (doRegister of a dummy action, then
+# unregister). The voice desktop file is deliberately not in applications/:
+# kglobalacceld also loads every application with X-KDE-Shortcuts, which no
+# override in kglobalaccel/ would stop. A key that is off does nothing anyway:
+# `listen` checks the override before it opens anything.
+#
+# Test hooks: BASS_VOICE_RECOGNISE (the recogniser), BASS_VOICE_COUNTDOWN (the
+# countdown command), BASS_VOICE_TIMEOUT (whole listen, s), BASS_VOICE_STEAM_WAIT
+# (s), BASS_VOICE_DING_WAIT (s before suspending, so the ding is heard).
+
+# shellcheck source=packages/bass-cli/lib/sound.sh
+. "${BASS_LIB:-/usr/lib/bass}/sound.sh" 2>/dev/null || bass_sound_play() { :; }
+# shellcheck source=packages/bass-cli/lib/ma3.sh
+. "${BASS_LIB:-/usr/lib/bass}/ma3.sh"
+
+_VOICE_DESKTOP=org.bass.voice.desktop
+_VOICE_ICON=bass-voice
+_VOICE_GOXLR_MIC=alsa_input.usb-TC-Helicon_GoXLRMini-00.HiFi__Headset__source
+_VOICE_MODEL=/usr/share/bass/voice/model
+
+_voice_rt() { bass_path "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bass"; }
+
+_voice_override() {
+  bass_path "${XDG_DATA_HOME:-$HOME/.local/share}/kglobalaccel/$_VOICE_DESKTOP"
+}
+
+# _voice_enabled: exit 1 if `bass voice off` turned it off (a Bass override
+# with NoDisplay=true; a desktop file of the owner's own does not count).
+_voice_enabled() {
+  local f
+  f="$(_voice_override)"
+  ! { [[ -f "$f" ]] && grep -qx 'NoDisplay=true' "$f"; }
+}
+
+_voice_key() {
+  local k="" f
+  k="$(kreadconfig6 --file kglobalshortcutsrc --group services --group "$_VOICE_DESKTOP" --key _launch 2>/dev/null)"
+  if [[ -z "$k" ]]; then
+    for f in "$(_voice_override)" "$(bass_path "/usr/share/kglobalaccel/$_VOICE_DESKTOP")"; do
+      [[ -f "$f" ]] || continue
+      k="$(sed -n 's/^X-KDE-Shortcuts=//p' "$f" | head -n1)"
+      break
+    done
+  fi
+  printf '%s\n' "${k:-none}"
+}
+
+_voice_osd() { bass_osd "$_VOICE_ICON" "$1"; }
+
+_voice_notify() {
+  command -v notify-send >/dev/null 2>&1 || return 0
+  env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 10 notify-send --app-name=Bass --icon=bass-voice "$1" "$2" \
+    </dev/null >/dev/null 2>&1 || true
+}
+
+# _voice_busctl <args>: kglobalacceld over the session bus; never fails.
+_voice_busctl() {
+  command -v busctl >/dev/null 2>&1 || return 0
+  timeout 5 busctl --user call org.kde.kglobalaccel "$@" </dev/null >/dev/null 2>&1 || true
+}
+
+# ---- Vesktop's microphone ------------------------------------------------------
+
+# _voice_vesktop_ids: the index of every Vesktop capture stream that is not
+# muted. Exit 1 if the streams could not be listed.
+_voice_vesktop_ids() {
+  local json
+  json="$(pactl -f json list source-outputs 2>/dev/null)" || return 1
+  jq -r '.[]
+    | select([.properties["application.name"], .properties["application.process.binary"]]
+             | map((. // "") | ascii_downcase) | any(. == "vesktop"))
+    | select(.mute != true) | .index' <<<"$json"
+}
+
+# _voice_mute_vesktop: mute Vesktop's unmuted capture streams, recording each
+# in voice.muted first (so it is unmuted even if this process is killed).
+# Exit 1 if a stream could not be listed or muted.
+_voice_mute_vesktop() {
+  local rt ids id
+  rt="$(_voice_rt)"
+  ids="$(_voice_vesktop_ids)" || return 1
+  for id in $ids; do
+    [[ "$id" =~ ^[0-9]+$ ]] || continue
+    grep -qx "$id" "$rt/voice.muted" 2>/dev/null && continue
+    echo "$id" >>"$rt/voice.muted" || return 1
+    pactl set-source-output-mute "$id" 1 >/dev/null 2>&1 || return 1
+  done
+  return 0
+}
+
+# _voice_unmute: unmute what Bass muted (a stream that has gone is fine).
+_voice_unmute() {
+  local rt id
+  rt="$(_voice_rt)"
+  [[ -f "$rt/voice.muted" ]] || return 0
+  while IFS= read -r id; do
+    [[ "$id" =~ ^[0-9]+$ ]] && pactl set-source-output-mute "$id" 0 >/dev/null 2>&1
+  done <"$rt/voice.muted"
+  rm -f "$rt/voice.muted"
+}
+
+# ---- listen ----------------------------------------------------------------------
+
+_voice_source() {
+  if pactl list short sources 2>/dev/null | cut -f2 | grep -qxF "$_VOICE_GOXLR_MIC"; then
+    printf '%s\n' "$_VOICE_GOXLR_MIC"
+  else
+    printf '%s\n' "@DEFAULT_SOURCE@"
+  fi
+}
+
+_VOICE_PAREC=""
+_VOICE_RECOG=""
+_VOICE_TMP=""
+
+# _voice_stop: end the recording and recognition, unmute Vesktop. Idempotent;
+# runs on every way out of listen.
+_voice_stop() {
+  local p
+  for p in "$_VOICE_PAREC" "$_VOICE_RECOG"; do
+    [[ -n "$p" ]] && kill "$p" 2>/dev/null
+  done
+  _VOICE_PAREC=""
+  _VOICE_RECOG=""
+  _voice_unmute
+  [[ -n "$_VOICE_TMP" ]] && rm -rf "$_VOICE_TMP"
+  _VOICE_TMP=""
+}
+
+# milliseconds (EPOCHREALTIME's decimal mark follows the locale)
+_voice_now_ms() { local t="${EPOCHREALTIME//[.,]/}"; printf '%s\n' "$((10#${t:0:-3}))"; }
+
+_voice_listen() {
+  local rt lockfd="" src rc=0 cmd="" t0 limit
+  _voice_enabled || return 0
+  rt="$(_voice_rt)"
+  mkdir -p "$rt" || return 1
+  exec {lockfd}>"$rt/voice.lock" || return 1
+  flock -n "$lockfd" || return 0
+
+  trap '_voice_stop' EXIT
+  trap '_voice_stop; exit 130' INT
+  trap '_voice_stop; exit 143' TERM
+  trap '_voice_stop; exit 129' HUP
+  _voice_unmute # left muted by a listen that was killed outright
+
+  _voice_osd "Listening…"
+  if ! _voice_mute_vesktop; then
+    _voice_stop
+    _voice_osd "Couldn't mute Discord, not listening"
+    echo "bass voice: could not mute Vesktop's microphone; not listening" >&2
+    return 1
+  fi
+
+  src="$(_voice_source)"
+  if ! _VOICE_TMP="$(mktemp -d "$rt/listen.XXXXXX")" || ! mkfifo "$_VOICE_TMP/pcm"; then
+    _voice_stop
+    return 1
+  fi
+  parec --device="$src" --rate=16000 --channels=1 --format=s16le --raw --latency-msec=100 \
+    --client-name=Bass --stream-name="Bass voice" >"$_VOICE_TMP/pcm" 2>/dev/null {lockfd}>&- &
+  _VOICE_PAREC=$!
+  "${BASS_VOICE_RECOGNISE:-/usr/lib/bass/bass-voice-recognise}" <"$_VOICE_TMP/pcm" >"$_VOICE_TMP/out" {lockfd}>&- &
+  _VOICE_RECOG=$!
+
+  # Wait for the recogniser (it stops listening at 5 s of audio); keep Discord
+  # muted for streams that open meanwhile. A hard limit covers a stuck one.
+  t0="$(_voice_now_ms)"
+  limit=$((${BASS_VOICE_TIMEOUT:-10} * 1000))
+  while kill -0 "$_VOICE_RECOG" 2>/dev/null; do
+    if (($(_voice_now_ms) - t0 > limit)); then
+      rc=124
+      break
+    fi
+    sleep 0.2
+    _voice_mute_vesktop || true
+  done
+  if ((rc == 0)); then
+    wait "$_VOICE_RECOG" || rc=$?
+    cmd="$(head -n1 "$_VOICE_TMP/out" 2>/dev/null)"
+  fi
+  _voice_stop
+  trap - EXIT INT TERM HUP
+  # Done listening: let another tap in (e.g. "Bass, cancel" during the countdown).
+  exec {lockfd}>&-
+
+  if ((rc == 3)); then
+    _voice_osd "Voice control isn't set up (bass-voice-model, python-vosk)"
+    echo "bass voice: the voice model or Vosk is missing (packages bass-voice-model, python-vosk)" >&2
+    return 3
+  elif ((rc != 0)); then
+    _voice_osd "Bass couldn't listen"
+    echo "bass voice: the recogniser failed (exit $rc)" >&2
+    return 1
+  fi
+
+  case "$cmd" in
+    goodnight)
+      echo "Heard: Bass, goodnight"
+      bass_sound_play bass-voice-ok
+      sleep "${BASS_VOICE_DING_WAIT:-0.8}"
+      systemctl suspend
+      ;;
+    shutdown)
+      echo "Heard: Bass, kill frequency"
+      bass_sound_play bass-voice-ok
+      _voice_shutdown
+      ;;
+    cancel)
+      echo "Heard: Bass, cancel"
+      bass_sound_play bass-voice-ok
+      : >"$rt/voice.cancel"
+      ;;
+    *)
+      _voice_osd "Didn't catch that"
+      ;;
+  esac
+}
+
+# ---- shutdown ----------------------------------------------------------------------
+
+_voice_steam_running() { pgrep -u "$(id -u)" -x steam >/dev/null 2>&1; }
+
+_voice_ma3_refuse() {
+  _voice_osd "Save your show and close grandMA3 first"
+  _voice_notify "grandMA3 is open" "Save your show and close grandMA3 first"
+  echo "bass voice: grandMA3 is open; not shutting down. Save your show and close grandMA3 first." >&2
+}
+
+_voice_cancelled() {
+  rm -f "$1"
+  echo "Shutdown cancelled."
+}
+
+_voice_shutdown() {
+  local rt lockfd="" cancel rc=0 i wait_s
+  local -a countdown
+  rt="$(_voice_rt)"
+  mkdir -p "$rt" || return 1
+  exec {lockfd}>"$rt/voice-shutdown.lock" || return 1
+  flock -n "$lockfd" || return 0 # a countdown is already up
+  if bass_ma3_running; then
+    _voice_ma3_refuse
+    return 1
+  fi
+
+  cancel="$rt/voice.cancel"
+  rm -f "$cancel" # a "Bass, cancel" from before this countdown
+  if [[ -n "${BASS_VOICE_COUNTDOWN:-}" ]]; then
+    countdown=("$BASS_VOICE_COUNTDOWN")
+  else
+    countdown=(python3 -m bass_cc.countdown)
+  fi
+  # Exit 0 only when the 10 s ran out; a key, a click, Cancel, "Bass, cancel",
+  # a window that cannot show or hangs: no shutdown. XDG_ACTIVATION_TOKEN (from
+  # kglobalaccel's launch) is passed on, so the window may take the focus.
+  env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 60 "${countdown[@]}" --seconds 10 --cancel-file "$cancel" \
+    </dev/null {lockfd}>&- || rc=$?
+  if ((rc != 0)) || [[ -e "$cancel" ]]; then
+    _voice_cancelled "$cancel"
+    return 0
+  fi
+  if bass_ma3_running; then # opened during the countdown
+    _voice_ma3_refuse
+    return 1
+  fi
+
+  # Steam first, so it closes its games and saves its state itself.
+  if _voice_steam_running; then
+    echo "Closing Steam…"
+    timeout 10 steam -shutdown </dev/null >/dev/null 2>&1 {lockfd}>&-
+    wait_s="${BASS_VOICE_STEAM_WAIT:-20}"
+    for ((i = 0; i < wait_s * 2; i++)); do
+      _voice_steam_running || break
+      [[ -e "$cancel" ]] && break
+      sleep 0.5
+    done
+  fi
+  if [[ -e "$cancel" ]]; then
+    _voice_cancelled "$cancel"
+    return 0
+  fi
+  echo "Shutting down."
+  env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 10 qdbus6 org.kde.Shutdown /Shutdown \
+    org.kde.Shutdown.logoutAndShutdown </dev/null >/dev/null 2>&1 || systemctl poweroff
+}
+
+# ---- status / on / off ---------------------------------------------------------------
+
+_voice_model_ok() {
+  local m
+  m="$(bass_path "$_VOICE_MODEL")"
+  [[ -f "$m/am/final.mdl" && -f "$m/conf/model.conf" ]]
+}
+
+_voice_vosk_ok() {
+  python3 -I -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("vosk") is None)' 2>/dev/null
+}
+
+_voice_listening() {
+  local f
+  f="$(_voice_rt)/voice.lock"
+  [[ -e "$f" ]] || return 1
+  ! flock -n "$f" true 2>/dev/null
+}
+
+_voice_status() {
+  local json="$1" en=false key model=false vosk=false listening=false
+  _voice_enabled && en=true
+  key="$(_voice_key)"
+  _voice_model_ok && model=true
+  _voice_vosk_ok && vosk=true
+  _voice_listening && listening=true
+  if ((json)); then
+    bass_json enabled "$en" key:str "$key" model "$model" vosk "$vosk" listening "$listening"
+    return 0
+  fi
+  if [[ "$en" == true ]]; then
+    echo "Voice control: on ($key)"
+  else
+    echo "Voice control: off"
+  fi
+  echo "Voice model: $([[ "$model" == true ]] && echo installed || echo "missing (package bass-voice-model)")"
+  echo "Vosk: $([[ "$vosk" == true ]] && echo installed || echo "missing (package python-vosk)")"
+}
+
+_voice_off() {
+  local f
+  f="$(_voice_override)"
+  mkdir -p "${f%/*}" || bass_die 1 "cannot create ${f%/*}"
+  cat >"$f" <<'EOF' || bass_die 1 "cannot write $f"
+# Bass: voice control is off (bass voice off). `bass voice on` removes this
+# file. kglobalacceld reads this copy instead of
+# /usr/share/kglobalaccel/org.bass.voice.desktop and skips it (NoDisplay).
+[Desktop Entry]
+Type=Application
+Name=Talk to Bass
+Exec=bass voice listen
+Icon=bass-voice
+NoDisplay=true
+X-KDE-Shortcuts=
+EOF
+  _voice_busctl /component/org_bass_voice_desktop org.kde.kglobalaccel.Component cleanUp
+  echo "Voice control: off"
+}
+
+_voice_on() {
+  if ! _voice_enabled; then
+    rm -f "$(_voice_override)" || bass_die 1 "cannot remove $(_voice_override)"
+  fi
+  _voice_busctl /kglobalaccel org.kde.KGlobalAccel doRegister as 4 "$_VOICE_DESKTOP" "" "Talk to Bass" ""
+  _voice_busctl /kglobalaccel org.kde.KGlobalAccel unregister ss "$_VOICE_DESKTOP" ""
+  echo "Voice control: on ($(_voice_key))"
+}
+
+bass_voice_main() {
+  local action="" json=0 a
+  for a in "$@"; do
+    case "$a" in
+      --json) json=1 ;;
+      *) [[ -z "$action" ]] && action="$a" ;;
+    esac
+  done
+  case "$action" in
+    listen) _voice_listen ;;
+    shutdown) _voice_shutdown ;;
+    status) _voice_status "$json" ;;
+    on) _voice_on ;;
+    off) _voice_off ;;
+    *)
+      echo "Usage: bass voice listen | shutdown | status [--json] | on | off" >&2
+      return 2
+      ;;
+  esac
+}

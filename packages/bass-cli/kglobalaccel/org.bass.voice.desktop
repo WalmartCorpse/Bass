@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Talk to Bass
+GenericName=Voice control
+Comment=Tap, then say "Bass, goodnight" or "Bass, kill frequency"
+Exec=bass voice listen
+Icon=bass-voice
+Terminal=false
+StartupNotify=false
+X-KDE-Shortcuts=Meta+Z

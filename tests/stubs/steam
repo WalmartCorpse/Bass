@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Test stub for steam: logs "steam <args>" to $BASS_TEST_LOG. `steam -shutdown`
+# makes Steam exit: the "steam" line leaves the pgrep.running fixture (so the
+# pgrep stub no longer finds it) at once, after 0.5 s with the steam.lingers
+# fixture, or never with steam.stays.
+name="$(basename "$0")"
+args="${*}"
+printf '%s\n' "$name${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+if [ "$args" = "-shutdown" ] && [ -f "$fxdir/pgrep.running" ] && [ ! -f "$fxdir/steam.stays" ]; then
+  if [ -f "$fxdir/steam.lingers" ]; then
+    (sleep 0.5; sed -i '/^steam$/d' "$fxdir/pgrep.running") </dev/null >/dev/null 2>&1 &
+  else
+    sed -i '/^steam$/d' "$fxdir/pgrep.running"
+  fi
+fi
+exit 0

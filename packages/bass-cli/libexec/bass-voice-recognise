@@ -1,0 +1,166 @@
+#!/usr/bin/python3
+"""bass-voice-recognise: hear one Bass voice command (run by `bass voice listen`).
+
+stdin   raw audio from parec: 16 kHz, mono, signed 16-bit little endian.
+        Read until 0.8 s of silence once speech has started, or 5 s at most;
+        then stdin is closed, so parec stops and the mic is let go.
+stdout  one word: goodnight | shutdown | cancel | none
+exit    0 a word was printed; 3 Vosk (python-vosk) or the model
+        (bass-voice-model) is missing, checked before listening; 1 any other
+        failure (nothing printed); 2 bad arguments.
+
+Offline only: the model is the installed one ($BASS_VOICE_MODEL, default
+/usr/share/bass/voice/model), opened by path; Vosk is never asked for a model
+by name or language (that would download one). The recogniser only knows the
+Bass grammar, and only a transcript that is exactly one command phrase is a
+command: anything else, "[unk]" included, is none.
+
+--map TEXT  print the command for a transcript (no audio, no Vosk).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import math
+import os
+import sys
+import threading
+from array import array
+from typing import BinaryIO, TextIO
+
+GRAMMAR = ["bass goodnight", "bass kill frequency", "bass cancel", "[unk]"]
+COMMANDS = {"bass goodnight": "goodnight", "bass kill frequency": "shutdown", "bass cancel": "cancel"}
+
+RATE = 16000                 # Hz, mono, s16le
+CHUNK_S = 0.05               # analysed in 50 ms pieces
+CHUNK = int(RATE * CHUNK_S) * 2
+MAX_S = 5.0                  # never listen longer than this per tap
+SILENCE_END_S = 0.8          # quiet this long after speech = done
+SPEECH_MIN_S = 0.2           # loud this long (in a row) = speech; a key click is not
+SPEECH_DBFS = -40.0          # a piece this loud (RMS) is speech ...
+SILENCE_DBFS = -45.0         # ... and once talking, below this is silence
+MODEL = "/usr/share/bass/voice/model"
+
+
+def command_for(transcript: str) -> str:
+    """The command for a Vosk transcript: goodnight | shutdown | cancel | none."""
+    return COMMANDS.get(" ".join(transcript.lower().split()), "none")
+
+
+def rms_dbfs(chunk: bytes) -> float:
+    """RMS level of s16le audio in dBFS (-inf for digital silence)."""
+    a = array("h")
+    a.frombytes(chunk[: len(chunk) // 2 * 2])
+    if sys.byteorder == "big":
+        a.byteswap()
+    if not a:
+        return -math.inf
+    ms = sum(s * s for s in a) / len(a)
+    return 10 * math.log10(ms / 32768.0 ** 2) if ms else -math.inf
+
+
+def capture(stream: BinaryIO) -> tuple[bytes, str]:
+    """Read speech from stream. Returns (audio, why): why is "silence" (0.8 s
+    quiet after speech), "limit" (5 s) or "eof" (the recording ended)."""
+    audio = bytearray()
+    max_bytes = int(RATE * MAX_S) * 2
+    need_loud = round(SPEECH_MIN_S / CHUNK_S)
+    need_quiet = round(SILENCE_END_S / CHUNK_S)
+    loud = quiet = 0
+    talking = False
+    while len(audio) < max_bytes:
+        chunk = stream.read(min(CHUNK, max_bytes - len(audio)))
+        if not chunk:
+            return bytes(audio), "eof"
+        audio += chunk
+        level = rms_dbfs(chunk)
+        if not talking:
+            loud = loud + 1 if level >= SPEECH_DBFS else 0
+            talking = loud >= need_loud
+        else:
+            quiet = quiet + 1 if level < SILENCE_DBFS else 0
+            if quiet >= need_quiet:
+                return bytes(audio), "silence"
+    return bytes(audio), "limit"
+
+
+def model_path() -> str:
+    return os.environ.get("BASS_VOICE_MODEL", MODEL)
+
+
+def ready() -> str | None:
+    """None if Vosk and the model are installed, else what is missing."""
+    m = model_path()
+    if not (os.path.isfile(os.path.join(m, "am", "final.mdl")) and os.path.isfile(os.path.join(m, "conf", "model.conf"))):
+        return f"no voice model in {m} (package bass-voice-model)"
+    loaded = sys.modules.get("vosk", False)  # already imported (or blocked: None)
+    if loaded is None or (loaded is False and importlib.util.find_spec("vosk") is None):
+        return "Vosk is not installed (package python-vosk)"
+    return None
+
+
+class ModelLoader(threading.Thread):
+    """Loads Vosk and the model while the owner talks (the only Vosk import)."""
+
+    def __init__(self, path: str):
+        super().__init__(daemon=True)
+        self.path = path
+        self.vosk = self.model = self.error = None
+
+    def run(self):
+        try:
+            import vosk
+            vosk.SetLogLevel(-1)
+            self.model = vosk.Model(model_path=self.path)
+            self.vosk = vosk
+        except BaseException as e:  # reported by recognise()
+            self.error = e
+
+
+def recognise(audio: bytes, loader: ModelLoader) -> str:
+    """The Vosk transcript of audio, limited to GRAMMAR."""
+    loader.join()
+    if loader.error is not None or loader.model is None:
+        raise RuntimeError(f"could not load the voice model: {loader.error}")
+    find = getattr(loader.model, "vosk_model_find_word", None) or getattr(loader.model, "find_word", None)
+    if find is not None:
+        for word in sorted({w for p in GRAMMAR for w in p.split() if w != "[unk]"}):
+            if find(word) < 0:
+                print(f"bass-voice-recognise: the model does not know the word '{word}'", file=sys.stderr)
+    rec = loader.vosk.KaldiRecognizer(loader.model, RATE, json.dumps(GRAMMAR))
+    rec.AcceptWaveform(audio)
+    return json.loads(rec.FinalResult()).get("text", "")
+
+
+def main(argv: list[str] | None = None, stdin: BinaryIO | None = None, stdout: TextIO | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    stdout = stdout or sys.stdout
+    if len(argv) == 2 and argv[0] == "--map":
+        stdout.write(command_for(argv[1]) + "\n")
+        return 0
+    if argv:
+        print("usage: bass-voice-recognise [--map TEXT]  (run by bass voice listen)", file=sys.stderr)
+        return 2
+    missing = ready()
+    if missing:
+        print(f"bass-voice-recognise: {missing}", file=sys.stderr)
+        return 3
+    stream = stdin if stdin is not None else sys.stdin.buffer
+    loader = ModelLoader(model_path())
+    loader.start()
+    try:
+        audio, _why = capture(stream)
+        if stdin is None:
+            sys.stdin.close()  # parec gets EPIPE and stops: the mic is free
+        text = recognise(audio, loader)
+    except Exception as e:
+        print(f"bass-voice-recognise: {e}", file=sys.stderr)
+        return 1
+    stdout.write(command_for(text) + "\n")
+    stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

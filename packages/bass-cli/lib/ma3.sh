@@ -118,6 +118,39 @@ _ma3_find_exe() {
   return 1
 }
 
+# bass_ma3_running: exit 0 if grandMA3 is running (used by `bass voice
+# shutdown`, which must never shut down over an unsaved show). Wine names each
+# Windows process after its .exe (the /proc comm, 15 characters at most), so
+# this looks for the program installed in the MA3 prefix (ma3.state exe=, else
+# what _ma3_find_exe finds there) and for the default grandMA3.exe, whichever
+# prefix it runs from (an MA3 started outside Bass counts too). It also sees MA3
+# inside the bubblewrap sandbox: that only has its own PID namespace, and the
+# host still lists the process. In case a Wine build leaves the name at its
+# loader's, the command line (which Wine sets to the Windows path of the .exe)
+# is checked too, ignoring case as Windows does.
+bass_ma3_running() {
+  local rel exe n uid re c i
+  local -a names=(grandMA3.exe)
+  rel="$(_ma3_state_get exe)"
+  if [[ -z "$rel" ]]; then
+    exe="$(WINEPREFIX="$(bass_path "$(_ma3_prefix)")" _ma3_find_exe 2>/dev/null)" && rel="$exe"
+  fi
+  [[ -n "$rel" && "${rel##*/}" != grandMA3.exe ]] && names+=("${rel##*/}")
+  uid="$(id -u)"
+  for n in "${names[@]}"; do
+    pgrep -u "$uid" -x "${n:0:15}" >/dev/null 2>&1 && return 0
+    # the name as a literal in an extended regex (each non-alphanumeric
+    # character in [ ], ^ escaped), after a \ or / or at the start
+    re=""
+    for ((i = 0; i < ${#n}; i++)); do
+      c="${n:i:1}"
+      if [[ "$c" == [[:alnum:]] ]]; then re+="$c"; elif [[ "$c" == "^" ]]; then re+='\^'; else re+="[$c]"; fi
+    done
+    pgrep -u "$uid" -i -f "(^|/|\\\\)$re( |\$)" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
 _ma3_installed() {
   local exe
   exe="$(_ma3_state_get exe)"
