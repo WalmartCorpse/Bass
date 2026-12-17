@@ -10,6 +10,14 @@ ULTRAWIDE = [("Off (game decides)", "off"), ("16:9 in the middle", "center"),
              ("Stretch 16:9 to 21:9", "stretch"), ("Force 2560x1080", "native")]
 
 
+# SOUND: auto follows Bass's competitive list (item 0's text says which it
+# picks for the game shown). Only the 7.1 has the tuning: off when 7.1 is off.
+SOUND = [("Automatic", "auto"), ("Competitive: footsteps and callouts clearer", "competitive"),
+         ("Full: the whole mix", "full")]
+AUTO_COMP = "Automatic (competitive: this game is on Bass's list)"
+AUTO_FULL = "Automatic (full sound)"
+
+
 FPS_CAP = [("Off", "off"), ("Auto: refresh rate - 3 (smoothest with adaptive sync)", "auto"),
            ("60", "60"), ("120", "120"), ("141", "141"), ("165", "165")]
 
@@ -35,6 +43,11 @@ class GamesPage(Page):
         self.ultrawide = QComboBox()
         for label, v in ULTRAWIDE:
             self.ultrawide.addItem(label, v)
+        self.surround = QCheckBox("7.1 surround (off = stereo)")
+        self.sound = QComboBox()
+        for label, v in SOUND:
+            self.sound.addItem(label, v)
+        self.surround.toggled.connect(self.sound.setEnabled)
         self.boost = QCheckBox("Bass Boost while this game runs")
         self.mangohud = QCheckBox("FPS overlay (MangoHud; Shift+F2 logs for the stutter report)")
         self.framegen = QCheckBox("Frame generation (needs Lossless Scaling; single-player only)")
@@ -49,6 +62,8 @@ class GamesPage(Page):
         self.proton.setPlaceholderText("Steam default (e.g. GE-Proton11-18)")
         form.addRow("Launch options", self.args)
         form.addRow("Ultrawide", self.ultrawide)
+        form.addRow(self.surround)
+        form.addRow("Sound", self.sound)
         form.addRow(self.boost)
         form.addRow(self.mangohud)
         form.addRow(self.framegen)
@@ -66,7 +81,18 @@ class GamesPage(Page):
         form.addRow(self.add_btn)
         row.addWidget(form_w, 1)
         self.lay.addLayout(row)
+        # Every game at once, and the game-start window (bass.conf GAME_PROMPT).
+        all_row = QHBoxLayout()
+        self.add_all_btn = QPushButton("Put every game through Bass")
+        self.through = QLabel("")
+        all_row.addWidget(self.add_all_btn)
+        all_row.addWidget(self.through, 1)
+        self.lay.addLayout(all_row)
+        self.prompt = QCheckBox("Game-start window: the first time a game starts, ask about its sound and play options")
+        self.lay.addWidget(self.prompt)
         self.lay.addWidget(self.status)
+        self.add_all_btn.clicked.connect(self.add_all)
+        self.prompt.clicked.connect(self.set_prompt)
         self.list.currentItemChanged.connect(self._pick)
         self.save_btn.setEnabled(False)
         self.add_btn.setEnabled(False)
@@ -74,21 +100,52 @@ class GamesPage(Page):
         self.add_btn.clicked.connect(self.add)
 
     def refresh(self):
-        def done(games, err):
-            if err or games is None:
+        def done(res, err):
+            if err or res is None:
                 self.say(f"Could not list games: {err}")
                 return
+            games, prompt = res
+            self.prompt.blockSignals(True)
+            self.prompt.setChecked(prompt)
+            self.prompt.blockSignals(False)
             self.list.clear()
             for g in games:
                 it = QListWidgetItem(("* " if g.profile else "") + (g.name or g.appid))
                 it.setData(256, g.appid)
                 self.list.addItem(it)
+            n = sum(1 for g in games if not g.through_bass)
             if not games:
+                self.through.setText("")
                 self.say("No Steam games installed yet.")
-        call_async(self.client.games, done, self)
+            elif n == 0:
+                self.through.setText("Every game starts through Bass.")
+            else:
+                self.through.setText(f"{n} game{'s' if n > 1 else ''} {'do' if n > 1 else 'does'}n't start through "
+                                     "Bass yet (Steam must be closed).")
+        call_async(lambda: (self.client.games(), self.client.game_prompt()), done, self)
+
+    def add_all(self):
+        self.add_all_btn.setEnabled(False)
+        self.say("Adding...")
+
+        def done(summary, err):
+            self.add_all_btn.setEnabled(True)
+            if err:
+                self.say(f"That did not work: {err}. Quit Steam (Steam > Exit) and try again.")
+            else:
+                self.say(str(summary))
+            self.refresh()
+        call_async(self.client.game_add_all, done, self)
+
+    def set_prompt(self, on: bool):
+        def done(_r, err):
+            self.say(f"That did not work: {err}" if err else
+                     "The game-start window is " + ("on." if on else "off: games start with their settings."))
+            self.refresh()
+        call_async(lambda: self.client.set_game_prompt(on), done, self)
 
     def _reset_form(self):
-        """Bass defaults (everything off), so nothing from the previous game
+        """Bass defaults (7.1 on, everything else off), so nothing from the previous game
         can be saved into this one."""
         self.args.clear()
         self.ultrawide.setCurrentIndex(0)
@@ -97,6 +154,9 @@ class GamesPage(Page):
         self.mult.setCurrentIndex(0)
         self.fps_cap.setCurrentIndex(0)
         self.proton.clear()
+        self.surround.setChecked(True)
+        self.sound.setItemText(0, SOUND[0][0])
+        self.sound.setCurrentIndex(0)
 
     def _pick(self, item, _prev=None):
         self.save_btn.setEnabled(False)
@@ -118,6 +178,9 @@ class GamesPage(Page):
             self.args.setText(p.args)
             i = self.ultrawide.findData(p.ultrawide)
             self.ultrawide.setCurrentIndex(max(i, 0))
+            self.surround.setChecked(p.surround)
+            self.sound.setItemText(0, AUTO_COMP if p.competitive else AUTO_FULL)
+            self.sound.setCurrentIndex(max(self.sound.findData(p.sound), 0))
             self.boost.setChecked(p.boost)
             self.mangohud.setChecked(p.mangohud)
             self.framegen.setChecked(p.framegen)
@@ -136,6 +199,7 @@ class GamesPage(Page):
 
     def values(self) -> dict:
         return dict(args=self.args.text().strip(), ultrawide=self.ultrawide.currentData(),
+                    surround=self.surround.isChecked(), sound=self.sound.currentData(),
                     boost=self.boost.isChecked(), mangohud=self.mangohud.isChecked(),
                     framegen=self.framegen.isChecked(), framegen_mult=self.mult.currentData(),
                     dlss=self.dlss.isChecked(), fps_cap=self.fps_cap.currentData(),

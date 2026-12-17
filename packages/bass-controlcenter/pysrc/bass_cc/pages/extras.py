@@ -1,9 +1,16 @@
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QGroupBox, QLabel, QPushButton, QVBoxLayout
+import html
 
-from ..bg import call_async, start_detached
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QCheckBox, QGroupBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+
+from ..bg import call_async, run_process, start_detached
+from ..client import BassClient
 from .base import Page
+
+# The Boost key ships in bass-cli's kglobalaccel/org.bass.boost-toggle.desktop.
+BOOST_KEY = "Meta+Shift+B"
 
 
 def human(n: int) -> str:
@@ -19,18 +26,41 @@ class ExtrasPage(Page):
     """Bass 1.1+ extras. Everything here is off until switched on."""
 
     title = "Extras"
-    icon = "bass-hear"
+    icon = "bass-voice"
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)
+        # Talk to Bass (1.3): on/off, the keys, and what is missing if anything.
+        vbox = QGroupBox("Talk to Bass")
+        vlay = QVBoxLayout(vbox)
+        self.voice = QCheckBox("Voice control")
+        how = QLabel('Tap the key, then say "Bass, goodnight" to sleep, or "Bass, kill frequency" to shut down '
+                     '(10 s countdown: any key or click stops it). Discord can\'t hear you while Bass listens.')
+        self.voice_keys = QLabel("")
+        self.voice_note = QLabel("Voice control needs two packages: sudo pacman -S bass-voice-model python-vosk")
+        self.voice_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        vlay.addWidget(self.voice)
+        for w in (how, self.voice_keys, self.voice_note):
+            w.setWordWrap(True)
+            vlay.addWidget(w)
+        self.voice_note.hide()
+        self.lay.addWidget(vbox)
+
         self.boot_sound = QCheckBox("Boot sound (a short bass hit once after each start-up)")
+        sounds = QHBoxLayout()
+        self.check_sounds_btn = QPushButton("Check sounds")
+        self.sounds_label = QLabel("Plays every Bass sound once, in turn.")
+        self.sounds_label.setWordWrap(True)
+        sounds.addWidget(self.check_sounds_btn)
+        sounds.addWidget(self.sounds_label, 1)
         self.discord = QCheckBox("Discord game status in Vesktop (quit Vesktop first)")
         self.fan = QCheckBox("Fan control with CoolerControl (off = BIOS fan curves)")
         self.fan_link = QLabel("")
         self.fan_link.setWordWrap(True)
-        self.hear = QCheckBox("Hear better: virtual surround for games + HD 280 PRO correction")
         self.show_quiet = QCheckBox("Show Mode keeps quieter (Balanced) fans")
-        for w in (self.boot_sound, self.discord, self.fan, self.fan_link, self.hear, self.show_quiet):
+        self.lay.addWidget(self.boot_sound)
+        self.lay.addLayout(sounds)
+        for w in (self.discord, self.fan, self.fan_link, self.show_quiet):
             self.lay.addWidget(w)
 
         self.startup_box = QGroupBox("Start at login (minimized)")
@@ -68,9 +98,9 @@ class ExtrasPage(Page):
         self.discord.clicked.connect(lambda on: self._run(lambda: self.client.set_discord_rpc(on),
                                                           fail="Quit Vesktop (tray icon > Quit) and try again."))
         self.fan.clicked.connect(lambda on: self._run(lambda: self.client.set_fan(on)))
-        self.hear.clicked.connect(lambda on: self._run(lambda: self.client.set_hear(on),
-                                                       "Sound restarted with the new setting. If Vesktop is open, restart it "
-                                                       "(tray icon > Quit) so Discord finds your devices."))
+        self.voice.clicked.connect(lambda on: self._run(lambda: self.client.set_voice(on),
+                                                        f"Voice control is {'on' if on else 'off'}."))
+        self.check_sounds_btn.clicked.connect(self.check_sounds)
         self.show_quiet.clicked.connect(lambda on: self._run(
             lambda: self.client.set_show_power("balanced" if on else "performance")))
 
@@ -94,6 +124,31 @@ class ExtrasPage(Page):
             self.clean_label.setText("\n".join(lines) + f"\nTotal: {human(rep.total_bytes)}. Nothing was deleted.")
         call_async(self.client.clean_check, done, self)
 
+    def check_sounds(self):
+        self.check_sounds_btn.setEnabled(False)
+        self.sounds_label.setText("Playing each sound in turn...")
+
+        def done(code, out):
+            self.check_sounds_btn.setEnabled(True)
+            try:
+                r = BassClient.parse_sound_check(code, out)
+            except Exception as e:  # noqa: BLE001 - shown, never crashes the page
+                self.sounds_label.setText(f"Could not check the sounds: {e}")
+                return
+            if not r.player:
+                self.sounds_label.setText("pw-play is missing, so nothing was played.")
+                return
+            n = len(r.events)
+            text = f"Played all {n} sounds." if r.played == n else f"Played {r.played} of {n} sounds."
+            if r.missing:
+                text += " Missing: " + ", ".join(r.missing) + "."
+            if r.failed:
+                text += " Did not play: " + ", ".join(r.failed) + "."
+            if r.custom:
+                text += " Your own: " + ", ".join(r.custom) + "."
+            self.sounds_label.setText(text)
+        self._sound_proc = run_process(self.client.sound_check_argv(), done, self)
+
     def _set_startup(self, name: str, on: bool):
         self._run(lambda: self.client.set_startup(name, on))
 
@@ -102,12 +157,15 @@ class ExtrasPage(Page):
             if err or res is None:
                 self.say(f"Could not read status: {err}")
                 return
-            snd, rpc, fan, apps, hear, power = res
-            for box, v in ((self.hear, hear.hear), (self.show_quiet, power == "balanced")):
-                box.blockSignals(True)
-                box.setChecked(v)
-                box.blockSignals(False)
-            for box, v in ((self.boot_sound, snd.boot_sound), (self.discord, rpc), (self.fan, fan.control)):
+            snd, rpc, fan, apps, voice, power = res
+            on = voice.available and voice.enabled
+            # kglobalshortcutsrc keeps several keys tab-separated
+            talk = html.escape(voice.key.replace("\t", " or ")) if on and voice.key != "none" else "off"
+            self.voice_keys.setText(f"Talk to Bass: <b>{talk}</b> &nbsp;&nbsp; Bass Boost on/off: <b>{BOOST_KEY}</b>"
+                                    "<br><small>Change keys in System Settings &gt; Shortcuts.</small>")
+            self.voice_note.setVisible(voice.available and not voice.ready)
+            for box, v in ((self.boot_sound, snd.boot_sound), (self.discord, rpc), (self.fan, fan.control),
+                           (self.voice, on), (self.show_quiet, power == "balanced")):
                 box.blockSignals(True)
                 box.setChecked(bool(v))
                 box.blockSignals(False)
@@ -129,4 +187,4 @@ class ExtrasPage(Page):
                 box.setChecked(a.on)
                 box.blockSignals(False)
         call_async(lambda: (self.client.sound(), self.client.discord_rpc(), self.client.fan(), self.client.startup(),
-                            self.client.hear(), self.client.show_power()), done, self)
+                            self.client.voice(), self.client.show_power()), done, self)

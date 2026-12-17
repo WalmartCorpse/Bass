@@ -351,7 +351,7 @@ def test_play_with_remember_saves_frame_generation_and_prints_it(qapp):
 def test_7_1_not_set_up_shows_one_quiet_line_and_keeps_the_switches(qapp):
     w, _ = window(qapp, hear=False)
     assert w.hear_note.isVisibleTo(w)
-    assert w.hear_note.text() == "7.1 isn't set up yet: Control Center \u203a Sound"
+    assert w.hear_note.text() == "7.1 isn't set up yet: Control Center \u203a Sound \u203a Set up 7.1"
     assert w.surround.isEnabled() and w.competitive.isEnabled()
     w.competitive.click()
     assert w.values()["SOUND"] == "full"

@@ -6,14 +6,15 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication
 
-from bass_cc.client import (AudioStatus, BackupStatus, BassClient, BootReportStatus,
+from bass_cc.client import (AudioStatus, BackupStatus, BassClient, BassError, BootReportStatus,
                             FanStatus, GameInfo, GameProfile, HearStatus, NetStatus, SecurityStatus,
-                            Snapshot, SoundStatus, StartupApp)
+                            Snapshot, SoundStatus, StartupApp, VoiceStatus)
 
 
 class FakeClient(BassClient):
     def __init__(self, failed=False):
         self.failed = failed
+        self.calls = []
 
     def boost(self): return False
     def show(self): return False
@@ -26,9 +27,18 @@ class FakeClient(BassClient):
     def sound(self): return SoundStatus()
     def hear(self): return HearStatus(hear=True)
     def show_power(self): return "balanced"
-    def games(self): return [GameInfo("1422450", "Deadlock", True), GameInfo("570", "Dota 2")]
+    def games(self): return [GameInfo("1422450", "Deadlock", True, True), GameInfo("570", "Dota 2")]
     def game(self, appid): return GameProfile(appid, boost=appid == "1422450", ultrawide="center",
-                                              fps_cap="auto" if appid == "1422450" else "off")
+                                              fps_cap="auto" if appid == "1422450" else "off",
+                                              competitive=True)
+    def game_prompt(self): return True
+    def set_game_prompt(self, on): self.calls.append(("prompt", on))
+    def game_add_all(self):
+        self.calls.append(("add_all",))
+        return "1 game now starts through Bass (launch option: bass-game %command%)."
+    def voice(self): return VoiceStatus(enabled=True, key="Meta+Z", model=True, vosk=True)
+    def set_voice(self, on): self.calls.append(("voice", on))
+    def set_hear(self, on): self.calls.append(("hear", on))
     def hw_report(self): return "RAM: 3600 MT/s. Good."
     def display_report(self): return "DP-1 (game screen): 2560x1080 @ 200 Hz, adaptive sync automatic, primary"
     def display_best(self): self.best_called = True
@@ -116,7 +126,8 @@ def test_extras_page_shows_state_and_startup_apps(qapp):
     _wait(qapp, lambda: len(page.startup) == 2)
     assert page.boot_sound.isChecked() and page.discord.isChecked() and page.fan.isChecked()
     assert "Performance curve" in page.fan_link.text()
-    assert page.hear.isChecked() and page.show_quiet.isChecked()
+    assert page.show_quiet.isChecked()
+    assert not hasattr(page, "hear")  # 7.1 lives on the Sound page since 1.3
     assert page.startup["goxlr"].isChecked() and not page.startup["steam"].isChecked()
 
 
@@ -206,7 +217,8 @@ def test_control_center_pages_use_bass_icons(qapp):
     assert by_title["Snapshots (undo button)"] == "bass-snapshot"
     assert by_title["Backups"] == "bass-backup"
     assert by_title["Speed & screens"] == "bass-display"
-    assert by_title["Extras"] == "bass-hear"
+    assert by_title["Sound"] == "bass-hear"
+    assert by_title["Extras"] == "bass-voice"
     for P in PAGES:
         assert P.icon, P.title
         if P.icon.startswith("bass-"):
@@ -214,3 +226,176 @@ def test_control_center_pages_use_bass_icons(qapp):
     from PySide6.QtCore import Qt
     w = ControlCenter(FakeClient())
     assert [w.nav.item(i).data(Qt.UserRole) for i in range(w.nav.count())] == [P.icon for P in PAGES]
+
+
+# -- 1.3 ------------------------------------------------------------------------------
+
+def _page(qapp, client, cls):
+    from bass_cc.app import ControlCenter
+    w = ControlCenter(client)
+    i = next(n for n, p in enumerate(w.pages) if isinstance(p, cls))
+    w.nav.setCurrentRow(i)
+    return w, w.pages[i]
+
+
+def test_sound_page_sits_after_games():
+    from bass_cc.app import PAGES
+    titles = [P.title for P in PAGES]
+    assert titles.index("Sound") == titles.index("Games") + 1
+
+
+def test_sound_page_sets_up_7_1_when_it_is_off(qapp):
+    from bass_cc.pages.sound import SoundPage
+
+    class Off(FakeClient):
+        def hear(self): return HearStatus(hear=False)
+    w, page = _page(qapp, Off(), SoundPage)
+    _wait(qapp, lambda: page.setup_btn.isVisibleTo(page))
+    assert page.setup_btn.text() == "Set up 7.1"
+    assert not page.off_btn.isVisibleTo(page)
+    assert "off" in page.state.text()
+    page.setup_btn.click()
+    _wait(qapp, lambda: ("hear", True) in w.client.calls)
+    assert ("hear", True) in w.client.calls
+
+
+def test_sound_page_hear_better_without_surround_is_not_7_1(qapp):
+    from bass_cc.pages.sound import SoundPage
+    _w, page = _page(qapp, FakeClient(), SoundPage)  # hear on, surround off (bass audio hear on eq)
+    _wait(qapp, lambda: page.setup_btn.isVisibleTo(page))
+    assert not page.off_btn.isVisibleTo(page)
+
+
+def test_sound_page_turns_7_1_off_when_it_is_on(qapp):
+    from bass_cc.pages.sound import SoundPage
+
+    class On(FakeClient):
+        def hear(self): return HearStatus(hear=True, surround=True, eq=True)
+    w, page = _page(qapp, On(), SoundPage)
+    _wait(qapp, lambda: page.off_btn.isVisibleTo(page))
+    assert not page.setup_btn.isVisibleTo(page)
+    assert "7.1 surround is on" in page.state.text()
+    page.off_btn.click()
+    _wait(qapp, lambda: ("hear", False) in w.client.calls)
+    assert ("hear", False) in w.client.calls
+
+
+def test_bass_game_notice_points_at_the_real_button():
+    """bin/bass-game's once-per-boot notice names Control Center > Sound > Set up 7.1:
+    those must be a page title and a button on it."""
+    import re
+    from pathlib import Path
+    from bass_cc.app import PAGES
+    from bass_cc.gamestart import HEAR_NOTE
+    from bass_cc.pages.sound import SETUP_LABEL, SoundPage
+    src = (Path(__file__).resolve().parents[2] / "packages/bass-cli/bin/bass-game").read_text()
+    m = re.search(r"Control Center > ([^>\"]+) > ([^\"]+)\"", src)
+    assert m, "notice not found"
+    assert m.group(1).strip() == SoundPage.title and SoundPage in PAGES
+    assert m.group(2).strip() == SETUP_LABEL == "Set up 7.1"
+    assert HEAR_NOTE.endswith(f"Control Center \u203a {SoundPage.title} \u203a {SETUP_LABEL}")
+
+
+def test_games_page_shows_sound_per_game(qapp):
+    from bass_cc.pages.games import GamesPage
+    _w, page = _page(qapp, FakeClient(), GamesPage)
+    _wait(qapp, lambda: page.list.count() == 2)
+    page.list.setCurrentRow(0)
+    _wait(qapp, lambda: page.save_btn.isEnabled())
+    assert page.surround.isChecked() and page.sound.currentData() == "auto"
+    assert "competitive" in page.sound.itemText(0).lower()   # what auto picks for this game
+    v = page.values()
+    assert v["surround"] is True and v["sound"] == "auto" and v["boost"] is True
+    page.sound.setCurrentIndex(page.sound.findData("full"))
+    assert page.values()["sound"] == "full"
+    page.surround.click()   # stereo: the tuning only applies to the 7.1
+    assert not page.sound.isEnabled() and page.values()["surround"] is False
+
+
+def test_games_page_auto_label_follows_the_game(qapp):
+    from bass_cc.pages.games import GamesPage
+
+    class Story(FakeClient):
+        def game(self, appid): return GameProfile(appid, surround=False, sound="competitive")
+    _w, page = _page(qapp, Story(), GamesPage)
+    _wait(qapp, lambda: page.list.count() == 2)
+    page.list.setCurrentRow(1)
+    _wait(qapp, lambda: page.save_btn.isEnabled())
+    assert "full" in page.sound.itemText(0).lower()
+    assert not page.surround.isChecked() and not page.sound.isEnabled()
+    assert page.values()["sound"] == "competitive"
+
+
+def test_games_page_puts_every_game_through_bass(qapp):
+    from bass_cc.pages.games import GamesPage
+    w, page = _page(qapp, FakeClient(), GamesPage)
+    _wait(qapp, lambda: page.list.count() == 2)
+    assert "1 game" in page.through.text()   # Dota 2 is not through Bass yet
+    assert page.add_all_btn.text() == "Put every game through Bass"
+    page.add_all_btn.click()
+    _wait(qapp, lambda: "now starts through Bass" in page.status.text())
+    assert ("add_all",) in w.client.calls
+
+
+def test_games_page_add_all_says_quit_steam_when_refused(qapp):
+    from bass_cc.pages.games import GamesPage
+
+    class Running(FakeClient):
+        def game_add_all(self): raise BassError("bass game add --all failed (exit 1)")
+    _w, page = _page(qapp, Running(), GamesPage)
+    page.add_all_btn.click()
+    _wait(qapp, lambda: "Quit Steam" in page.status.text())
+    assert "Quit Steam" in page.status.text()
+
+
+def test_games_page_game_start_window_switch(qapp):
+    from bass_cc.pages.games import GamesPage
+
+    class Off(FakeClient):
+        def game_prompt(self): return False
+    w, page = _page(qapp, Off(), GamesPage)
+    _wait(qapp, lambda: page.list.count() == 2)
+    assert not page.prompt.isChecked()
+    page.prompt.click()
+    _wait(qapp, lambda: ("prompt", True) in w.client.calls)
+    assert ("prompt", True) in w.client.calls
+
+
+def test_extras_page_voice_and_shortcuts(qapp):
+    from bass_cc.pages.extras import ExtrasPage
+    w, page = _page(qapp, FakeClient(), ExtrasPage)
+    _wait(qapp, lambda: page.voice.isChecked())
+    assert "Meta+Z" in page.voice_keys.text() and "Meta+Shift+B" in page.voice_keys.text()
+    assert page.voice_note.isHidden()
+    page.voice.click()
+    _wait(qapp, lambda: ("voice", False) in w.client.calls)
+    assert ("voice", False) in w.client.calls
+
+
+def test_extras_page_voice_needs_its_packages(qapp):
+    from bass_cc.pages.extras import ExtrasPage
+
+    class NoModel(FakeClient):
+        def voice(self): return VoiceStatus(enabled=False, key="none", model=False, vosk=True)
+    _w, page = _page(qapp, NoModel(), ExtrasPage)
+    _wait(qapp, lambda: not page.voice_note.isHidden())
+    assert "bass-voice-model" in page.voice_note.text()
+    assert not page.voice.isChecked()
+
+
+def test_extras_page_checks_every_sound(qapp):
+    import json
+    import sys
+    from bass_cc.pages.extras import ExtrasPage
+    out = json.dumps({"player": "pw-play", "events": [
+        {"event": "bell", "file": "/usr/share/sounds/Bass/stereo/bell.oga", "custom": False, "played": True},
+        {"event": "bass-voice-ok", "file": None, "custom": False, "played": False}]})
+
+    class Check(FakeClient):
+        def sound_check_argv(self): return [sys.executable, "-c", f"print({out!r}); raise SystemExit(1)"]
+    _w, page = _page(qapp, Check(), ExtrasPage)
+    assert page.check_sounds_btn.text() == "Check sounds"
+    page.check_sounds_btn.click()
+    _wait(qapp, lambda: "bass-voice-ok" in page.sounds_label.text())
+    assert "1" in page.sounds_label.text() and "bass-voice-ok" in page.sounds_label.text()
+    assert page.check_sounds_btn.isEnabled()

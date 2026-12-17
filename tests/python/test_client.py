@@ -232,3 +232,78 @@ def test_display_report_and_best():
     assert "desktop" in c.display_report()
     with pytest.raises(BassError):
         c.display_best()
+
+
+# -- 1.3 ------------------------------------------------------------------------
+def test_games_list_says_which_games_start_through_bass():
+    run = fake({("bass", "game", "list", "--json"): (0, J({"games": [
+        {"appid": "570", "name": "Dota 2", "profile": False, "through_bass": True},
+        {"appid": "730", "name": "Counter-Strike 2", "profile": False, "through_bass": False},
+        {"appid": "440", "name": "Team Fortress 2"}]}))})
+    g = BassClient(run).games()
+    assert [(x.appid, x.through_bass) for x in g] == [("570", True), ("730", False), ("440", False)]
+
+
+def test_game_sound_keys_are_read_and_written():
+    run = fake({("bass", "game", "show", "730", "--json"): (0, J({
+        "appid": "730", "name": "Counter-Strike 2", "boost": "1", "surround": "0", "sound": "full",
+        "competitive": True}))})
+    c = BassClient(run)
+    p = c.game("730")
+    assert p.boost and p.surround is False and p.sound == "full" and p.competitive is True
+    c.set_game("730", surround=True, sound="competitive")
+    assert ["bass", "game", "set", "730", "surround=1", "sound=competitive"] in run.calls
+
+
+def test_game_add_all_returns_the_summary_and_refuses_while_steam_runs():
+    run = fake({("bass", "game", "add", "--all"): (0, "  Dota 2 (570)\n2 games now start through Bass (launch option: bass-game %command%).\n")})
+    assert BassClient(run).game_add_all() == "2 games now start through Bass (launch option: bass-game %command%)."
+    assert run.calls == [["bass", "game", "add", "--all"]]
+    with pytest.raises(BassError):
+        BassClient(fake({("bass", "game", "add", "--all"): (1, "")})).game_add_all()
+    with pytest.raises(BassError):
+        BassClient(fake({("bass", "game", "add", "--all"): (3, "")})).game_add_all()
+
+
+def test_game_start_window_on_off():
+    run = fake({("bass", "game", "prompt"): (0, "off\n")})
+    c = BassClient(run)
+    assert c.game_prompt() is False
+    assert BassClient(fake({("bass", "game", "prompt"): (0, "on\n")})).game_prompt() is True
+    c.set_game_prompt(True)
+    c.set_game_prompt(False)
+    assert ["bass", "game", "prompt", "on"] in run.calls and ["bass", "game", "prompt", "off"] in run.calls
+    with pytest.raises(BassError):
+        BassClient(fake({("bass", "game", "prompt"): (1, "")})).game_prompt()
+
+
+def test_voice_status_and_on_off():
+    run = fake({("bass", "voice", "status", "--json"): (0, J({"enabled": True, "key": "Meta+Z", "model": True,
+                                                            "vosk": False, "listening": False}))})
+    c = BassClient(run)
+    v = c.voice()
+    assert v.available and v.enabled and v.key == "Meta+Z" and v.model and not v.vosk
+    assert v.ready is False
+    c.set_voice(False)
+    c.set_voice(True)
+    assert ["bass", "voice", "off"] in run.calls and ["bass", "voice", "on"] in run.calls
+    v = BassClient(fake({("bass", "voice", "status", "--json"): (3, "")})).voice()
+    assert v.available is False and v.enabled is False
+
+
+def test_sound_check_runs_as_a_process_and_parses_every_exit():
+    assert BassClient.sound_check_argv() == ["bass", "sound", "check", "--json"]
+    out = J({"player": "pw-play", "events": [
+        {"event": "bell", "file": "/usr/share/sounds/Bass/stereo/bell.oga", "custom": False, "played": True},
+        {"event": "bass-voice-ok", "file": None, "custom": False, "played": False},
+        {"event": "dialog-error", "file": "/home/x/.local/share/bass/sounds/stereo/dialog-error.oga",
+         "custom": True, "played": True}]})
+    r = BassClient.parse_sound_check(1, out)
+    assert r.player == "pw-play" and r.played == 2 and r.missing == ["bass-voice-ok"]
+    assert r.failed == [] and r.custom == ["dialog-error"]
+    r = BassClient.parse_sound_check(3, J({"player": None, "events": []}))
+    assert r.player is None and r.played == 0
+    with pytest.raises(BassError):
+        BassClient.parse_sound_check(2, "")
+    with pytest.raises(BassError):
+        BassClient.parse_sound_check(0, "not json")

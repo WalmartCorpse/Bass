@@ -6,8 +6,8 @@ import sys
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QMainWindow, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+                               QMainWindow, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from .bg import call_async
 from .client import BassClient
@@ -18,11 +18,12 @@ from .pages.network import NetworkPage
 from .pages.security import SecurityPage
 from .pages.shortcuts import ShortcutsPage
 from .pages.snapshots import SnapshotsPage
+from .pages.sound import SoundPage
 from .pages.speed import SpeedPage
 from .pages.toggles import TogglesPage
 from .pages.updates import UpdatesPage
 
-PAGES = [TogglesPage, GamesPage, SnapshotsPage, BackupsPage, UpdatesPage, SecurityPage, NetworkPage, SpeedPage,
+PAGES = [TogglesPage, GamesPage, SoundPage, SnapshotsPage, BackupsPage, UpdatesPage, SecurityPage, NetworkPage, SpeedPage,
          ExtrasPage, ShortcutsPage]
 
 
@@ -50,7 +51,12 @@ class ControlCenter(QMainWindow):
             item = QListWidgetItem(QIcon.fromTheme(p.icon), p.title)
             item.setData(Qt.UserRole, p.icon)
             self.nav.addItem(item)
-            self.stack.addWidget(p)
+            # A long page (Extras) scrolls instead of squeezing its text together.
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidget(p)
+            self.stack.addWidget(scroll)
         row.addWidget(self.nav)
         row.addWidget(self.stack, 1)
         outer.addLayout(row, 1)

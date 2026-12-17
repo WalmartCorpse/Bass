@@ -43,7 +43,7 @@ ICON = "bass-game"
 COUNTDOWN = 10   # seconds before the game starts on its own
 RESTART = 30     # after each touch of a control
 WIDTH, MARGIN = 470, 22
-HEAR_NOTE = "7.1 isn't set up yet: Control Center \u203a Sound"
+HEAR_NOTE = "7.1 isn't set up yet: Control Center \u203a Sound \u203a Set up 7.1"
 
 FPS_CAP = [("Off", "off"), ("Auto", "auto")]
 ULTRAWIDE = [("Off", "off"), ("Centered", "center"), ("Stretch", "stretch"), ("Native", "native")]

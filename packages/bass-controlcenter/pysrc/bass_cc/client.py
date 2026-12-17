@@ -146,6 +146,7 @@ class GameInfo:
     appid: str
     name: str
     profile: bool = False
+    through_bass: bool = False  # Steam starts it with bass-game %command%
 
 
 @dataclass
@@ -172,6 +173,51 @@ class HearStatus:
     hear: bool = False
     surround: bool = False
     eq: bool = False
+
+    @property
+    def seven_one(self) -> bool:
+        """The Bass 7.1 for games is set up (hear-better on, with surround)."""
+        return self.available and self.hear and self.surround
+
+
+@dataclass
+class VoiceStatus:
+    available: bool = True
+    enabled: bool = False
+    key: str = "none"
+    model: bool = False
+    vosk: bool = False
+    listening: bool = False
+
+    @property
+    def ready(self) -> bool:
+        """Both halves of the recogniser are installed."""
+        return self.model and self.vosk
+
+
+@dataclass
+class SoundCheck:
+    player: str | None = None
+    events: list[dict] = field(default_factory=list)
+
+    @property
+    def played(self) -> int:
+        return sum(1 for e in self.events if e.get("played") is True)
+
+    @property
+    def missing(self) -> list[str]:
+        return [str(e.get("event")) for e in self.events if not e.get("file")]
+
+    @property
+    def failed(self) -> list[str]:
+        """Had a file but did not play (only counts when there was a player)."""
+        if not self.player:
+            return []
+        return [str(e.get("event")) for e in self.events if e.get("file") and e.get("played") is not True]
+
+    @property
+    def custom(self) -> list[str]:
+        return [str(e.get("event")) for e in self.events if e.get("custom") is True]
 
 
 def _pick(cls, data: dict, **overrides):
@@ -358,7 +404,8 @@ class BassClient:
         rc, d = self._json("game", "list")
         if rc == 3:
             return []
-        return [GameInfo(str(g["appid"]), str(g.get("name", "")), bool(g.get("profile", False)))
+        return [GameInfo(str(g["appid"]), str(g.get("name", "")), bool(g.get("profile", False)),
+                         g.get("through_bass") is True)
                 for g in d.get("games", [])]
 
     def game(self, appid: str) -> GameProfile:
@@ -391,6 +438,28 @@ class BassClient:
             raise ValueError(appid)
         self._do_strict("game", "add", str(appid))
 
+    def game_add_all(self) -> str:
+        """Put bass-game into every installed game not yet through Bass (Steam
+        tools skipped). Steam must be closed: refused (BassError) while it runs.
+        Returns bass's one-line summary."""
+        rc, out = self._run([BASS, "game", "add", "--all"])
+        if rc == 3:
+            raise BassError("Steam is not set up yet (start Steam and log in once)")
+        if rc != 0:
+            raise BassError(f"bass game add --all failed (exit {rc})")
+        lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+        return lines[-1] if lines else "Done."
+
+    def game_prompt(self) -> bool:
+        """Whether the game-start window shows for games without a profile."""
+        rc, out = self._run([BASS, "game", "prompt"])
+        if rc != 0:
+            raise BassError(f"bass game prompt failed (exit {rc})")
+        return out.strip() != "off"
+
+    def set_game_prompt(self, on: bool) -> None:
+        self._do_strict("game", "prompt", "on" if on else "off")
+
     def hw_report(self) -> str:
         rc, out = self._run([BASS, "hw", "check"])
         if rc != 0:
@@ -417,6 +486,35 @@ class BassClient:
         if action not in ("start", "save", "stop"):
             raise ValueError(action)
         self._do_strict("obs", "replay", action)
+
+    # -- 1.3 ------------------------------------------------------------------
+    def voice(self) -> VoiceStatus:
+        rc, d = self._json("voice", "status")
+        return VoiceStatus(available=False) if rc == 3 else _pick(VoiceStatus, d, key=str(d.get("key") or "none"))
+
+    def set_voice(self, on: bool) -> None:
+        self._do_strict("voice", "on" if on else "off")
+
+    @staticmethod
+    def sound_check_argv() -> list[str]:
+        """`bass sound check` plays every sound in turn (can take half a minute):
+        the page runs it as a QProcess, not through the 60 s runner."""
+        return [BASS, "sound", "check", "--json"]
+
+    @staticmethod
+    def parse_sound_check(rc: int, out: str) -> SoundCheck:
+        """Exit 1 (a sound missing or not played) and 3 (no player) still print
+        the JSON; anything else is an error."""
+        if rc not in (0, 1, 3):
+            raise BassError(f"bass sound check failed (exit {rc})")
+        try:
+            d = json.loads(out)
+        except ValueError as e:
+            raise BassError("bass sound check: bad JSON") from e
+        if not isinstance(d, dict):
+            raise BassError("bass sound check: unexpected JSON")
+        ev = [e for e in d.get("events", []) if isinstance(e, dict)]
+        return SoundCheck(d.get("player") or None, ev)
 
     # -- screens ----------------------------------------------------------------
     def display_report(self) -> str:
