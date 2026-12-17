@@ -25,10 +25,21 @@ teardown() { teardown_bass_env; }
   [ "$status" -eq 2 ]
 }
 
-@test "bass version prints Bass 1.2" {
+@test "bass version prints Bass 1.3" {
   run "$BASS" version
   [ "$status" -eq 0 ]
-  [ "$output" = "Bass 1.2" ]
+  [ "$output" = "Bass 1.3" ]
+}
+
+@test "every Bass package is version 1.3 (the packages/aur mirrors keep their upstream versions)" {
+  local p n=0
+  for p in "$BASS_REPO_DIR"/packages/bass-*/PKGBUILD; do
+    grep -qx 'pkgver=1.3' "$p" || { echo "not 1.3: $p" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -ge 6 ]
+  grep -qx "pkgdesc='Bass 1.3 - meta package (dependency list only)'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
+  grep -qx 'pkgver=0.15' "$BASS_REPO_DIR/packages/aur/bass-voice-model/PKGBUILD"
 }
 
 @test "dispatcher runs bass_<module>_main from BASS_LIB" {
@@ -207,6 +218,30 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   for m in $mods; do
     [ "$m" = version ] || [ -f "$BASS_REPO_DIR/packages/bass-cli/lib/$m.sh" ] || { echo "no module $m" >&2; return 1; }
   done
+}
+
+@test "zsh completion knows the 1.3 commands" {
+  local c="$BASS_REPO_DIR/packages/bass-cli/completion/_bass"
+  grep -qE 'game "[^"]*\bsound\b[^"]*"' "$c"
+  grep -qE 'game "[^"]*\bprompt\b[^"]*"' "$c"
+  grep -qE 'boost "[^"]*\btoggle\b[^"]*"' "$c"
+  grep -qE 'sound "[^"]*\bcheck\b[^"]*"' "$c"
+  grep -q 'voice "listen shutdown status on off"' "$c"
+  # third word: bass game add --all, bass game prompt on|off, bass audio hear on|off|status
+  grep -qF '"game add" "--all"' "$c"
+  grep -qF '"game prompt" "on off"' "$c"
+  grep -qF '"audio hear" "on off status"' "$c"
+  if command -v zsh >/dev/null; then zsh -n "$c"; fi
+}
+
+@test "every action the zsh completion offers is one its module handles" {
+  local c="$BASS_REPO_DIR/packages/bass-cli/completion/_bass" m a f
+  while read -r m a; do
+    f="$BASS_REPO_DIR/packages/bass-cli/lib/$m.sh"
+    # a case branch "    a)" or "    x | a | y)" in the module
+    grep -qE "^ +([a-z|-]+ *\| *)*${a}( *\| *[a-z|-]+)*\)" "$f" || { echo "bass $m $a: no branch in $f" >&2; return 1; }
+  done < <(sed -n 's/^actions=(\(.*\))$/\1/p' "$c" | grep -oE '[a-z0-9]+ "[^"]*"' | tr -d '"' |
+    while read -r m rest; do for a in $rest; do echo "$m $a"; done; done)
 }
 
 @test "1.1 modules print usage and exit 2 on a bad action" {

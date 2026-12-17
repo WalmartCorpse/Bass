@@ -25,7 +25,7 @@ Presentation
             font.pixelSize: 26
             wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignHCenter
-            text: "Installing Bass 1.2.<br/><br/>Everything you tried in the live session is being copied to your drive. This takes a few minutes."
+            text: "Installing Bass 1.3.<br/><br/>Everything you tried in the live session is being copied to your drive. This takes a few minutes."
         }
     }
     Slide {

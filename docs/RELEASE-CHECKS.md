@@ -1,4 +1,4 @@
-# Bass 1.2 release checks (on the real PC)
+# Bass 1.3 release checks (on the real PC)
 
 Do these in order, on your own PC. Tick each box as you go.
 
@@ -80,7 +80,7 @@ Log in.
   ```
   cat /etc/os-release | head -5
   ```
-  Pass: `NAME="Bass"`, `ID=bass`, and `PRETTY_NAME="Bass 1.2"`.
+  Pass: `NAME="Bass"`, `ID=bass`, and `PRETTY_NAME="Bass 1.3"`.
 - [ ] **C5. The GPU is set up correctly (NVIDIA early KMS).**
   ```
   cat /sys/module/nvidia_drm/parameters/modeset

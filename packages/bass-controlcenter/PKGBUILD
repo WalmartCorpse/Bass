@@ -1,6 +1,6 @@
 # Maintainer: Bass <https://github.com/WalmartCorpse/bass>
 pkgname=bass-controlcenter
-pkgver=1.2
+pkgver=1.3
 pkgrel=1
 pkgdesc='Bass Control Center (opens on demand; no background process)'
 arch=('any')
