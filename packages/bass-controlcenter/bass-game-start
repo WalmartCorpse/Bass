@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 # bass-game-start <appid>: the game-start window (bass_cc.gamestart), run by
-# bass-game on a game's first start through Bass. Exit 0 = play.
+# bass-game on a game's first start through Bass. Exit 0 = play; 2 = bad
+# arguments or no Qt (checked before Qt is imported); any non-zero = defaults.
 import sys
-from bass_cc.gamestart import main
+from bass_cc.gamestart_entry import main
 sys.exit(main())

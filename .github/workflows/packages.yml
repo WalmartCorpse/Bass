@@ -69,6 +69,7 @@ jobs:
           name: bass-packages
           path: bass-packages.tar
           if-no-files-found: error
+          retention-days: 14
 
   # Signs and publishes. Separate job = fresh container and fresh checkout, so
   # nothing the build job did to its filesystem can run here. Only this job
@@ -218,4 +219,4 @@ jobs:
           name: bass-iso-logs
           path: out/smoke-logs/**/*.log
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7

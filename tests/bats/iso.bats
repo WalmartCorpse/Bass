@@ -256,6 +256,9 @@ inst = [s for s in steps if "smoke.sh --install" in s.get("run", "")]
 assert inst and inst[0].get("continue-on-error") is True
 up = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact") and s["with"]["name"] == "bass-iso"]
 assert up and up[0]["with"]["retention-days"] == 14
+for n, d in (("bass-packages", 14), ("bass-iso-logs", 7)):
+    u = [x for j2 in w["jobs"].values() for x in j2["steps"] if x.get("uses", "").startswith("actions/upload-artifact") and x["with"]["name"] == n]
+    assert u and all(x["with"]["retention-days"] == d for x in u), n
 assert ".sha256" in up[0]["with"]["path"] and ".iso" in up[0]["with"]["path"]
 assert steps.index(up[0]) < steps.index(live[0])  # ISO is downloadable even if the boot test fails
 assert "release" not in runs

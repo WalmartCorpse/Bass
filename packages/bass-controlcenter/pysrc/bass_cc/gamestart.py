@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QDia
                                QLabel, QPushButton, QVBoxLayout, QWidget)
 
 from .client import BassClient, GameProfile
+from .gamestart_entry import NO_WINDOW, USAGE, valid_args
 
 ICON = "bass-game"
 COUNTDOWN = 10   # seconds before the game starts on its own
@@ -513,10 +514,9 @@ def run(appid: str, client: BassClient | None = None, out: TextIO | None = None,
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
-    # 0 is a non-Steam shortcut: no game to ask about (bass-game skips it too).
-    if len(argv) != 2 or not argv[1].isdigit() or len(argv[1]) > 10 or int(argv[1]) == 0:
-        print("usage: bass-game-start <steam appid>  (run by bass-game)", file=sys.stderr)
-        return 2
+    if not valid_args(argv):
+        print(USAGE, file=sys.stderr)
+        return NO_WINDOW
     try:
         app = QApplication.instance() or QApplication(argv)
         app.setDesktopFileName("org.bass.gamestart")
