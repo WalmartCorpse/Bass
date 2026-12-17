@@ -399,3 +399,13 @@ def test_extras_page_checks_every_sound(qapp):
     _wait(qapp, lambda: "bass-voice-ok" in page.sounds_label.text())
     assert "1" in page.sounds_label.text() and "bass-voice-ok" in page.sounds_label.text()
     assert page.check_sounds_btn.isEnabled()
+
+
+def test_games_page_lists_games_when_the_window_setting_cannot_be_read(qapp):
+    from bass_cc.pages.games import GamesPage
+
+    class Broken(FakeClient):
+        def game_prompt(self): raise BassError("bass game prompt failed (exit 1)")
+    _w, page = _page(qapp, Broken(), GamesPage)
+    _wait(qapp, lambda: page.list.count() == 2)
+    assert page.list.count() == 2 and not page.prompt.isEnabled()

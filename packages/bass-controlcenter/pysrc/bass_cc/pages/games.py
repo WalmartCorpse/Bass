@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, Q
                                QListWidget, QListWidgetItem, QPushButton, QWidget)
 
 from ..bg import call_async
+from ..client import BassError
 from .base import Page
 
 ULTRAWIDE = [("Off (game decides)", "off"), ("16:9 in the middle", "center"),
@@ -105,8 +106,9 @@ class GamesPage(Page):
                 self.say(f"Could not list games: {err}")
                 return
             games, prompt = res
+            self.prompt.setEnabled(prompt is not None)
             self.prompt.blockSignals(True)
-            self.prompt.setChecked(prompt)
+            self.prompt.setChecked(bool(prompt))
             self.prompt.blockSignals(False)
             self.list.clear()
             for g in games:
@@ -122,7 +124,13 @@ class GamesPage(Page):
             else:
                 self.through.setText(f"{n} game{'s' if n > 1 else ''} {'do' if n > 1 else 'does'}n't start through "
                                      "Bass yet (Steam must be closed).")
-        call_async(lambda: (self.client.games(), self.client.game_prompt()), done, self)
+        def read():
+            try:  # the switch must not cost the game list
+                prompt = self.client.game_prompt()
+            except BassError:
+                prompt = None
+            return self.client.games(), prompt
+        call_async(read, done, self)
 
     def add_all(self):
         self.add_all_btn.setEnabled(False)
