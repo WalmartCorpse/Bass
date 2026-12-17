@@ -3,7 +3,9 @@
 
 stdin   raw audio from parec: 16 kHz, mono, signed 16-bit little endian.
         Read until 0.8 s of silence once speech has started, or 5 s at most;
-        then stdin is closed, so parec stops and the mic is let go.
+        then file descriptor 0 itself is closed (sys.stdin.close() would not:
+        it does not own the descriptor), so parec's next write fails with
+        EPIPE, parec exits and the mic is let go before recognition runs.
 stdout  one word: goodnight | shutdown | cancel | none
 exit    0 a word was printed; 3 Vosk (python-vosk) or the model
         (bass-voice-model) is missing, checked before listening; 1 any other
@@ -161,13 +163,14 @@ def main(argv: list[str] | None = None, stdin: BinaryIO | None = None, stdout: T
     if missing:
         print(f"bass-voice-recognise: {missing}", file=sys.stderr)
         return 3
-    stream = stdin if stdin is not None else sys.stdin.buffer
+    # Our own reader of fd 0 that owns it (closefd), so closing it closes fd 0.
+    stream = stdin if stdin is not None else open(0, "rb", closefd=True)  # noqa: SIM115
     loader = ModelLoader(model_path())
     loader.start()
     try:
         audio, _why = capture(stream)
         if stdin is None:
-            sys.stdin.close()  # parec gets EPIPE and stops: the mic is free
+            stream.close()  # fd 0 closed: parec gets EPIPE and stops, the mic is free
         text = recognise(audio, loader)
     except Exception as e:
         print(f"bass-voice-recognise: {e}", file=sys.stderr)

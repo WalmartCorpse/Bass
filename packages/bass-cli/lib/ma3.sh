@@ -119,7 +119,13 @@ _ma3_find_exe() {
 }
 
 # bass_ma3_running: exit 0 if grandMA3 is running (used by `bass voice
-# shutdown`, which must never shut down over an unsaved show). Wine names each
+# shutdown`, which must never shut down over an unsaved show). Refusing is the
+# safe direction, so any one of these counts:
+#  - `bass ma3 launch` holds $XDG_RUNTIME_DIR/bass/ma3.lock (it lives as long as
+#    MA3 and its wineserver do);
+#  - a process of the owner's runs with WINEPREFIX=<the MA3 prefix> (its
+#    /proc/<pid>/environ: every Wine process of the prefix, whatever its name);
+#  - a process named like the MA3 program. Wine names each
 # Windows process after its .exe (the /proc comm, 15 characters at most), so
 # this looks for the program installed in the MA3 prefix (ma3.state exe=, else
 # what _ma3_find_exe finds there) and for the default grandMA3.exe, whichever
@@ -129,8 +135,18 @@ _ma3_find_exe() {
 # loader's, the command line (which Wine sets to the Windows path of the .exe)
 # is checked too, ignoring case as Windows does.
 bass_ma3_running() {
-  local rel exe n uid re c i
+  local rel exe n uid re c i lock prefix
   local -a names=(grandMA3.exe)
+  lock="$(_ma3_lock)"
+  if [[ -e "$lock" ]] && ! flock -n "$lock" true 2>/dev/null; then
+    return 0
+  fi
+  prefix="$(bass_path "$(_ma3_prefix)")"
+  # NUL-separated environ; unreadable ones (other users) are skipped
+  if grep -s -l -z -x -F -e "WINEPREFIX=$prefix" -e "WINEPREFIX=$prefix/" \
+    "$(bass_path /proc)"/[0-9]*/environ >/dev/null 2>&1; then
+    return 0
+  fi
   rel="$(_ma3_state_get exe)"
   if [[ -z "$rel" ]]; then
     exe="$(WINEPREFIX="$(bass_path "$(_ma3_prefix)")" _ma3_find_exe 2>/dev/null)" && rel="$exe"
@@ -243,8 +259,12 @@ _ma3_sandbox() {
     "$@"
 }
 
+# _ma3_lock: $XDG_RUNTIME_DIR/bass/ma3.lock, held by `bass ma3 launch` for as
+# long as MA3 (and its wineserver) runs; bass_ma3_running sees it.
+_ma3_lock() { bass_path "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bass/ma3.lock"; }
+
 _ma3_launch() {
-  local rel dos turned_on=0 rc=0
+  local rel dos turned_on=0 rc=0 lockfd="" lock
   if ! _ma3_installed; then
     bass_die 3 "grandMA3 is not installed. Install it with: bass ma3 install <installer.exe>"
   fi
@@ -276,8 +296,16 @@ _ma3_launch() {
   }
   trap '_ma3_launch_done' EXIT
   trap '_ma3_launch_done; exit 130' INT TERM HUP
-  _ma3_sandbox "$(dirname "$WINEPREFIX/drive_c/$rel")" wine "$dos" || rc=$?
-  command -v wineserver >/dev/null 2>&1 && wineserver -w
+  # "grandMA3 is running" for bass voice shutdown, whatever the processes are
+  # called. Shared lock: a second launch holds it too. MA3 itself does not get
+  # the descriptor (it ends with this shell).
+  lock="$(_ma3_lock)"
+  if mkdir -p "${lock%/*}" && exec {lockfd}>"$lock"; then
+    flock -s "$lockfd" 2>/dev/null || true
+  fi
+  _ma3_sandbox "$(dirname "$WINEPREFIX/drive_c/$rel")" wine "$dos" {lockfd}>&- || rc=$?
+  command -v wineserver >/dev/null 2>&1 && wineserver -w {lockfd}>&-
+  [[ -n "$lockfd" ]] && exec {lockfd}>&-
   _ma3_launch_done
   _ma3_drives || true
   trap - INT TERM HUP EXIT

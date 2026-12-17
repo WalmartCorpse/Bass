@@ -6,11 +6,20 @@ never fullscreen) and is easy to stop: any key, a click anywhere in it, the
 Cancel button, closing it, or "Bass, cancel" (another tap of the voice key
 writes the cancel file, which the window checks ten times a second).
 
+It fails closed: a countdown the owner may not be able to see or stop never
+shuts down. The window must become the active window within 1.5 s (with a
+fullscreen game in front, keys would go to the game); it must still be
+active when the time runs out; and losing the focus to another window
+counts as a click elsewhere, i.e. cancel. KWin keeps it above fullscreen
+windows and lets it take the focus through Bass's window rule
+(/etc/xdg/kwinrulesrc, app id org.bass.voice).
+
 Contract with bass voice shutdown:
-  exit 0   the time ran out: Bass closes Steam, then shuts down
+  exit 0   the time ran out with the window shown and active: Bass closes
+           Steam, then shuts down
   exit 1   cancelled: nothing shuts down
-  exit 2   bad arguments or the window could not be shown: nothing shuts
-           down either (only 0 ever leads to a shutdown)
+  exit 2   bad arguments, or the window could not be shown or never got the
+           focus: nothing shuts down either (only 0 ever leads to a shutdown)
 Nothing is printed on stdout; no sound (Bass never talks back).
 """
 
@@ -35,8 +44,10 @@ from PySide6.QtWidgets import (
 )
 
 ICON = "bass-voice"
+APP_ID = "org.bass.voice"  # the Wayland app id the KWin rule matches
 SECONDS = 10
 POLL_MS = 100
+ACTIVATE_WITHIN = 1.5  # seconds for the window to get the focus, else exit 2
 
 # The Bass look (as the game-start window).
 BG = "#0b0d14"
@@ -83,12 +94,13 @@ def _label(text: str, name: str) -> QLabel:
 
 class CountdownWindow(QDialog):
     def __init__(self, seconds: float = SECONDS, cancel_file: str | None = None,
-                 clock: Callable[[], float] = time.monotonic, parent=None):
+                 clock: Callable[[], float] = time.monotonic, key: str | None = None, parent=None):
         super().__init__(parent)
         self.seconds = float(seconds)
         self.cancel_file = cancel_file
         self.clock = clock
-        self.outcome: str | None = None  # "timeout" (shut down) or "cancel"
+        self.outcome: str | None = None  # "timeout" (shut down), "cancel" or "unshown"
+        self.activated = False
         self.setObjectName("countdown")
         self.setWindowTitle("Shutting down - Bass")
         self.setWindowIcon(QIcon.fromTheme(ICON))
@@ -121,7 +133,8 @@ class CountdownWindow(QDialog):
         lay.addSpacing(6)
         self.detail = _label("Steam and your games close first.", "detail")
         lay.addWidget(self.detail)
-        self.hint = _label("Any key or click cancels, or say \u201cBass, cancel\u201d.", "hint")
+        # the spoken phrase never splits over two lines
+        self.hint = _label(hint_text(key).replace("Bass, cancel", "Bass,\u00a0cancel"), "hint")
         self.hint.setWordWrap(True)
         lay.addWidget(self.hint)
         lay.addSpacing(8)
@@ -147,6 +160,7 @@ class CountdownWindow(QDialog):
         self.timer.timeout.connect(self._tick)
         self._show(self.seconds)
         self.timer.start()
+        QTimer.singleShot(int(ACTIVATE_WITHIN * 1000), self._check_activated)
         self.cancel_button.setFocus()
 
     # -- countdown --------------------------------------------------------------------
@@ -165,9 +179,29 @@ class CountdownWindow(QDialog):
             return
         left = self.remaining()
         if left <= 0:
-            self._finish("timeout")
+            # Only a countdown the owner could see and stop shuts down.
+            self._finish("timeout" if self.activated and self.isActiveWindow() else "unshown")
         else:
             self._show(left)
+
+    # -- focus ---------------------------------------------------------------------------
+    def event(self, ev: QEvent) -> bool:
+        if ev.type() == QEvent.WindowActivate:
+            self._activation(True)
+        elif ev.type() == QEvent.WindowDeactivate:
+            self._activation(False)
+        return super().event(ev)
+
+    def _activation(self, active: bool):
+        if active:
+            self.activated = True
+        elif self.activated and self.outcome is None:
+            self.cancel()  # the focus went elsewhere: like a click outside
+
+    def _check_activated(self):
+        if not self.activated and self.outcome is None:
+            print("bass countdown: the window did not get the focus; not shutting down", file=sys.stderr)
+            self._finish("unshown")
 
     # -- cancel -------------------------------------------------------------------------
     def eventFilter(self, obj: QObject, ev: QEvent) -> bool:
@@ -200,13 +234,21 @@ class CountdownWindow(QDialog):
         self.done(self.exit_code())
 
     def exit_code(self) -> int:
-        return 0 if self.outcome == "timeout" else 1
+        return {"timeout": 0, "cancel": 1}.get(self.outcome or "", 2)
+
+
+def hint_text(key: str | None) -> str:
+    """How to cancel; the voice key as configured (first one), if any."""
+    key = (key or "").split("\t")[0].strip()
+    if not key or key.lower() == "none":
+        return "Any key or click cancels."
+    return f"Any key or click cancels, or tap {key} and say \u201cBass, cancel\u201d."
 
 
 def run(seconds: float = SECONDS, cancel_file: str | None = None,
-        on_show: Callable[[CountdownWindow], None] | None = None) -> int:
-    """Show the countdown. 0 = time ran out (shut down), 1 = cancelled."""
-    w = CountdownWindow(seconds, cancel_file)
+        on_show: Callable[[CountdownWindow], None] | None = None, key: str | None = None) -> int:
+    """Show the countdown. 0 = time ran out (shut down), 1 = cancelled, 2 = never got the focus."""
+    w = CountdownWindow(seconds, cancel_file, key=key)
     w.show()
     w.raise_()
     w.activateWindow()
@@ -216,8 +258,8 @@ def run(seconds: float = SECONDS, cancel_file: str | None = None,
     return w.exit_code()
 
 
-def _args(argv: list[str]) -> tuple[float, str | None]:
-    seconds, cancel_file = float(SECONDS), None
+def _args(argv: list[str]) -> tuple[float, str | None, str | None]:
+    seconds, cancel_file, key = float(SECONDS), None, None
     it = iter(argv[1:])
     for a in it:
         if a == "--seconds":
@@ -226,24 +268,27 @@ def _args(argv: list[str]) -> tuple[float, str | None]:
                 raise ValueError("bad --seconds")
         elif a == "--cancel-file":
             cancel_file = next(it)
+        elif a == "--key":
+            key = next(it)
         else:
             raise ValueError(f"unknown argument {a}")
-    return seconds, cancel_file
+    return seconds, cancel_file, key
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     try:
-        seconds, cancel_file = _args(argv)
+        seconds, cancel_file, key = _args(argv)
     except (ValueError, StopIteration):
-        print("usage: python3 -m bass_cc.countdown [--seconds N] [--cancel-file PATH]  (run by bass voice shutdown)",
+        print("usage: python3 -m bass_cc.countdown [--seconds N] [--cancel-file PATH] [--key KEY]"
+              "  (run by bass voice shutdown)",
               file=sys.stderr)
         return 2
     try:
         app = QApplication.instance() or QApplication(argv[:1])
-        app.setDesktopFileName("org.bass.voice")
+        app.setDesktopFileName(APP_ID)
         app.setPalette(_dark_palette())
-        return run(seconds, cancel_file)
+        return run(seconds, cancel_file, key=key)
     except Exception as e:  # no window, no shutdown
         print(f"bass countdown: {e}", file=sys.stderr)
         return 2

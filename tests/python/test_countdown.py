@@ -1,9 +1,11 @@
 """The shutdown countdown (bass_cc.countdown), started by `bass voice shutdown`.
 
-Contract: exit 0 only when the 10 s ran out (then Bass shuts down); any key,
-a click anywhere in the window, Cancel, closing it or the voice cancel file
+Contract: exit 0 only when the 10 s ran out with the window shown and active
+(then Bass shuts down); any key, a click anywhere in the window, Cancel,
+closing it, the focus going to another window or the voice cancel file
 ($XDG_RUNTIME_DIR/bass/voice.cancel, "Bass, cancel") cancel it: exit 1.
-Bad arguments or a broken window: exit 2 (Bass does not shut down).
+Bad arguments, a broken window or one that never got the focus (e.g. behind
+a fullscreen game): exit 2 (Bass does not shut down).
 """
 
 from pathlib import Path
@@ -33,11 +35,21 @@ class Clock:
         return self.t
 
 
-def window(qapp, seconds=10, cancel_file=None, clock=None):
+def window(qapp, seconds=10, cancel_file=None, clock=None, key="Meta+Z"):
     from bass_cc.countdown import CountdownWindow
-    w = CountdownWindow(seconds=seconds, cancel_file=cancel_file, clock=clock or Clock())
+    w = CountdownWindow(seconds=seconds, cancel_file=cancel_file, clock=clock or Clock(), key=key)
     w.show()
+    assert QTest.qWaitForWindowActive(w, 2000)
     return w
+
+
+def never_active(monkeypatch):
+    """A window the compositor never gives the focus (e.g. behind a fullscreen game)."""
+    from bass_cc import countdown
+    real = countdown.CountdownWindow._activation
+    monkeypatch.setattr(countdown.CountdownWindow, "_activation",
+                        lambda self, active: None if active else real(self, active))
+    monkeypatch.setattr(countdown, "ACTIVATE_WITHIN", 0.2)
 
 
 def test_counts_down_from_10_and_says_what_happens(qapp):
@@ -175,3 +187,82 @@ def test_a_broken_window_is_exit_2_never_0(qapp, monkeypatch):
         raise RuntimeError("no display")
     monkeypatch.setattr(countdown, "CountdownWindow", boom)
     assert countdown.main(["bass-countdown", "--seconds", "1"]) == 2
+
+
+# -- fail closed: a countdown the owner may not see never shuts down ------------------------
+
+def test_a_window_that_never_gets_the_focus_exits_2(qapp, monkeypatch):
+    never_active(monkeypatch)
+    from bass_cc.countdown import CountdownWindow
+    w = CountdownWindow(seconds=10, clock=Clock())
+    w.show()
+    QTest.qWait(500)
+    assert not w.activated
+    assert w.outcome == "unshown"
+    assert w.exit_code() == 2
+
+
+def test_run_never_returns_0_without_the_focus(qapp, monkeypatch):
+    never_active(monkeypatch)
+    from bass_cc.countdown import run
+    assert run(seconds=0.1) == 2  # time up before the focus deadline: still not 0
+    assert run(seconds=5) == 2
+
+
+def test_time_up_while_not_the_active_window_is_not_a_shutdown(qapp):
+    from bass_cc.countdown import CountdownWindow
+    clock = Clock()
+    w = CountdownWindow(seconds=10, clock=clock)  # never shown
+    w.activated = True
+    clock.t += 10
+    w._tick()
+    assert w.outcome == "unshown"
+    assert w.exit_code() == 2
+
+
+def test_losing_the_focus_to_another_window_cancels(qapp):
+    from PySide6.QtWidgets import QWidget
+    w = window(qapp)
+    other = QWidget()
+    other.show()
+    other.activateWindow()
+    assert QTest.qWaitForWindowActive(other, 2000)
+    assert w.outcome == "cancel"
+    assert w.exit_code() == 1
+    other.close()
+
+
+def test_the_window_has_the_app_id_of_the_kwin_rule(qapp):
+    from bass_cc import countdown
+    assert countdown.APP_ID == "org.bass.voice"
+    rules = (Path(__file__).resolve().parents[2] / "packages" / "bass-settings" / "kwin" / "kwinrulesrc").read_text()
+    assert "wmclass=org.bass.voice\n" in rules
+
+
+# -- the hint names the voice key ------------------------------------------------------------
+
+@pytest.mark.parametrize("key,text", [
+    ("Meta+Z", "Any key or click cancels, or tap Meta+Z and say \u201cBass, cancel\u201d."),
+    ("Meta+Shift+V\tMeta+X", "Any key or click cancels, or tap Meta+Shift+V and say \u201cBass, cancel\u201d."),
+    ("none", "Any key or click cancels."),
+    ("", "Any key or click cancels."),
+    (None, "Any key or click cancels."),
+])
+def test_hint_text(qapp, key, text):
+    from bass_cc.countdown import hint_text
+    assert hint_text(key) == text
+    w = window(qapp, key=key)
+    assert w.hint.text() == text.replace("Bass, cancel", "Bass,\u00a0cancel")
+
+
+def test_main_takes_the_key(qapp, tmp_path, monkeypatch):
+    from bass_cc import countdown
+    seen = {}
+
+    def fake_run(seconds, cancel_file, key=None):
+        seen.update(seconds=seconds, cancel_file=cancel_file, key=key)
+        return 0
+    monkeypatch.setattr(countdown, "run", fake_run)
+    assert countdown.main(["x", "--seconds", "10", "--cancel-file", "c", "--key", "Meta+Z"]) == 0
+    assert seen == {"seconds": 10.0, "cancel_file": "c", "key": "Meta+Z"}
+    assert countdown.main(["x", "--key"]) == 2

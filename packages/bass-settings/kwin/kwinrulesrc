@@ -1,0 +1,22 @@
+# Bass: KWin window rule for the "Bass, kill frequency" shutdown countdown
+# (bass_cc.countdown, Wayland app id org.bass.voice). Installed as
+# /etc/xdg/kwinrulesrc: KWin opens kwinrulesrc with KConfig::NoGlobals, which
+# still cascades $XDG_CONFIG_DIRS, and RuleBookSettings::usrRead loads every
+# rule group it finds (not only those in a user's [General] Order), so this
+# rule applies next to the owner's own rules (kwin src/rulebooksettings.cpp).
+# Keys and values: kwin src/rulesettings.kcfg; 2 = Rules::Force, wmclassmatch
+# 1 = Rules::ExactMatch. The layer rule needs KWin 6.1 or later.
+#  - keep above, and the critical-notification layer: above an active
+#    fullscreen game (ActiveLayer), so the countdown is seen and clickable;
+#  - focus stealing prevention None: it takes the keyboard from the game, so
+#    any key cancels (the window itself refuses to shut down without focus).
+[bass-voice-countdown]
+Description=Bass shutdown countdown: on top of everything, with the focus
+wmclass=org.bass.voice
+wmclassmatch=1
+above=true
+aboverule=2
+layer=critical-notification
+layerrule=2
+fsplevel=0
+fsplevelrule=2

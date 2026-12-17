@@ -31,6 +31,8 @@ case "$*" in
     [ -f "$BASS_STUB_FIXTURES/pactl.list.rc" ] && exit "$(cat "$BASS_STUB_FIXTURES/pactl.list.rc")"
     cat "$BASS_STUB_FIXTURES/source-outputs.json" 2>/dev/null || echo '[]' ;;
   "list short sources") cat "$BASS_STUB_FIXTURES/sources" 2>/dev/null ;;
+  set-source-output-mute*" 0")
+    [ -f "$BASS_STUB_FIXTURES/pactl.unmute.rc" ] && exit "$(cat "$BASS_STUB_FIXTURES/pactl.unmute.rc")" ;;
   set-source-output-mute*)
     [ -f "$BASS_STUB_FIXTURES/pactl.mute.rc" ] && exit "$(cat "$BASS_STUB_FIXTURES/pactl.mute.rc")" ;;
 esac
@@ -120,6 +122,15 @@ not_called() {
   fi
 }
 
+# not_running <pidfile>: the process in pidfile has gone (a bare `! cmd` would
+# not fail a bats test)
+not_running() {
+  if kill -0 "$(cat "$1")" 2>/dev/null; then
+    echo "still running: $1" >&2
+    return 1
+  fi
+}
+
 # line number of the first log line that starts with $1
 line_of() { grep -nF -- "$1" "$BASS_TEST_LOG" | head -n1 | cut -d: -f1; }
 
@@ -185,7 +196,7 @@ print(json.dumps(mod.GRAMMAR)); assert "vosk" not in sys.modules' "$BASS_REPO_DI
   [ "$(line_of "pactl set-source-output-mute 75 0")" -gt "$(line_of "recognise")" ]
   [ ! -e "$RT/voice.muted" ]
   # parec is not left running
-  ! kill -0 "$(cat "$PAREC_PID")" 2>/dev/null
+  not_running "$PAREC_PID"
 }
 
 @test "end to end with the real recogniser (fake Vosk): parec audio -> Bass, goodnight -> suspend" {
@@ -230,7 +241,7 @@ sys.stdout.buffer.write(b"".join(r.randint(-8000, 8000).to_bytes(2, "little", si
   ding_played
   assert_called "systemctl suspend"
   assert_called "pactl set-source-output-mute 75 0"
-  ! kill -0 "$(cat "$PAREC_PID")" 2>/dev/null
+  not_running "$PAREC_PID"
 }
 
 @test "listen without the GoXLR records from the default source" {
@@ -268,7 +279,7 @@ sys.stdout.buffer.write(b"".join(r.randint(-8000, 8000).to_bytes(2, "little", si
   run "$BASS" voice listen
   [ "$status" -eq 0 ]
   ding_played
-  assert_called "countdown --seconds 10 --cancel-file $RT/voice.cancel"
+  assert_called "countdown --seconds 10 --cancel-file $RT/voice.cancel --key Meta+Z"
   assert_called "steam -shutdown"
   assert_called "$SHUTDOWN"
   local c s p
@@ -349,6 +360,42 @@ sys.stdout.buffer.write(b"".join(r.randint(-8000, 8000).to_bytes(2, "little", si
   [ "$status" -eq 1 ]
 }
 
+@test "grandMA3 running = bass ma3 launch's lock is held, whatever the processes are called" {
+  mkdir -p "$RT"
+  bash -c 'exec 9>"$1"; flock -s 9; exec sleep 3' _ "$RT/ma3.lock" &
+  BG=$!
+  for _ in $(seq 40); do flock -n "$RT/ma3.lock" true || break; sleep 0.05; done
+  run "$BASS" voice shutdown
+  [ "$status" -eq 1 ]
+  assert_called "$OSD bass-voice Save your show and close grandMA3 first"
+  not_called "countdown"
+  kill "$BG"
+  wait "$BG" 2>/dev/null || true
+  BG=""
+  # the lock file alone (MA3 closed) is not "running"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" voice shutdown
+  [ "$status" -eq 0 ]
+  assert_called "$SHUTDOWN"
+}
+
+@test "grandMA3 running = a process with WINEPREFIX=<the MA3 prefix>, whatever its name" {
+  local prefix="$BASS_ROOT/home/tester/.local/share/bass/ma3"
+  mkdir -p "$BASS_ROOT/proc/4242" "$BASS_ROOT/proc/4243" "$BASS_ROOT/proc/self"
+  printf 'HOME=/home/tester\0WINEPREFIX=%s/other\0' "$prefix" >"$BASS_ROOT/proc/4243/environ"
+  run bash -c 'source "$BASS_LIB/common.sh"; source "$BASS_LIB/ma3.sh"; bass_ma3_running'
+  [ "$status" -eq 1 ]
+  printf 'HOME=/home/tester\0WINEPREFIX=%s\0WINEARCH=win64\0' "$prefix" >"$BASS_ROOT/proc/4242/environ"
+  run bash -c 'source "$BASS_LIB/common.sh"; source "$BASS_LIB/ma3.sh"; bass_ma3_running'
+  [ "$status" -eq 0 ]
+  run "$BASS" voice shutdown
+  [ "$status" -eq 1 ]
+  not_called "countdown"
+  printf 'WINEPREFIX=%s/\0' "$prefix" >"$BASS_ROOT/proc/4242/environ"
+  run bash -c 'source "$BASS_LIB/common.sh"; source "$BASS_LIB/ma3.sh"; bass_ma3_running'
+  [ "$status" -eq 0 ]
+}
+
 @test "grandMA3 opened during the countdown: still nothing shuts down" {
   cat >"$FB/countdown" <<'X'
 #!/usr/bin/env bash
@@ -376,6 +423,8 @@ X
 @test "a broken countdown window never shuts down" {
   echo 2 >"$FX/countdown.rc"
   run "$BASS" voice shutdown
+  [ "$status" -eq 1 ]
+  assert_called "$OSD bass-voice Couldn't show the countdown — not shutting down"
   not_called "org.kde.Shutdown"
   not_called "poweroff"
   rm -f "$FX/countdown.rc"
@@ -391,7 +440,7 @@ X
   echo 5 >"$FX/countdown.secs"
   "$BASS" voice shutdown >"$BASS_ROOT/shutdown.out" 2>&1 &
   BG=$!
-  wait_called "countdown --seconds 10 --cancel-file $RT/voice.cancel"
+  wait_called "countdown --seconds 10 --cancel-file $RT/voice.cancel --key Meta+Z"
   # the second tap: the first listen is no longer holding the voice lock
   echo cancel >"$FX/heard"
   run "$BASS" voice listen
@@ -411,7 +460,7 @@ X
   echo shutdown >"$FX/heard"
   "$BASS" voice listen >/dev/null 2>&1 &
   BG=$!
-  wait_called "countdown --seconds 10 --cancel-file $RT/voice.cancel"
+  wait_called "countdown --seconds 10 --cancel-file $RT/voice.cancel --key Meta+Z"
   echo cancel >"$FX/heard"
   run "$BASS" voice listen
   [ "$status" -eq 0 ]
@@ -419,6 +468,41 @@ X
   BG=""
   [ "$(grep -c '^recognise' "$BASS_TEST_LOG")" -eq 2 ]
   not_called "org.kde.Shutdown"
+}
+
+@test "the real countdown runs isolated (python3 -I) with the voice key" {
+  unset BASS_VOICE_COUNTDOWN
+  cat >"$FB/python3" <<'X'
+#!/usr/bin/env bash
+printf '%s\n' "python3 $*" >>"$BASS_TEST_LOG"
+exit 1
+X
+  chmod +x "$FB/python3"
+  run "$BASS" voice shutdown
+  assert_called "python3 -I -m bass_cc.countdown --seconds 10 --cancel-file $RT/voice.cancel --key Meta+Z"
+  not_called "org.kde.Shutdown"
+}
+
+@test "KWin rule: the countdown (app id org.bass.voice) is kept above fullscreen windows and gets the focus" {
+  local f="$BASS_REPO_DIR/packages/bass-settings/kwin/kwinrulesrc"
+  grep -qx 'kwin/kwinrulesrc /etc/xdg/kwinrulesrc 644' "$BASS_REPO_DIR/packages/bass-settings/files.manifest"
+  grep -qx 'APP_ID = "org.bass.voice"  # the Wayland app id the KWin rule matches' \
+    "$BASS_REPO_DIR/packages/bass-controlcenter/pysrc/bass_cc/countdown.py"
+  # one rule group, its keys as KWin's rulesettings.kcfg names them
+  [ "$(grep -c '^\[' "$f")" -eq 1 ]
+  grep -qx '\[bass-voice-countdown\]' "$f"
+  grep -qx 'wmclass=org.bass.voice' "$f"
+  grep -qx 'wmclassmatch=1' "$f"   # exact
+  grep -qx 'above=true' "$f"
+  grep -qx 'aboverule=2' "$f"      # force
+  grep -qx 'layer=critical-notification' "$f"
+  grep -qx 'layerrule=2' "$f"
+  grep -qx 'fsplevel=0' "$f"       # focus stealing prevention: none
+  grep -qx 'fsplevelrule=2' "$f"
+  # no [General]: a user's own rule list must not be replaced or replace it
+  if grep -q '^\[General\]' "$f"; then return 1; fi
+  # every other line is a comment or key=value
+  if grep -vE '^(#.*|\[[a-z-]+\]|[A-Za-z]+=.*|)$' "$f"; then return 1; fi
 }
 
 @test "a stale cancel from earlier does not cancel the next shutdown" {
@@ -432,7 +516,7 @@ X
   echo 2 >"$FX/countdown.secs"
   "$BASS" voice shutdown >/dev/null 2>&1 &
   BG=$!
-  wait_called "countdown --seconds 10 --cancel-file $RT/voice.cancel"
+  wait_called "countdown --seconds 10 --cancel-file $RT/voice.cancel --key Meta+Z"
   run "$BASS" voice shutdown
   [ "$status" -eq 0 ]
   [ "$(grep -c '^countdown' "$BASS_TEST_LOG")" -eq 1 ]
@@ -460,8 +544,8 @@ X
   [ "$rc" -eq 143 ]
   assert_called "pactl set-source-output-mute 75 0"
   assert_called "pactl set-source-output-mute 76 0"
-  ! kill -0 "$(cat "$PAREC_PID")" 2>/dev/null
-  ! kill -0 "$(cat "$RECOG_PID")" 2>/dev/null
+  not_running "$PAREC_PID"
+  not_running "$RECOG_PID"
   [ ! -e "$RT/voice.muted" ]
   no_ding
   not_called "systemctl"
@@ -486,7 +570,7 @@ X
   [ "$rc" -eq 130 ]
   assert_called "pactl set-source-output-mute 75 0"
   assert_called "pactl set-source-output-mute 76 0"
-  ! kill -0 "$(cat "$PAREC_PID")" 2>/dev/null
+  not_running "$PAREC_PID"
 }
 
 @test "recogniser failure: Vesktop unmuted, OSD, no ding, exit 1" {
@@ -519,7 +603,7 @@ X
   ((SECONDS - t0 < 5))
   [ "$status" -eq 1 ]
   assert_called "pactl set-source-output-mute 75 0"
-  ! kill -0 "$(cat "$PAREC_PID")" 2>/dev/null
+  not_running "$PAREC_PID"
 }
 
 @test "a Vesktop stream that appears while Bass listens is muted too, and unmuted after" {
@@ -551,13 +635,45 @@ X
 }
 
 @test "streams left muted by a listen that was killed hard are unmuted by the next tap" {
-  mkdir -p "$RT"
-  printf '75\n76\n' >"$RT/voice.muted"
+  mkdir -p "$RT/listen.Ab12Cd"
+  : >"$RT/listen.Ab12Cd/pcm"
+  # 75 and 76 are still muted Vesktop streams; 80 (Zen) and 90 (gone) are
+  # not Bass's to touch any more
+  printf '75\n76\n80\n90\n' >"$RT/voice.muted"
+  cat >"$FX/source-outputs.json" <<'J'
+[
+ {"index": 75, "mute": true, "properties": {"application.name": "Vesktop", "application.process.binary": "vesktop"}},
+ {"index": 76, "mute": true, "properties": {"application.process.binary": "vesktop"}},
+ {"index": 80, "mute": true, "properties": {"application.name": "Zen", "application.process.binary": "zen"}}
+]
+J
   echo none >"$FX/heard"
   run "$BASS" voice listen
   assert_called "pactl set-source-output-mute 75 0"
   assert_called "pactl set-source-output-mute 76 0"
+  not_called "set-source-output-mute 80"
+  not_called "set-source-output-mute 90"
   [ "$(line_of "pactl set-source-output-mute 75 0")" -lt "$(line_of "parec ")" ]
+  [ ! -e "$RT/voice.muted" ]
+  # the killed tap's recording dir is cleaned up as well
+  [ -z "$(find "$RT" -maxdepth 1 -name 'listen.*')" ]
+}
+
+@test "an unmute that fails keeps the id for the next tap" {
+  vesktop_streams
+  echo none >"$FX/heard"
+  echo 1 >"$FX/pactl.unmute.rc"
+  run "$BASS" voice listen
+  assert_called "pactl set-source-output-mute 75 0"
+  [ "$(cat "$RT/voice.muted")" = "$(printf '75\n76')" ]
+  # next tap: both still muted Vesktop streams, unmute works again
+  rm -f "$FX/pactl.unmute.rc"
+  sed -i 's/"mute": false/"mute": true/' "$FX/source-outputs.json"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" voice listen
+  assert_called "pactl set-source-output-mute 75 0"
+  assert_called "pactl set-source-output-mute 76 0"
+  [ ! -e "$RT/voice.muted" ]
 }
 
 @test "a second listen while one runs exits 0 and does nothing" {

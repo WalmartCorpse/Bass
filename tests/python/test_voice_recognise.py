@@ -267,3 +267,64 @@ def test_a_command_with_every_spelling_missing_is_reported(r, monkeypatch, model
 
 def test_bad_arguments(r):
     assert r.main(["--nope"], stdin=io.BytesIO(b""), stdout=io.StringIO()) == 2
+
+
+# -- the mic is let go as soon as listening ends --------------------------------------
+
+FAKE_VOSK_BLOCKING = '''
+import json, os, time
+def SetLogLevel(level): pass
+class Model:
+    def __init__(self, model_path=None, model_name=None, lang=None): pass
+class KaldiRecognizer:
+    def __init__(self, model, rate, grammar): pass
+    def AcceptWaveform(self, data): return False
+    def FinalResult(self):
+        # recognition "takes" until the test says so
+        release = os.environ["FAKE_VOSK_RELEASE"]
+        for _ in range(200):
+            if os.path.exists(release):
+                break
+            time.sleep(0.05)
+        return json.dumps({"text": "bass good night"})
+'''
+
+
+def test_stdin_is_closed_before_recognition_so_parec_stops(tmp_path, model_dir):
+    import os
+    import subprocess
+    import time
+    (tmp_path / "py" / "vosk").mkdir(parents=True)
+    (tmp_path / "py" / "vosk" / "__init__.py").write_text(FAKE_VOSK_BLOCKING)
+    release = tmp_path / "release"
+    env = dict(os.environ, PYTHONPATH=str(tmp_path / "py"), FAKE_VOSK_RELEASE=str(release),
+               BASS_VOICE_MODEL=str(model_dir))
+    p = subprocess.Popen([sys.executable, str(SCRIPT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, env=env)
+    try:
+        os.set_blocking(p.stdin.fileno(), False)
+        data = tone(0.5) + silence(1.0)
+        pos, broken, deadline = 0, False, time.monotonic() + 5
+        while time.monotonic() < deadline:  # like parec: keep writing audio
+            try:
+                pos += os.write(p.stdin.fileno(), data[pos:pos + 3200] or silence(0.1))
+                pos = min(pos, len(data))
+            except BlockingIOError:
+                time.sleep(0.01)
+            except BrokenPipeError:
+                broken = True
+                break
+        assert broken, "the recogniser kept the pipe open: parec would keep the mic"
+        assert p.poll() is None  # ... while recognition is still running
+        release.write_text("")
+        out, err = p.communicate(timeout=10)
+        assert p.returncode == 0, err
+        assert out == b"goodnight\n"
+    finally:
+        try:
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        if p.poll() is None:
+            p.kill()
+            p.wait()

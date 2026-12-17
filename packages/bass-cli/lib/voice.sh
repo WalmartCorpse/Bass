@@ -106,15 +106,17 @@ _voice_busctl() {
 
 # ---- Vesktop's microphone ------------------------------------------------------
 
-# _voice_vesktop_ids: the index of every Vesktop capture stream that is not
-# muted. Exit 1 if the streams could not be listed.
+# _voice_vesktop_ids [muted]: the index of every Vesktop capture stream that
+# is not muted (with "muted": that is muted). Exit 1 if the streams could not
+# be listed.
 _voice_vesktop_ids() {
-  local json
+  local json want=false
+  [[ "${1:-}" == muted ]] && want=true
   json="$(pactl -f json list source-outputs 2>/dev/null)" || return 1
-  jq -r '.[]
+  jq -r --argjson want "$want" '.[]
     | select([.properties["application.name"], .properties["application.process.binary"]]
              | map((. // "") | ascii_downcase) | any(. == "vesktop"))
-    | select(.mute != true) | .index' <<<"$json"
+    | select((.mute == true) == $want) | .index' <<<"$json"
 }
 
 # _voice_mute_vesktop: mute Vesktop's unmuted capture streams, recording each
@@ -133,15 +135,30 @@ _voice_mute_vesktop() {
   return 0
 }
 
-# _voice_unmute: unmute what Bass muted (a stream that has gone is fine).
+# _voice_unmute [leftover]: unmute what Bass muted. An id whose unmute fails
+# stays in voice.muted for the next tap. With "leftover" (ids a killed tap
+# left behind), only an id that is still a muted Vesktop stream is unmuted
+# (any other is dropped: it is gone, or not Bass's to touch any more); if the
+# streams cannot be listed, the file is kept for the next tap.
 _voice_unmute() {
-  local rt id
+  local rt id failed="" muted=""
   rt="$(_voice_rt)"
   [[ -f "$rt/voice.muted" ]] || return 0
+  if [[ "${1:-}" == leftover ]]; then
+    muted="$(_voice_vesktop_ids muted)" || return 0
+  fi
   while IFS= read -r id; do
-    [[ "$id" =~ ^[0-9]+$ ]] && pactl set-source-output-mute "$id" 0 >/dev/null 2>&1
+    [[ "$id" =~ ^[0-9]+$ ]] || continue
+    if [[ "${1:-}" == leftover ]] && ! grep -qxF "$id" <<<"$muted"; then
+      continue
+    fi
+    pactl set-source-output-mute "$id" 0 >/dev/null 2>&1 || failed+="$id"$'\n'
   done <"$rt/voice.muted"
-  rm -f "$rt/voice.muted"
+  if [[ -n "$failed" ]]; then
+    printf "%s" "$failed" >"$rt/voice.muted"
+  else
+    rm -f "$rt/voice.muted"
+  fi
 }
 
 # ---- listen ----------------------------------------------------------------------
@@ -187,7 +204,8 @@ _voice_listen() {
   trap '_voice_stop; exit 130' INT
   trap '_voice_stop; exit 143' TERM
   trap '_voice_stop; exit 129' HUP
-  _voice_unmute # left muted by a listen that was killed outright
+  _voice_unmute leftover # left muted by a listen that was killed outright
+  rm -rf "$rt"/listen.* # its recording dir too (the lock says no tap is running)
 
   _voice_osd "Listening…"
   if ! _voice_mute_vesktop; then
@@ -294,13 +312,22 @@ _voice_shutdown() {
   if [[ -n "${BASS_VOICE_COUNTDOWN:-}" ]]; then
     countdown=("$BASS_VOICE_COUNTDOWN")
   else
-    countdown=(python3 -m bass_cc.countdown)
+    # -I: a stray bass_cc in the current or home directory cannot stand in
+    countdown=(python3 -I -m bass_cc.countdown)
   fi
-  # Exit 0 only when the 10 s ran out; a key, a click, Cancel, "Bass, cancel",
-  # a window that cannot show or hangs: no shutdown. XDG_ACTIVATION_TOKEN (from
-  # kglobalaccel's launch) is passed on, so the window may take the focus.
+  # Exit 0 only when the 10 s ran out in a window the owner could see and
+  # stop. 1: cancelled (a key, a click, Cancel, "Bass, cancel"). Anything
+  # else (it could not show, never got the focus, hung): no shutdown either.
+  # XDG_ACTIVATION_TOKEN (from kglobalaccel's launch) is passed on, so the
+  # window may take the focus.
   env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 60 "${countdown[@]}" --seconds 10 --cancel-file "$cancel" \
-    </dev/null {lockfd}>&- || rc=$?
+    --key "$(_voice_key)" </dev/null {lockfd}>&- || rc=$?
+  if ((rc != 0 && rc != 1)); then
+    rm -f "$cancel"
+    _voice_osd "Couldn't show the countdown — not shutting down"
+    echo "bass voice: the countdown window could not be shown (exit $rc); not shutting down" >&2
+    return 1
+  fi
   if ((rc != 0)) || [[ -e "$cancel" ]]; then
     _voice_cancelled "$cancel"
     return 0

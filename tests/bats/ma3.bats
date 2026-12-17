@@ -330,3 +330,48 @@ seed_prefix() {
   ! grep -q '^bwrap' "$BASS_TEST_LOG"
   grep -q '^wine C:' "$BASS_TEST_LOG"
 }
+
+# ---- "grandMA3 is running" for bass voice shutdown ------------------------------
+
+@test "ma3 launch holds ma3.lock while MA3 runs (not passed to MA3), and lets go after" {
+  command -v flock >/dev/null || skip "flock not installed"
+  seed_prefix
+  run "$BASS" ma3 install "$INST"
+  local fb="$BASS_ROOT/fakebin" lock="$BASS_ROOT/run/user/1000/bass/ma3.lock"
+  mkdir -p "$fb"
+  # wine: for the MA3 program itself, report whether the lock is held, whether
+  # this process got the lock's descriptor, and what bass_ma3_running says
+  cat >"$fb/wine" <<X
+#!/usr/bin/env bash
+"$BASS_REPO_DIR/tests/stubs/wine" "\$@"
+case "\$1" in
+  C:*)
+    if flock -n "$lock" true; then echo "lock free" >>"\$BASS_TEST_LOG"; else echo "lock held" >>"\$BASS_TEST_LOG"; fi
+    for fd in /proc/\$\$/fd/*; do
+      [ "\$(readlink "\$fd")" = "$lock" ] && echo "fd inherited" >>"\$BASS_TEST_LOG"
+    done
+    run=\$(bash -c 'source "\$1/common.sh"; source "\$1/ma3.sh"; bass_ma3_running && echo yes || echo no' _ "\$BASS_LIB")
+    echo "running \$run" >>"\$BASS_TEST_LOG"
+    ;;
+esac
+X
+  chmod +x "$fb/wine"
+  : >"$BASS_TEST_LOG"
+  PATH="$fb:$PATH" run "$BASS" ma3 launch
+  [ "$status" -eq 0 ]
+  assert_called "lock held"
+  assert_called "running yes"
+  if grep -qx "fd inherited" "$BASS_TEST_LOG"; then
+    echo "MA3 got the lock's descriptor" >&2
+    return 1
+  fi
+  # MA3 closed: not running any more
+  flock -n "$lock" true
+  run bash -c 'source "$BASS_LIB/common.sh"; source "$BASS_LIB/ma3.sh"; bass_ma3_running'
+  [ "$status" -eq 1 ]
+}
+
+@test "ma3.sh passes shellcheck" {
+  command -v shellcheck >/dev/null || skip "shellcheck not installed"
+  shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/ma3.sh"
+}
