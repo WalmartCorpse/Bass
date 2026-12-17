@@ -33,9 +33,9 @@ class FakeClient(BassClient):
                                               competitive=True)
     def game_prompt(self): return True
     def set_game_prompt(self, on): self.calls.append(("prompt", on))
-    def game_add_all(self):
+    def game_add_all_argv(self):
         self.calls.append(("add_all",))
-        return "1 game now starts through Bass (launch option: bass-game %command%)."
+        return _py_exit(0, "1 game now starts through Bass (launch option: bass-game %command%).")
     def voice(self): return VoiceStatus(enabled=True, key="Meta+Z", model=True, vosk=True)
     def set_voice(self, on): self.calls.append(("voice", on))
     def set_hear(self, on): self.calls.append(("hear", on))
@@ -53,6 +53,12 @@ class FakeClient(BassClient):
 @pytest.fixture(scope="module")
 def qapp():
     return QApplication.instance() or QApplication([])
+
+
+def _py_exit(code, out):
+    """argv of a process that prints out and exits with code."""
+    import sys
+    return [sys.executable, "-c", f"print({out!r}); raise SystemExit({code})"]
 
 
 def _wait(qapp, cond, limit=5):
@@ -336,33 +342,46 @@ def test_games_page_puts_every_game_through_bass(qapp):
     assert "1 game" in page.through.text()   # Dota 2 is not through Bass yet
     assert page.add_all_btn.text() == "Put every game through Bass"
     page.add_all_btn.click()
+    assert not page.add_all_btn.isEnabled() and "Adding" in page.status.text()   # busy while it runs
     _wait(qapp, lambda: "now starts through Bass" in page.status.text())
     assert ("add_all",) in w.client.calls
+    _wait(qapp, lambda: page.add_all_btn.isEnabled())
 
 
-def test_games_page_add_all_says_quit_steam_when_refused(qapp):
+def test_games_page_add_all_says_quit_steam_only_when_steam_runs(qapp):
     from bass_cc.pages.games import GamesPage
 
     class Running(FakeClient):
-        def game_add_all(self): raise SteamOpen("bass game add --all refused (exit 1)")
+        def game_add_all_argv(self): return _py_exit(4, "")
     _w, page = _page(qapp, Running(), GamesPage)
     page.add_all_btn.click()
     _wait(qapp, lambda: "Quit Steam" in page.status.text())
-    assert "Quit Steam" in page.status.text()
 
     class NoUser(FakeClient):
-        def game_add_all(self): raise SteamNotSetUp("Steam is not set up yet")
+        def game_add_all_argv(self): return _py_exit(3, "")
     _w, page = _page(qapp, NoUser(), GamesPage)
     page.add_all_btn.click()
     _wait(qapp, lambda: "log in" in page.status.text())
     assert "Quit Steam" not in page.status.text()
 
-    class Broken(FakeClient):
-        def game_add_all(self): raise BassError("bass game add --all failed (exit 2)")
-    _w, page = _page(qapp, Broken(), GamesPage)
-    page.add_all_btn.click()
-    _wait(qapp, lambda: "did not work" in page.status.text())
-    assert "Quit Steam" not in page.status.text() and "exit 2" in page.status.text()
+    # exit 1 (a file could not be changed) and anything else is not "Steam is open"
+    for code in (1, 2):
+        class Broken(FakeClient):
+            def game_add_all_argv(self): return _py_exit(code, "")
+        _w, page = _page(qapp, Broken(), GamesPage)
+        page.add_all_btn.click()
+        _wait(qapp, lambda: "did not work" in page.status.text())
+        assert "Quit Steam" not in page.status.text() and f"exit {code}" in page.status.text()
+        assert page.add_all_btn.isEnabled()
+
+
+def test_games_page_reset_form_turns_boost_back_on(qapp):
+    from bass_cc.pages.games import GamesPage
+    _w, page = _page(qapp, FakeClient(), GamesPage)
+    page.boost.setChecked(False)
+    page._reset_form()
+    assert page.boost.isChecked() and page.surround.isChecked()
+    assert not page.mangohud.isChecked() and not page.framegen.isChecked() and not page.dlss.isChecked()
 
 
 def test_games_page_game_start_window_switch(qapp):
@@ -442,6 +461,16 @@ def test_sound_page_updates_1_2_sound_on_load_and_offers_update_now(qapp):
     page.update_btn.click()
     _wait(qapp, lambda: ("update_now",) in w.client.calls)
     assert ("update_now",) in w.client.calls
+
+
+def test_sound_page_no_7_1_update_note_for_an_eq_only_setup(qapp):
+    from bass_cc.pages.sound import SoundPage
+
+    class EqOnly(FakeClient):
+        def hear(self): return HearStatus(hear=True, surround=False, eq=True, live=False)
+    _w, page = _page(qapp, EqOnly(), SoundPage)
+    _wait(qapp, lambda: page.setup_btn.isVisibleTo(page))
+    assert not page.update_note.isVisibleTo(page) and not page.update_btn.isVisibleTo(page)
 
 
 def test_sound_page_no_update_note_when_live_unknown_or_just_set_up(qapp):

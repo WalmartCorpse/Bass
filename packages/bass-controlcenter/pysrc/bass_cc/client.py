@@ -34,8 +34,7 @@ class BassError(Exception):
 
 
 class SteamOpen(BassError):
-    """bass game add --all refused (exit 1): Steam is running (or one of its
-    settings files could not be changed)."""
+    """bass game add --all refused (exit 4): Steam is running."""
 
 
 class SteamNotSetUp(BassError):
@@ -458,13 +457,19 @@ class BassClient:
             raise ValueError(appid)
         self._do_strict("game", "add", str(appid))
 
-    def game_add_all(self) -> str:
-        """Put bass-game into every installed game not yet through Bass (Steam
-        tools skipped). Steam must be closed: refused (BassError) while it runs.
+    @staticmethod
+    def game_add_all_argv() -> list[str]:
+        """`bass game add --all` can take minutes with a big library: the page
+        runs it as a QProcess, not through the 60 s runner."""
+        return [BASS, "game", "add", "--all"]
+
+    @staticmethod
+    def parse_game_add_all(rc: int, out: str) -> str:
+        """Exit 4 = Steam is running, 3 = Steam not set up; any other failure
+        (1: a file could not be changed, a missing bass, ...) is a plain BassError.
         Returns bass's one-line summary."""
-        rc, out = self._run([BASS, "game", "add", "--all"])
-        if rc == 1:
-            raise SteamOpen("bass game add --all refused (exit 1)")
+        if rc == 4:
+            raise SteamOpen("bass game add --all refused (exit 4)")
         if rc == 3:
             raise SteamNotSetUp("Steam is not set up yet")
         if rc != 0:

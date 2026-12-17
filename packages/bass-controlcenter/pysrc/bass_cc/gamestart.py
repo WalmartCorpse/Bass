@@ -493,7 +493,7 @@ def run(appid: str, client: BassClient | None = None, out: TextIO | None = None,
         return 1
     try:  # 7.1 not set up yet? Unknown counts as set up (no line).
         st = client.hear()
-        hear_ready = st.hear or not st.available
+        hear_ready = (st.hear and st.surround) or not st.available
     except Exception:
         hear_ready = True
     w = GameStartWindow(client, profile, seconds, hear_ready=hear_ready)

@@ -3,8 +3,8 @@ from __future__ import annotations
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QPushButton, QWidget)
 
-from ..bg import call_async
-from ..client import BassError, SteamNotSetUp, SteamOpen
+from ..bg import call_async, run_process
+from ..client import BassClient, BassError, SteamNotSetUp, SteamOpen
 from .base import Page
 
 ULTRAWIDE = [("Off (game decides)", "off"), ("16:9 in the middle", "center"),
@@ -133,21 +133,23 @@ class GamesPage(Page):
         call_async(read, done, self)
 
     def add_all(self):
+        # A big library takes minutes: a background process (no 60 s limit),
+        # the button off and a busy line meanwhile.
         self.add_all_btn.setEnabled(False)
-        self.say("Adding...")
+        self.say("Adding every game... this can take a few minutes. Keep this window open.")
 
-        def done(summary, err):
+        def done(code, out):
             self.add_all_btn.setEnabled(True)
-            if isinstance(err, SteamOpen):
+            try:
+                self.say(BassClient.parse_game_add_all(code, out))
+            except SteamOpen:
                 self.say("Steam is open: Quit Steam (Steam > Exit) and try again. Steam rewrites its settings when it closes.")
-            elif isinstance(err, SteamNotSetUp):
+            except SteamNotSetUp:
                 self.say("Steam isn't set up yet: start Steam, log in once, then try again.")
-            elif err:
-                self.say(f"That did not work: {err}")
-            else:
-                self.say(str(summary))
+            except BassError as e:
+                self.say(f"That did not work: {e}")
             self.refresh()
-        call_async(self.client.game_add_all, done, self)
+        self._add_all_proc = run_process(self.client.game_add_all_argv(), done, self)
 
     def set_prompt(self, on: bool):
         def done(_r, err):
@@ -157,12 +159,13 @@ class GamesPage(Page):
         call_async(lambda: self.client.set_game_prompt(on), done, self)
 
     def _reset_form(self):
-        """Bass defaults (7.1 on, everything else off), so nothing from the previous game
+        """Bass defaults (7.1 and Boost on, everything else off), so nothing from the previous game
         can be saved into this one."""
         self.args.clear()
         self.ultrawide.setCurrentIndex(0)
-        for box in (self.boost, self.mangohud, self.framegen, self.dlss):
+        for box in (self.mangohud, self.framegen, self.dlss):
             box.setChecked(False)
+        self.boost.setChecked(True)
         self.mult.setCurrentIndex(0)
         self.fps_cap.setCurrentIndex(0)
         self.proton.clear()

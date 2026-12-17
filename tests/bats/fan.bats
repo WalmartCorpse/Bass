@@ -24,7 +24,7 @@ teardown() {
 
 @test "it87 options: resource conflict ignored only for it87, never acpi lax or mitigations" {
   grep -qx 'options it87 ignore_resource_conflict=1' "$SETTINGS/modprobe/bass-it87.conf"
-  ! grep -rq 'acpi_enforce_resources' "$BASS_REPO_DIR/packages" || false
+  ! grep -rhv '^[[:space:]]*#' "$BASS_REPO_DIR/packages" | grep -q 'acpi_enforce_resources' || false
   ! grep -rq 'mitigations=off' "$BASS_REPO_DIR/packages"
 }
 

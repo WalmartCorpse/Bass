@@ -255,14 +255,11 @@ def test_game_sound_keys_are_read_and_written():
     assert ["bass", "game", "set", "730", "surround=1", "sound=competitive"] in run.calls
 
 
-def test_game_add_all_returns_the_summary_and_refuses_while_steam_runs():
-    run = fake({("bass", "game", "add", "--all"): (0, "  Dota 2 (570)\n2 games now start through Bass (launch option: bass-game %command%).\n")})
-    assert BassClient(run).game_add_all() == "2 games now start through Bass (launch option: bass-game %command%)."
-    assert run.calls == [["bass", "game", "add", "--all"]]
-    with pytest.raises(BassError):
-        BassClient(fake({("bass", "game", "add", "--all"): (1, "")})).game_add_all()
-    with pytest.raises(BassError):
-        BassClient(fake({("bass", "game", "add", "--all"): (3, "")})).game_add_all()
+def test_game_add_all_runs_as_a_process_and_returns_the_summary():
+    assert BassClient.game_add_all_argv() == ["bass", "game", "add", "--all"]
+    out = "  Dota 2 (570)\n2 games now start through Bass (launch option: bass-game %command%).\n"
+    assert BassClient.parse_game_add_all(0, out) == "2 games now start through Bass (launch option: bass-game %command%)."
+    assert BassClient.parse_game_add_all(0, "") == "Done."
 
 
 def test_game_start_window_on_off():
@@ -333,9 +330,10 @@ def test_hear_live_migrate_and_update_now():
 def test_game_add_all_errors_say_what_happened():
     from bass_cc.client import SteamNotSetUp, SteamOpen
     with pytest.raises(SteamOpen):
-        BassClient(fake({("bass", "game", "add", "--all"): (1, "")})).game_add_all()
+        BassClient.parse_game_add_all(4, "")           # Steam is running
     with pytest.raises(SteamNotSetUp):
-        BassClient(fake({("bass", "game", "add", "--all"): (3, "")})).game_add_all()
-    with pytest.raises(BassError) as e:
-        BassClient(fake({("bass", "game", "add", "--all"): (2, "")})).game_add_all()
-    assert not isinstance(e.value, (SteamOpen, SteamNotSetUp))
+        BassClient.parse_game_add_all(3, "")
+    for rc in (1, 2, 127):                              # a file could not be changed, a crash, no bass
+        with pytest.raises(BassError) as e:
+            BassClient.parse_game_add_all(rc, "")
+        assert not isinstance(e.value, (SteamOpen, SteamNotSetUp))

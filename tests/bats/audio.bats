@@ -383,6 +383,20 @@ hear_env() {
 
 spa() { python3 "$BASS_REPO_DIR/tests/bats/spajson.py" "$1"; }
 
+@test "hear on writes each drop-in through its own mktemp file: no fixed .tmp name, nothing left behind" {
+  hear_env
+  # a stale fixed-name leftover (or another run's) in the way must not matter
+  mkdir -p "${PWF%/*}"
+  mkdir "$PWF.tmp"
+  run "$BASS" audio hear on
+  [ "$status" -eq 0 ]
+  [ -s "$PWF" ]
+  [ "$(stat -c %a "$PWF")" = 644 ]
+  [ "$(find "${PWF%/*}" -maxdepth 1 -name '60-bass-hear.conf.*' ! -name '*.tmp' | wc -l)" -eq 0 ]
+  grep -q 'mktemp "$dest.XXXXXX"' "$BASS_REPO_DIR/packages/bass-cli/lib/audio-hear.sh"
+  ! grep -q '\.tmp"' "$BASS_REPO_DIR/packages/bass-cli/lib/audio-hear.sh" || false
+}
+
 @test "hear on writes valid filter chains: surround game sink, voice chat, corrected music/system" {
   hear_env
   run "$BASS" audio hear on

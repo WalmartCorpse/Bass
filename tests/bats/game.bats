@@ -573,9 +573,24 @@ wait_called() {
   echo steam >"$FX/pgrep.running"
   cp "$STEAM/userdata/123/config/localconfig.vdf" "$BASS_ROOT/before"
   run "$BASS" game add --all
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 4 ]
   [[ "$output" == *"Steam is running"* ]]
   cmp "$BASS_ROOT/before" "$STEAM/userdata/123/config/localconfig.vdf"
+}
+
+@test "game add --all exit codes: 3 Steam not set up, 4 Steam running, 1 a file that cannot be changed" {
+  # 1: the backup cannot be written (Steam is closed): nothing changed
+  printf '#!/usr/bin/env bash\ncase "$*" in *bass-backup-addall*) exit 1;; esac\nexec /usr/bin/cp "$@"\n' >"$BASS_ROOT/bin/cp"
+  chmod +x "$BASS_ROOT/bin/cp"
+  run "$BASS" game add --all
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not back up"* ]]
+  rm "$BASS_ROOT/bin/cp"
+  # 3: no Steam at all
+  mv "$STEAM/steamapps" "$STEAM/steamapps.gone"
+  run "$BASS" game add --all
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"not set up"* ]]
 }
 
 @test "game add --all covers every Steam user and applies a profile's Proton version" {
@@ -914,6 +929,16 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   [ "$took" -le 9 ] || { echo "took $took s" >&2; return 1; }
 }
 
+@test "bass boost on and off run without Steam's LD_PRELOAD / LD_LIBRARY_PATH" {
+  printf '#!/usr/bin/env bash\nprintf "bass %%s preload=%%s libpath=%%s\\n" "$*" "${LD_PRELOAD-unset}" "${LD_LIBRARY_PATH-unset}" >>"%s"\nmkdir -p "%s/run/bass"\n[ "$2" = on ] && echo on >"%s/run/bass/boost"\n[ "$2" = off ] && rm -f "%s/run/bass/boost"\nexit 0\n' \
+    "$BASS_TEST_LOG" "$BASS_ROOT" "$BASS_ROOT" "$BASS_ROOT" >"$BASS_ROOT/bin/bass"
+  chmod +x "$BASS_ROOT/bin/bass"
+  LD_PRELOAD=/steam/overlay.so LD_LIBRARY_PATH=/steam/runtime SteamAppId=570 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  grep -qx 'bass boost on preload=unset libpath=unset' "$BASS_TEST_LOG"
+  grep -qx 'bass boost off preload=unset libpath=unset' "$BASS_TEST_LOG"
+}
+
 @test "bass-game runs the window under a 120 s outer timeout by default" {
   grep -q 'BASS_GAME_START_TIMEOUT:-120}' "$GAME"
   grep -q 'env -u LD_PRELOAD -u LD_LIBRARY_PATH' "$GAME"
@@ -921,6 +946,8 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
 
 @test "the bass-game-start command ships with the Control Center and runs bass_cc.gamestart" {
   CC="$BASS_REPO_DIR/packages/bass-controlcenter"
+  # isolated (python -I): the window never imports from the game's environment or folder
+  [ "$(head -n1 "$CC/bass-game-start")" = "#!/usr/bin/python3 -I" ]
   grep -q 'install -Dm755 "$src/bass-game-start" "$pkgdir/usr/bin/bass-game-start"' "$CC/PKGBUILD"
   grep -q '"$pkgdir/usr/share/applications/org.bass.gamestart.desktop"' "$CC/PKGBUILD"
   grep -qx 'Icon=bass-game' "$CC/org.bass.gamestart.desktop"

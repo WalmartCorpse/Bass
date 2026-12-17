@@ -100,7 +100,7 @@ class SoundPage(Page):
             if err or h is None:
                 self.say(f"Could not read status: {err}")
                 return
-            waiting = h.waiting and not restarted
+            waiting = h.waiting and h.seven_one and not restarted
             self.update_note.setVisible(waiting)
             self.update_btn.setVisible(waiting)
             if not h.available:

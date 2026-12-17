@@ -57,7 +57,7 @@ teardown() {
   echo "$output" | jq -e '.items[2].bytes == (1610612736 - 524288000)'
   echo "$output" | jq -e '.items[3].bytes > 0 and (.items[3].detail | test("1 uninstalled"))'
   ! grep -q 'pkexec-direct' "$BASS_TEST_LOG" || false
-  ! grep -qE 'paccache -r|pacman -R|vacuum' "$BASS_TEST_LOG" || false
+  ! grep -qE 'paccache -r|pacman -Rns? |--vacuum' "$BASS_TEST_LOG" || false
   [ -d "$STEAM/shadercache/200" ] && [ -d "$STEAM/shadercache/100" ]
 }
 

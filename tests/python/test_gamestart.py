@@ -371,6 +371,14 @@ def test_run_asks_whether_7_1_is_set_up(qapp):
         assert run_window("1422450", client=c, out=io.StringIO(), on_show=look) == 0
         assert ["bass", "audio", "hear", "status", "--json"] in calls.calls
     assert seen == {False: True, True: False}
+    # hear-better on with the EQ only (no surround) is not 7.1: the note shows
+    run = fake({("bass", "game", "show", "1422450", "--json"): (0, show_json("1422450", "Deadlock", True)),
+                ("bass", "audio", "hear", "status", "--json"): (0, json.dumps({"hear": True, "surround": False, "eq": True}))})
+    def look_eq(w):
+        seen["eq"] = w.hear_note is not None and w.hear_note.isVisibleTo(w)
+        w.play.click()
+    run_window("1422450", client=BassClient(run), out=io.StringIO(), on_show=look_eq)
+    assert seen["eq"] is True
     # an unreadable status shows no line (quiet), and the window still opens
     c, calls = client_for("1422450", "Deadlock", True)
     c._run = lambda argv, _r=c._run: (1, "") if argv[:3] == ["bass", "audio", "hear"] else _r(argv)

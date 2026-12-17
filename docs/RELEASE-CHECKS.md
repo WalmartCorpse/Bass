@@ -337,6 +337,12 @@ Have ready: a friend in a Discord call (for D13j), the small speaker, CS2 or Dea
     pactl list sink-inputs | grep -E "Sink:|application.name|bass.game.sound"
     ```
     Pass: the game's `Sink:` number is the number of `bass_hear_game` in the first list, and the game has no `bass.game.sound` line. Afterwards (Steam closed): `bass game add <id>`.
+  - **Each kind of game goes to its own sink:** start CS2 (native), a Proton story game, and one game you set to 7.1 off (`bass game set <id> surround=0`), all at once, then:
+    ```
+    pactl list short sinks
+    pactl list sink-inputs | grep -E "Sink:|application.name|bass.game.sound"
+    ```
+    Pass: each game shows its `bass.game.sound` line, and its `Sink:` number is the number of `bass_hear_game_comp` (CS2), `bass_hear_game` (the story game) and `bass_hear_game_stereo` (the surround=0 game) in the first list. If a native game's stream has **no** `bass.game.sound` line (the game talks to PipeWire directly through SDL), write down which game and tell Claude. The likely fix is to start that game with `SDL_AUDIODRIVER=pulseaudio` (or `SDL_AUDIO_DRIVER=pulseaudio`).
   - **Competitive versus full, by ear:** play CS2 or Deadlock (competitive tuning), then a story game (full sound). Pass: footsteps and callouts are clearly easier to hear in the competitive game; the story game sounds full and not thin. Nothing clips or pumps. Record what you hear.
 - [ ] **D13h. Bass Boost.** Start a game through Bass. Pass: `bass boost status` says on while it runs, off after you quit. Then press **Meta+Shift+B** twice: a popup says Boost on, then off, with the boost sounds; the taskbar **Bass Boost** button does the same.
 - [ ] **D13i. Game-start window.** Quit Steam, then Control Center, Games, *Put every game through Bass* (it lists how many games it added; with Steam open it must refuse). Start a game that has no Bass settings yet.
@@ -349,7 +355,8 @@ Have ready: a friend in a Discord call (for D13j), the small speaker, CS2 or Dea
   Pass: kwin is 6.8 or newer; the file belongs to `bass-settings` (no other package). Then tap **Meta+Z**: a "Listening..." popup shows. Ask your friend in Discord: they **cannot hear you** while it listens, and **can hear you again** right after.
 - [ ] **D13k. Talk to Bass: the commands.**
   - Tap Meta+Z, say **"Bass, good night"**. Pass: a low ding, then the PC sleeps. Wake it (D9 still passes).
-  - Start a fullscreen game. Tap Meta+Z, say **"Bass, kill frequency"**. Pass: the countdown window shows **on top of the game** and takes key presses; press any key: it stops and nothing shuts down. Do it again and click the window: it stops. Do it again, tap Meta+Z and say **"Bass, cancel"**: it stops.
+  - Start a fullscreen game. Tap Meta+Z, say **"Bass, kill frequency"**. Pass: the countdown window shows **on top of the game** and takes key presses; press any key: it stops and nothing shuts down. Do it again and click the window: it stops. Do it again and tap Meta+Z (the voice key): that is a key press too, so it stops by itself.
+  - The spoken **"Bass, cancel"** is only the back-up for a window that could not take the keyboard, so it can't be tested by tapping Meta+Z while the window is up. Test the words on their own instead: in a terminal run `bass voice listen`, then say **"Bass, cancel"**. Pass: the terminal prints "Heard: Bass, cancel" and plays the ding, and `ls "$XDG_RUNTIME_DIR/bass/voice.cancel"` finds the file (then `rm` it). If a countdown window is up while you do this and it closes first because the terminal took the focus, that is expected: losing focus cancels it too.
   - Open grandMA3 with `bass ma3 launch`. Tap Meta+Z, say "Bass, kill frequency". Pass: "Save your show and close grandMA3 first", no countdown. Close MA3.
   - Save everything, then say "Bass, kill frequency" and let the countdown run out. Pass: Steam closes, then the PC shuts down normally.
   - Pass for all: the voice model knows the words:

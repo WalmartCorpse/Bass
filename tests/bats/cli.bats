@@ -266,7 +266,7 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   for l in 'bass_hear_game_stereo' 'speaker-test -t pink' 'Meta+Shift+B' 'Enter' '"Bass, good night"' \
     '"Bass, kill frequency"' '"Bass, cancel"' 'bass ma3 launch' 'pacman -Q kwin' 'pacman -Qo /etc/xdg/kwinrulesrc' \
     "grep -wE 'bass_hear_game(_comp|_stereo)?'" 'exactly three lines' 'switches over next time you log in' \
-    'cannot hear you' 'root account is locked' '1920x1080' '2560x1080' 'Check sounds'; do
+    'cannot hear you' 'SDL_AUDIODRIVER=pulseaudio' 'bass voice listen' 'root account is locked' '1920x1080' '2560x1080' 'Check sounds'; do
     grep -qF -- "$l" "$R" || { echo "RELEASE-CHECKS.md lacks: $l" >&2; return 1; }
   done
 }

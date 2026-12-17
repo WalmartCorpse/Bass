@@ -41,7 +41,7 @@ _gb_release() {
   done
   if [[ -z "$(ls -A "$d" 2>/dev/null)" && -f "$d.owned" ]]; then
     rm -f "$d.owned"
-    BASS_SOUND_QUIET=1 bass boost off >/dev/null 2>&1
+    BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost off >/dev/null 2>&1
   fi
   return 0
 }
@@ -252,7 +252,7 @@ fi
 mkdir -p "$d"
 : >"$d/$$"
 if ! bass_boost_is_on; then
-  if BASS_SOUND_QUIET=1 bass boost on >/dev/null 2>&1; then
+  if BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost on >/dev/null 2>&1; then
     : >"$d.owned"
   else
     echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2

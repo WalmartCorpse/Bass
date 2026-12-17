@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -I
 # bass-game-start <appid>: the game-start window (bass_cc.gamestart), run by
 # bass-game on a game's first start through Bass. Exit 0 = play.
 import sys

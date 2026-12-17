@@ -350,11 +350,13 @@ _game_launch() {
 # Bass (for every Steam user), Steam tools skipped; a game's profile PROTON is
 # applied like `bass game add` does. Steam must be closed. Idempotent: a game
 # already through Bass is not touched, so a second run writes nothing.
+# Exit codes: 3 Steam is not set up, 4 Steam is running, 1 a file could not be
+# changed.
 _game_add_all() {
   local root f id name through n=0 rc line
   local -a cfgs=() todo=()
   root="$(_game_steam_root)" || bass_die 3 "Steam is not set up yet"
-  _game_steam_running && bass_die 1 "Steam is running. Quit Steam (Steam > Exit) and try again; Steam rewrites its settings when it closes."
+  _game_steam_running && bass_die 4 "Steam is running. Quit Steam (Steam > Exit) and try again; Steam rewrites its settings when it closes."
   mapfile -t cfgs < <(_game_userconfigs)
   ((${#cfgs[@]})) || bass_die 3 "no Steam user found; start Steam and log in once first"
   through="$(_game_through)"

@@ -450,8 +450,22 @@ _hear_write() {
   pw="$(_hear_pw_file)"
   pu="$(_hear_pulse_file)"
   mkdir -p "${pw%/*}" "${pu%/*}" || bass_die 1 "cannot create PipeWire config folders"
-  { _hear_pw_conf "$sur" "$eq" >"$pw.tmp" && mv -f "$pw.tmp" "$pw"; } || bass_die 1 "could not write $pw"
-  { _hear_pulse_conf >"$pu.tmp" && mv -f "$pu.tmp" "$pu"; } || bass_die 1 "could not write $pu"
+  _hear_put "$pw" _hear_pw_conf "$sur" "$eq" || bass_die 1 "could not write $pw"
+  _hear_put "$pu" _hear_pulse_conf || bass_die 1 "could not write $pu"
+}
+
+# _hear_put <file> <generator> [args]: the generator's output into <file>
+# atomically: a mktemp file in the same folder (two runs at once cannot share
+# a temporary name), then mv. The temporary file goes if anything fails.
+_hear_put() {
+  local dest="$1" t
+  shift
+  t="$(mktemp "$dest.XXXXXX")" || return 1
+  if "$@" >"$t" && chmod 644 "$t" && mv -f "$t" "$dest"; then
+    return 0
+  fi
+  rm -f "$t"
+  return 1
 }
 
 # bass_hear_migrate [now]: Bass 1.2 left drop-ins without the competitive and
