@@ -47,7 +47,7 @@ RC
 @test "the plugin mirror is pinned to a commit and installs the catsout plugin id" {
   grep -q '#commit=${_commit}' "$PKG"
   grep -qE '^_commit=[0-9a-f]{40}$' "$PKG"
-  ! grep -q '^pkgver()' "$PKG"
+  ! grep -q '^pkgver()' "$PKG" || false
   grep -q 'com.github.catsout.wallpaperEngineKde' "$PKG"
 }
 
@@ -70,7 +70,7 @@ RC
   cp "$RC" "$BASS_ROOT/before"
   run "$BASS" wallpaper reset
   [ "$status" -eq 0 ]
-  ! grep -qx 'wallpaperplugin=com.github.catsout.wallpaperEngineKde' "$RC"
+  ! grep -qx 'wallpaperplugin=com.github.catsout.wallpaperEngineKde' "$RC" || false
   # exactly one line differs
   [ "$(diff "$BASS_ROOT/before" "$RC" | grep -c '^>')" -eq 1 ]
   diff "$BASS_ROOT/before" "$RC" | grep -qx '> wallpaperplugin=org.kde.image'
@@ -89,7 +89,7 @@ RC
   run "$BASS" wallpaper reset
   [ "$status" -eq 0 ]
   cmp "$BASS_ROOT/before" "$RC"
-  ! grep -q systemctl "$BASS_TEST_LOG"
+  ! grep -q systemctl "$BASS_TEST_LOG" || false
   rm -f "$RC"
   run "$BASS" wallpaper reset
   [ "$status" -eq 0 ]

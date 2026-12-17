@@ -332,7 +332,7 @@ PY
   echo easyeffects >"$FX/pgrep.running"
   BASS_EE_START_WAIT=0 run "$BASS" audio mic apply Bass-Mic-Clean
   [ "$status" -eq 0 ]
-  ! grep -q -- '--service-mode' "$BASS_TEST_LOG"
+  ! grep -q -- '--service-mode' "$BASS_TEST_LOG" || false
   assert_called "easyeffects -l Bass-Mic-Clean"
 }
 
@@ -453,12 +453,12 @@ PY
 @test "hear on surround / on eq pick one part" {
   hear_env
   "$BASS" audio hear on eq
-  ! grep -q 'type = sofa' "$PWF"
+  ! grep -q 'type = sofa' "$PWF" || false
   run "$BASS" audio hear status --json
   echo "$output" | jq -e '.hear and (.surround | not) and .eq'
   "$BASS" audio hear on surround
   spa "$PWF" >/dev/null
-  ! grep -q 'name = e_pre\|name = eL_pre' "$PWF"
+  ! grep -q 'name = e_pre\|name = eL_pre' "$PWF" || false
   run "$BASS" audio hear status --json
   echo "$output" | jq -e '.surround and (.eq | not)'
   run "$BASS" audio hear on louder

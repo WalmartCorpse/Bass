@@ -222,7 +222,7 @@ alive() {
   run "$BASS" show on
   [ "$status" -eq 0 ]
   assert_called "pkexec-direct /usr/lib/bass/bass-root show-on balanced"
-  ! grep -q 'powerprofilesctl set performance' "$BASS_TEST_LOG"
+  ! grep -q 'powerprofilesctl set performance' "$BASS_TEST_LOG" || false
   "$BASS" show off
   "$BASS" show power performance
   : >"$BASS_TEST_LOG"

@@ -36,8 +36,8 @@ setup() {
 
 @test "CurseForge is not packaged (unpinnable upstream download); the AppImage is documented" {
   [ ! -e "$BASS_REPO_DIR/packages/aur/curseforge-bin" ]
-  ! grep -q 'curseforge' "$META"
-  ! grep -q '^allow_fail=(.*curseforge' "$BASS_REPO_DIR/scripts/ci-build.sh"
+  ! grep -q 'curseforge' "$META" || false
+  ! grep -q '^allow_fail=(.*curseforge' "$BASS_REPO_DIR/scripts/ci-build.sh" || false
   grep -q 'AppImage' "$BASS_REPO_DIR/docs/INSTALL.md"
 }
 

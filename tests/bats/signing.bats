@@ -22,7 +22,7 @@ teardown() {
   [ -f "$k/bass.gpg" ] && [ -f "$k/bass-trusted" ] && [ -f "$k/bass-revoked" ] && [ -f "$k/PKGBUILD" ]
   grep -qE '^[0-9A-F]{40}:4:$' "$k/bass-trusted"
   grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "$k/bass.gpg"
-  ! grep -q 'PRIVATE' "$k"/*
+  ! grep -q 'PRIVATE' "$k"/* || false
   # the secret file for GitHub holds the subkey only: its primary is a stub (gpg shows "sec#")
   local G2="$W/g2"; mkdir -m 700 "$G2"
   GNUPGHOME="$G2" gpg --batch --import "$W/out/bass-signing-subkey.asc" 2>/dev/null

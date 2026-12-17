@@ -61,7 +61,7 @@ bar() { printf '==============NVSMI LOG==============\n    FB Memory Usage\n    
 }
 
 @test "hw check never writes BIOS or firmware settings" {
-  ! grep -qE 'efivar|fwupd|flashrom|/sys/firmware/efi/efivars/.*>' "$BASS_REPO_DIR/packages/bass-cli/lib/hw.sh"
+  ! grep -qE 'efivar|fwupd|flashrom|/sys/firmware/efi/efivars/.*>' "$BASS_REPO_DIR/packages/bass-cli/lib/hw.sh" || false
   grep -q 'dmidecode -t memory' "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root"
 }
 

@@ -80,7 +80,7 @@ teardown() {
   "$BASS" game set 570 args=-dx11 mangohud=0
   SteamAppId=570 run "$GAME" fakegame
   grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
-  ! grep -q 'DXVK_NVAPI_DRS\|PROTON_ENABLE_NGX_UPDATER' "$BASS_ROOT/game-env"
+  ! grep -q 'DXVK_NVAPI_DRS\|PROTON_ENABLE_NGX_UPDATER' "$BASS_ROOT/game-env" || false
   # Bass's own default profiles never turn them on either
   ! grep -qE '^(FRAMEGEN|DLSS)=1' "$BASS_REPO_DIR"/packages/bass-settings/games/*.conf
 }
@@ -294,7 +294,7 @@ SH
   SteamAppId=1422450 "$GAME" waitgame b & local p2=$!
   sleep 0.5
   touch "$BASS_ROOT/stop-a"; wait "$p1"
-  ! grep -q 'bass boost off' "$BASS_TEST_LOG"
+  ! grep -q 'bass boost off' "$BASS_TEST_LOG" || false
   touch "$BASS_ROOT/stop-b"; wait "$p2"
   [ "$(grep -c 'bass boost on' "$BASS_TEST_LOG")" -eq 1 ]
   [ "$(grep -c 'bass boost off' "$BASS_TEST_LOG")" -eq 1 ]
@@ -362,7 +362,7 @@ SH
   SteamAppId=570 run "$GAME" fakegame -x
   [ "$status" -eq 0 ]
   assert_called "fakegame -x"
-  ! grep -q 'MANGOHUD_CONFIG' "$BASS_ROOT/game-env"
+  ! grep -q 'MANGOHUD_CONFIG' "$BASS_ROOT/game-env" || false
   [[ "$output" == *"FPS cap"* ]]
 }
 
@@ -820,7 +820,7 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   fake_window 'printf "SURROUND=1\nSOUND=full\nULTRAWIDE=center\n"'
   SteamAppId=730 run "$GAME" fakegame -y
   assert_called "gamescope -W 2560 -H 1080 -w 1920 -h 1080 -S fit -f -- fakegame -y"
-  ! user_profile 730
+  ! user_profile 730 || false
   # nothing remembered: the next start asks again; without the window, the defaults
   fake_window 'exit 0'
   : >"$BASS_TEST_LOG"
@@ -848,8 +848,8 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   [ "$status" -eq 0 ]
   assert_called "fakegame -x"
   grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
-  ! grep -q 'DXVK_NVAPI_DRS\|MANGOHUD_CONFIG' "$BASS_ROOT/game-env"
-  ! grep -q '^gamescope\|^mangohud' "$BASS_TEST_LOG"
+  ! grep -q 'DXVK_NVAPI_DRS\|MANGOHUD_CONFIG' "$BASS_ROOT/game-env" || false
+  ! grep -q '^gamescope\|^mangohud' "$BASS_TEST_LOG" || false
   assert_called "bass boost on"
 }
 
@@ -862,8 +862,8 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   [ "$status" -eq 0 ]
   assert_called "mangohud fakegame -a"
   grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
-  ! grep -q '^LSFGVK_' "$BASS_ROOT/game-env"
-  ! user_profile 292030
+  ! grep -q '^LSFGVK_' "$BASS_ROOT/game-env" || false
+  ! user_profile 292030 || false
   # Remember saved it: the saved profile backs it, so it applies to this launch
   fake_window "\"$BASS\" game set 292030 framegen=1 >/dev/null 2>&1; printf 'FRAMEGEN=1\n'"
   SteamAppId=292030 run "$GAME" fakegame -b
@@ -884,12 +884,12 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   [ "$status" -eq 0 ]
   assert_called "fakegame -a"
   grep -qx 'PULSE_SINK=bass_hear_game_comp' "$BASS_ROOT/game-env"
-  ! grep -q '^mangohud' "$BASS_TEST_LOG"
+  ! grep -q '^mangohud' "$BASS_TEST_LOG" || false
   fake_window 'printf "MANGOHUD=1\n"; kill -SEGV $$'
   SteamAppId=730 run "$GAME" fakegame -b
   [ "$status" -eq 0 ]
   assert_called "fakegame -b"
-  ! grep -q '^mangohud' "$BASS_TEST_LOG"
+  ! grep -q '^mangohud' "$BASS_TEST_LOG" || false
   rm "$BASS_GAME_START"
   SteamAppId=730 run "$GAME" fakegame -c
   [ "$status" -eq 0 ]
@@ -910,7 +910,7 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   kill "$(cat "$BASS_ROOT/child")" 2>/dev/null || true
   [ "$status" -eq 0 ]
   assert_called "fakegame -x"
-  ! grep -q '^mangohud' "$BASS_TEST_LOG"
+  ! grep -q '^mangohud' "$BASS_TEST_LOG" || false
   [ "$took" -le 9 ] || { echo "took $took s" >&2; return 1; }
 }
 

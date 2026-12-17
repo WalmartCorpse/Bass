@@ -87,7 +87,7 @@ played() { wait_called "pw-play $BASS_ROOT$SYS/$1.oga"; }
   : >"$BASS_TEST_LOG"
   run "$BASS" sound play-boot
   [ "$status" -eq 0 ]
-  ! grep -q pw-play "$BASS_TEST_LOG"
+  ! grep -q pw-play "$BASS_TEST_LOG" || false
   echo 22222222-bbbb >"$BASS_ROOT/proc/sys/kernel/random/boot_id"
   run "$BASS" sound play-boot
   grep -q pw-play "$BASS_TEST_LOG"
@@ -98,7 +98,7 @@ played() { wait_called "pw-play $BASS_ROOT$SYS/$1.oga"; }
   [ "$status" -eq 0 ]
   run "$BASS" sound play-boot
   [ "$status" -eq 0 ]
-  ! grep -q pw-play "$BASS_TEST_LOG"
+  ! grep -q pw-play "$BASS_TEST_LOG" || false
   run "$BASS" sound status --json
   echo "$output" | jq -e '.boot_sound == false and .theme == "Bass"'
   run "$BASS" sound boot on

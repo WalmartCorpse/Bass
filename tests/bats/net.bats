@@ -55,7 +55,7 @@ manifest_dest() { awk -v s="$1" '$1==s {print $2}' "$SETTINGS/files.manifest"; }
   grep -qx 'dns=systemd-resolved' "$FIXD/cachyos-settings-nm-dns.conf"
   # Bass's own NM conf.d file sets only [connection] ignore-auto-dns keys, never dns=
   ! grep -q 'NetworkManager/conf.d' "$SETTINGS/files.manifest" || \
-    ! grep -qE '^[[:space:]]*dns[[:space:]]*=' "$SETTINGS/networkmanager/conf.d/60-bass-dns.conf"
+    ! grep -qE '^[[:space:]]*dns[[:space:]]*=' "$SETTINGS/networkmanager/conf.d/60-bass-dns.conf" || false
   grep -q "'cachyos-settings'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
 }
 

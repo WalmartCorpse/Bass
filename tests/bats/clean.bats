@@ -56,8 +56,8 @@ teardown() {
   echo "$output" | jq -e '.items[1].bytes == 4194304 and (.items[1].detail | test("3 unused packages: libfoo libbar libdep"))'
   echo "$output" | jq -e '.items[2].bytes == (1610612736 - 524288000)'
   echo "$output" | jq -e '.items[3].bytes > 0 and (.items[3].detail | test("1 uninstalled"))'
-  ! grep -q 'pkexec-direct' "$BASS_TEST_LOG"
-  ! grep -qE 'paccache -r|pacman -R|vacuum' "$BASS_TEST_LOG"
+  ! grep -q 'pkexec-direct' "$BASS_TEST_LOG" || false
+  ! grep -qE 'paccache -r|pacman -R|vacuum' "$BASS_TEST_LOG" || false
   [ -d "$STEAM/shadercache/200" ] && [ -d "$STEAM/shadercache/100" ]
 }
 
@@ -82,14 +82,14 @@ teardown() {
   run "$BASS" clean run <<<$'n\n\nmaybe\nN\n'
   [ "$status" -eq 0 ]
   [ "$(grep -c 'skipped' <<<"$output")" -eq 4 ]
-  ! grep -q 'pkexec-direct' "$BASS_TEST_LOG"
+  ! grep -q 'pkexec-direct' "$BASS_TEST_LOG" || false
   [ -d "$STEAM/shadercache/200" ]
 }
 
 @test "run with no answer at all (no terminal) deletes nothing" {
   run "$BASS" clean run </dev/null
   [ "$status" -eq 0 ]
-  ! grep -q 'pkexec-direct' "$BASS_TEST_LOG"
+  ! grep -q 'pkexec-direct' "$BASS_TEST_LOG" || false
   [ -d "$STEAM/shadercache/200" ]
 }
 
@@ -98,7 +98,7 @@ teardown() {
   [ "$status" -eq 0 ]
   assert_called "pkexec-direct /usr/lib/bass/bass-root clean-pkgcache"
   assert_called "paccache -rk2"
-  ! grep -q 'clean-orphans\|clean-journal' "$BASS_TEST_LOG"
+  ! grep -q 'clean-orphans\|clean-journal' "$BASS_TEST_LOG" || false
   [ ! -e "$STEAM/shadercache/200" ]
   [ -d "$STEAM/shadercache/100" ]
 }
@@ -109,7 +109,7 @@ teardown() {
   assert_called "pkexec-direct /usr/lib/bass/bass-root clean-orphans"
   assert_called "pacman -Rns --noconfirm libfoo libbar"
   assert_called "journalctl --vacuum-size=500M"
-  ! grep -q 'clean-pkgcache' "$BASS_TEST_LOG"
+  ! grep -q 'clean-pkgcache' "$BASS_TEST_LOG" || false
   [ -d "$STEAM/shadercache/200" ]
 }
 
@@ -174,7 +174,7 @@ teardown() {
   assert_called "systemctl --global preset bass-clean-reminder.timer"
   : >"$BASS_TEST_LOG"
   post_upgrade 1.2-1 1.1-1
-  ! grep -q 'bass-clean-reminder' "$BASS_TEST_LOG"
+  ! grep -q 'bass-clean-reminder' "$BASS_TEST_LOG" || false
   : >"$BASS_TEST_LOG"
   post_upgrade 1.3-1 1.2-1
   ! grep -q preset "$BASS_TEST_LOG"

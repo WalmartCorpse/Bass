@@ -16,15 +16,15 @@ teardown() {
 }
 
 @test "fan control is off by default: no preset enables coolercontrold, it87 not autoloaded" {
-  ! grep -rqs coolercontrol "$BASS_REPO_DIR"/packages/*/systemd/*.preset "$BASS_REPO_DIR"/packages/*/systemd/*/*.preset
-  ! grep -rqs coolercontrol "$BASS_REPO_DIR/iso/airootfs/etc/calamares" "$BASS_REPO_DIR/iso/airootfs/etc/systemd"
-  ! grep -rqs 'modules-load' "$SETTINGS/files.manifest"
+  ! grep -rqs coolercontrol "$BASS_REPO_DIR"/packages/*/systemd/*.preset "$BASS_REPO_DIR"/packages/*/systemd/*/*.preset || false
+  ! grep -rqs coolercontrol "$BASS_REPO_DIR/iso/airootfs/etc/calamares" "$BASS_REPO_DIR/iso/airootfs/etc/systemd" || false
+  ! grep -rqs 'modules-load' "$SETTINGS/files.manifest" || false
   grep -qE '^modprobe/bass-it87.conf /usr/lib/modprobe.d/bass-it87.conf 644$' "$SETTINGS/files.manifest"
 }
 
 @test "it87 options: resource conflict ignored only for it87, never acpi lax or mitigations" {
   grep -qx 'options it87 ignore_resource_conflict=1' "$SETTINGS/modprobe/bass-it87.conf"
-  ! grep -rq 'acpi_enforce_resources' "$BASS_REPO_DIR/packages"
+  ! grep -rq 'acpi_enforce_resources' "$BASS_REPO_DIR/packages" || false
   ! grep -rq 'mitigations=off' "$BASS_REPO_DIR/packages"
 }
 
@@ -32,7 +32,7 @@ teardown() {
   local p="$BASS_REPO_DIR/packages/aur/it87-dkms-git/PKGBUILD"
   grep -qE '^_commit=[0-9a-f]{40}$' "$p"
   grep -q 'frankcrawford/it87.git#commit=${_commit}' "$p"
-  ! grep -q '^pkgver()' "$p"
+  ! grep -q '^pkgver()' "$p" || false
   grep -qx "depends=('dkms')" "$p"
 }
 
@@ -105,7 +105,7 @@ d = tomllib.load(open(sys.argv[1], "rb"))
 assert d["power_profile_modes"] == {"power-saver": "aaa-111", "balanced": "bbb-222", "performance": "ccc-333"}, d
 assert d["settings"]["apply_on_boot"] is True and d["devices"]["abc"] == "x"
 PY
-  ! grep -q old-uid "$c"
+  ! grep -q old-uid "$c" || false
   # the profile Bass Boost sets is the one linked to Performance
   grep -q 'powerprofilesctl set performance' "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-root"
   run "$BASS" fan status --json

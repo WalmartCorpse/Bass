@@ -327,7 +327,7 @@ seed_prefix() {
   : >"$BASS_TEST_LOG"
   run "$BASS" ma3 launch
   [ "$status" -eq 0 ]
-  ! grep -q '^bwrap' "$BASS_TEST_LOG"
+  ! grep -q '^bwrap' "$BASS_TEST_LOG" || false
   grep -q '^wine C:' "$BASS_TEST_LOG"
 }
 
