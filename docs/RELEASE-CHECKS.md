@@ -4,7 +4,7 @@ Do these in order, on your own PC. Tick each box as you go.
 
 **If anything fails:** take a photo of the screen, or copy the command output, and send it to Claude. Don't try to fix it first. Write down which item number it was (for example "D4").
 
-**Don't tag v1.0 until everything in A to E passes** (or each failure has been fixed). Section F is optional and goes last.
+**Don't tag v1.3 until everything in A to E passes** (or each failure has been fixed). Section F is optional and goes last.
 
 Before you start, have these ready:
 
@@ -300,6 +300,64 @@ Do this once the backup drive arrives.
 - [ ] **D12b. Adaptive sync works.** Monitor menu: FreeSync on. In a game with MangoHud on and no FPS cap, FPS between 60 and 190 shows no tearing; the monitor's refresh counter (OSD info) follows the FPS.
 - [ ] **D12c. FPS cap.** Deadlock (FPS_CAP=auto) with MangoHud on: FPS stays at 197 or below and never tears.
 
+### D13. Bass 1.3
+
+Have ready: a friend in a Discord call (for D13j), the small speaker, CS2 or Deadlock installed, and grandMA3 installed (D7f).
+
+- [ ] **D13a. Upgrade from 1.2** (only if you upgraded instead of installing the 1.3 ISO; steps in `docs/INSTALL.md`, section 10).
+  ```
+  bass version
+  ```
+  Pass: it says `Bass 1.3`. After a restart the new boot splash shows (if not: `sudo limine-mkinitcpio`, restart, and record that you needed it). The **Bass Boost** button sits right after the Control Center in the taskbar, and is still there (only once) after you log out and in a second time.
+- [ ] **D13b. Boot splash on both screens.** Restart. Pass: the Bass logo and the moving sound-wave bars are in the middle of the MSI (2560x1080) and in the middle of the Philips (1920x1080), not cut off or squashed.
+- [ ] **D13c. Boot report from the initramfs.** Restart. In the Limine menu press `e` on the Bass entry, change `root=` to something wrong (for example add `x` to the end of the UUID), and boot it once (nothing is saved).
+  Pass: just above "root account is locked" the **Bass Boot Report** is printed. Take a photo. Restart normally: everything is back.
+- [ ] **D13d. Login, lock and start-up screens.** Pass: the login screen shows the Bass background on both monitors; Meta+L shows the same picture on the lock screen; after you log in, the Bass start-up screen (logo and wave) shows for less than 2 seconds and fades out.
+- [ ] **D13e. Icons.** Pass: the Control Center page list shows the purple Bass icons (Toggles, Games, Sound, ...), and Bass popups (Meta+Shift+B in D13h) show a Bass icon.
+- [ ] **D13f. Every sound.** Control Center, Extras, *Check sounds* (or `bass sound check`). Do it once on the HD 280 PRO and once on the small speaker.
+  Pass: every sound plays, and the page says "Played all 20 sounds". The voice ding (`bass-voice-ok`, the last one) is audible on both, even on the small speaker.
+- [ ] **D13g. 7.1 set up.** Control Center, **Sound**, *Set up 7.1*. Then:
+  ```
+  pactl list short sinks | grep bass_hear
+  journalctl --user -b -u pipewire | grep -iE "error|fail"
+  ```
+  Pass: three lines in the first list (`bass_hear_game`, `bass_hear_game_comp`, `bass_hear_game_stereo`); the second prints nothing about `lsp`, `limiter` or `compressor`. Fail: copy both outputs.
+  - **Same loudness:** play pink noise through the 7.1 and then the stereo path:
+    ```
+    old=$(pactl get-default-sink)
+    pactl set-default-sink bass_hear_game;        speaker-test -t pink -c 2 -l 1
+    pactl set-default-sink bass_hear_game_stereo; speaker-test -t pink -c 2 -l 1
+    pactl set-default-sink "$old"
+    ```
+    Pass: both sound equally loud (watch the GoXLR Game meter: within about 1 dB).
+  - **A game without its own Bass sound setting still gets the 7.1:** quit Steam, `bass game remove <id>` for one Proton game, start it from Steam, then:
+    ```
+    pactl list short sinks
+    pactl list sink-inputs | grep -E "Sink:|application.name|bass.game.sound"
+    ```
+    Pass: the game's `Sink:` number is the number of `bass_hear_game` in the first list, and the game has no `bass.game.sound` line. Afterwards (Steam closed): `bass game add <id>`.
+  - **Competitive versus full, by ear:** play CS2 or Deadlock (competitive tuning), then a story game (full sound). Pass: footsteps and callouts are clearly easier to hear in the competitive game; the story game sounds full and not thin. Nothing clips or pumps. Record what you hear.
+- [ ] **D13h. Bass Boost.** Start a game through Bass. Pass: `bass boost status` says on while it runs, off after you quit. Then press **Meta+Shift+B** twice: a popup says Boost on, then off, with the boost sounds; the taskbar **Bass Boost** button does the same.
+- [ ] **D13i. Game-start window.** Quit Steam, then Control Center, Games, *Put every game through Bass* (it lists how many games it added; with Steam open it must refuse). Start a game that has no Bass settings yet.
+  Pass: the window appears in front with keyboard focus (pressing **Enter** starts the game). Start another new game and don't touch anything: it starts by itself after 10 seconds. With *Remember for this game* ticked and Play, the window does not come back for that game next time.
+- [ ] **D13j. Talk to Bass: listening.**
+  ```
+  pacman -Q kwin
+  pacman -Qo /etc/xdg/kwinrulesrc
+  ```
+  Pass: kwin is 6.8 or newer; the file belongs to `bass-settings` (no other package). Then tap **Meta+Z**: a "Listening..." popup shows. Ask your friend in Discord: they **cannot hear you** while it listens, and **can hear you again** right after.
+- [ ] **D13k. Talk to Bass: the commands.**
+  - Tap Meta+Z, say **"Bass, good night"**. Pass: a low ding, then the PC sleeps. Wake it (D9 still passes).
+  - Start a fullscreen game. Tap Meta+Z, say **"Bass, kill frequency"**. Pass: the countdown window shows **on top of the game** and takes key presses; press any key: it stops and nothing shuts down. Do it again and click the window: it stops. Do it again, tap Meta+Z and say **"Bass, cancel"**: it stops.
+  - Open grandMA3 with `bass ma3 launch`. Tap Meta+Z, say "Bass, kill frequency". Pass: "Save your show and close grandMA3 first", no countdown. Close MA3.
+  - Save everything, then say "Bass, kill frequency" and let the countdown run out. Pass: Steam closes, then the PC shuts down normally.
+  - Pass for all: the voice model knows the words:
+    ```
+    journalctl --user -b | grep "model cannot hear"
+    ```
+    prints nothing.
+- [ ] **D13l. Owner questions** (no pass or fail, just tell Claude): Is it right that Boost switched on by a game makes **no** sound (only Meta+Shift+B and the button do)? Is it right that Show Mode plays a sound when it turns on but **not** when it turns off?
+
 ## E. Safety checks
 
 These test the undo button and the crash report. Do them after D passes, so you have a good system to fall back to.
@@ -399,4 +457,5 @@ This test makes the boot fail on purpose, using a reversible change, then undoes
 
 - [ ] Everything in A to E passed, or each failure has a fix from Claude and was re-tested.
 - [ ] Results of the "record either way" items are sent to Claude: MA3 install (D7f/D7g) and CurseForge AppImage (D1d).
-- [ ] Then tag the release: `git tag v1.0 && git push --tags`.
+- [ ] Results of D13 (Bass 1.3) and the two owner questions in D13l are sent to Claude.
+- [ ] Then tag the release: `git tag v1.3 && git push --tags`.

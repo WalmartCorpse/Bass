@@ -244,6 +244,31 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
     while read -r m rest; do for a in $rest; do echo "$m $a"; done; done)
 }
 
+@test "docs: the 1.3 guide and release checks, with the Control Center's real labels" {
+  local D="$BASS_REPO_DIR/docs/INSTALL.md" R="$BASS_REPO_DIR/docs/RELEASE-CHECKS.md"
+  local P="$BASS_REPO_DIR/packages/bass-controlcenter/pysrc/bass_cc/pages" l
+  grep -q '^## 10. New in Bass 1.3$' "$D"
+  for l in 'sudo limine-mkinitcpio' 'bass game add --all' 'Meta+Shift+B' 'Meta+Z' '"Bass, goodnight"' \
+    '"Bass, kill frequency"' '"Bass, cancel"' 'bass voice off' 'bass sound check' 'WINEPREFIX' \
+    "Discord can't hear you while Bass listens" 'If a wallpaper misbehaves afterwards, run `bass wallpaper reset`'; do
+    grep -qF -- "$l" "$D" || { echo "INSTALL.md lacks: $l" >&2; return 1; }
+  done
+  # every Control Center label the guide names is on a page
+  for l in 'Set up 7.1' 'Turn 7.1 off' 'Put every game through Bass' 'Game-start window' 'Voice control' 'Check sounds'; do
+    grep -qF -- "*$l*" "$D" || { echo "INSTALL.md does not name: $l" >&2; return 1; }
+    cat "$P"/*.py | grep -qF -- "$l" || { echo "no Control Center label: $l" >&2; return 1; }
+  done
+  grep -q '^# Bass 1.3 release checks' "$R"
+  grep -q '^### D13. Bass 1.3$' "$R"
+  grep -qF 'git tag v1.3' "$R"
+  ! grep -q 'v1\.0' "$R" || false
+  for l in 'bass_hear_game_stereo' 'speaker-test -t pink' 'Meta+Shift+B' 'Enter' '"Bass, good night"' \
+    '"Bass, kill frequency"' '"Bass, cancel"' 'bass ma3 launch' 'pacman -Q kwin' 'pacman -Qo /etc/xdg/kwinrulesrc' \
+    'cannot hear you' 'root account is locked' '1920x1080' '2560x1080' 'Check sounds'; do
+    grep -qF -- "$l" "$R" || { echo "RELEASE-CHECKS.md lacks: $l" >&2; return 1; }
+  done
+}
+
 @test "1.1 modules print usage and exit 2 on a bad action" {
   local m
   for m in obs sound wallpaper fan discord startup clean; do

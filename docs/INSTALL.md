@@ -98,7 +98,6 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
   3. Run `bass fan link` (or the Control Center button). From then on **Bass Boost switches the fans to Performance** and back to Balanced when it's off (after 10 s, so the PC can cool down). Show Mode uses Performance too.
   `bass fan off` hands the fans back to the BIOS.
 - **Boot sound and sound theme:** a short bass hit plays once after each boot. `bass sound boot off` silences it. To use your own sound: `bass sound set dialog-error ~/my-sound.ogg` (any event `bass sound check` lists); `bass sound reset` undoes it.
-- **Bass sounds:** Bass Boost on/off, Show Mode, a game starting, a saved replay and Bass hearing a voice command each have a short sound of their own (`bass-boost-on`, `bass-boost-off`, `bass-show-mode`, `bass-game-start`, `bass-replay-saved`, `bass-voice-ok`). `bass sound check` plays every sound once, in turn, and shows which file each one comes from; swap any of them with `bass sound set` like above. `bass sound boot off` silences only the boot sound.
 - **Webcam:** open **Cameractrls**, lock exposure, white balance, gain and focus, and pick the best resolution. To keep them after a reboot or replug: long-press preset **1** to save, then turn on *Start with Systemd*.
 - **Mic options:** two layers, both optional.
   - On the GoXLR itself (no CPU cost): `bass audio mic goxlr Bass-Voice` (also `Bass-Natural`, `Bass-Broadcast`). They also appear in GoXLR Utility's mic profiles.
@@ -113,14 +112,11 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 - **Game settings per game:** Control Center, **Games**. Pick a game, set what you want, **Save**, then **Use these settings in Steam** once (Steam must be closed). Or in a terminal: `bass game set <id> boost=1 args=-dx11`, then `bass game add <id>` (ids: `bass game list`).
   - *Launch options*, e.g. `-dx11`: DX11 is often faster than DX12 on NVIDIA.
   - *Ultrawide*: for games without 21:9, run them 16:9 in the middle, stretched, or forced to 2560×1080.
-  - *Bass Boost while this game runs*: on when the game starts, off when it closes. On by default for every game since 1.3 (`bass game set <id> boost=0` turns it off for one game).
-- **Every game through Bass at once:** quit Steam, then `bass game add --all`. Steam tools (Proton, Steam Linux Runtime) are skipped; run it again after installing new games.
-- **Sound per game** (with Hear better on): each game gets the Bass 7.1, with competitive tuning (footsteps and callouts clearer) for competitive games such as CS2, Deadlock or Apex, and full sound for the rest. `bass game set <id> surround=0` plays a game in stereo, `sound=full` or `sound=competitive` overrides Bass's choice, and `bass game sound <id>` shows where a game's sound goes.
-- **Game-start window:** the first time a game starts through Bass, a small window shows its sound (7.1 surround, competitive tuning as Bass picked it) and a few play options (FPS overlay, FPS cap, ultrawide; frame generation only for games without online anti-cheat). Press Enter or Play, or leave it: after 10 seconds (30 seconds after you last touched something) the game starts with what it shows. Closing the window starts the game too. Only Play or Enter with *Remember for this game* ticked (the default) saves your choice, and then the window does not come back for that game; frame generation only ever comes from a saved choice. You can change it later with `bass game set`, or `bass game reset <id>` to see the window again. `bass game prompt off` turns the window off for every game.
+  - *Bass Boost while this game runs*: on when the game starts, off when it closes (on for every game since 1.3, see below).
   - *FPS overlay*: MangoHud. In game, **Shift+F2** starts and stops a recording, and `bass game report` then shows average FPS, 1 % lows and stutters.
   - *Frame generation* (needs Lossless Scaling from Steam) and *Newest DLSS*: they hook into the game, so they are off everywhere until you turn them on for one game. Only use them in single-player games.
   - *Proton version*: then `bass game proton <id>` (Steam closed).
-- **Hear better:** Control Center, Extras, *Hear better* (or `bass audio hear on`). Games get virtual 7.1 surround for your headphones (clearer footsteps), everything gets the HD 280 PRO correction, and Discord gets a voice-clarity lift. `bass audio hear off` puts sound back exactly as before. For a game "focus" sound, load the EasyEffects preset **Bass-Game-Focus**.
+- **Hear better:** Control Center, **Sound**, *Set up 7.1* (or `bass audio hear on`). Games get virtual 7.1 surround for your headphones (clearer footsteps), everything gets the HD 280 PRO correction, and Discord gets a voice-clarity lift. `bass audio hear off` puts sound back exactly as before. For a game "focus" sound, load the EasyEffects preset **Bass-Game-Focus**.
 - **Instant replay:** in OBS, Start Replay Buffer (or `bass obs replay start`). `bass obs replay save` keeps the last 60 seconds. Tip: System Settings, Keyboard, Shortcuts, Add New, Command, `bass obs replay save`, and give it a key.
 - **Quieter Show Mode:** `bass show power balanced` keeps Balanced fans while you program shows.
 - **grandMA3** now runs in a sandbox: it only sees its own folder and `~/Shows`.
@@ -128,7 +124,60 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 - **Ultrawide window tiles:** KDE already gives the 21:9 screen a 25/50/25 layout. Hold Shift while dragging a window to drop it into a tile; Meta+T changes the layout.
 - **Updates for Bass itself:** see `docs/SIGNING.md` (a one-time key, about 5 minutes). After that, Control Center, Updates updates Bass too, no reinstall.
 
-## 10. Ultrawide: smoothest and sharpest
+## 10. New in Bass 1.3
+
+### Getting 1.3
+
+- **Fresh install:** download the newest ISO (`bass-1.3-x86_64.iso`) and follow steps 1 to 6.
+- **Upgrade a PC that runs 1.2** (keeps everything):
+  - If you set up the signing key (`docs/SIGNING.md`): Control Center, **Updates**, *Update now*. Done.
+  - If not: download **bass-packages** from the newest green run (like step 1, but the **bass-packages** artifact), unzip it, then in that folder:
+    ```
+    mkdir pkgs && tar -C pkgs -xf bass-packages.tar
+    sudo pacman -Syu
+    sudo pacman -U pkgs/bass-meta-*.pkg.tar.zst pkgs/bass-cli-*.pkg.tar.zst pkgs/bass-settings-*.pkg.tar.zst pkgs/bass-branding-*.pkg.tar.zst pkgs/bass-controlcenter-*.pkg.tar.zst pkgs/bass-welcome-*.pkg.tar.zst pkgs/bass-voice-model-*.pkg.tar.zst
+    ```
+    Answer **Y** when pacman asks to proceed (it also installs `python-vosk` for voice control).
+- **After upgrading:**
+  1. Restart the PC. The boot image is rebuilt by itself during the upgrade, so the new boot splash shows. If you still see the old one, run this once and restart again:
+     ```
+     sudo limine-mkinitcpio
+     ```
+  2. If 7.1 was on in 1.2: Control Center, **Sound**, *Turn 7.1 off*, then *Set up 7.1* (or run `bass audio hear on`). This adds the new competitive and stereo game sound.
+  3. Games you set up in 1.2 get Bass Boost switched on once, by themselves. Turn it off for one game with `bass game set <id> boost=0`.
+
+### Sound per game
+
+- **Set up 7.1 once:** Control Center, **Sound**, *Set up 7.1*. From then on every game plays in the Bass 7.1 on your headphones.
+- **Competitive tuning is automatic:** competitive games (CS2, Deadlock, Apex, Overwatch, Marvel Rivals, THE FINALS, Rainbow Six Siege, ...) also get clearer footsteps and callouts. Every other game gets the full sound.
+- **Change it for one game:** Control Center, **Games**, pick the game: *7.1 surround* (off = stereo) and *Sound* (Automatic, Competitive or Full). Or: `bass game set <id> surround=0`, `bass game set <id> sound=full`. `bass game sound <id>` shows where a game's sound goes.
+
+### Games
+
+- **Every game through Bass at once:** quit Steam (Steam, Exit), then Control Center, **Games**, *Put every game through Bass* (or `bass game add --all`). Steam tools (Proton, Steam Linux Runtime) are skipped. Do it again after installing new games.
+- **Game-start window:** the first time a game starts through Bass, a small window shows its sound (7.1 surround, competitive tuning as Bass picked it) and a few play options (FPS overlay, FPS cap, ultrawide; frame generation only for games without online anti-cheat). Press Enter or Play, or leave it: after 10 seconds (30 seconds after you last touched something) the game starts with what it shows. Closing the window starts the game too. Only Play or Enter with *Remember for this game* ticked (the default) saves your choice, and then the window does not come back for that game; frame generation only ever comes from a saved choice. You can change it later with `bass game set`, or `bass game reset <id>` to see the window again. To turn it off for every game: Control Center, **Games**, untick *Game-start window* (or `bass game prompt off`).
+- **Bass Boost is automatic:** it turns on when a game that starts through Bass starts, and off when it closes. By hand: **Meta+Shift+B** or the **Bass Boost** button next to the Control Center in the taskbar. A popup says on or off.
+
+### Talk to Bass
+
+1. Tap **Meta+Z** (the Windows key and Z). A "Listening..." popup shows.
+2. Say one of these (within 5 seconds):
+   - **"Bass, goodnight"**: the PC goes to sleep.
+   - **"Bass, kill frequency"**: the PC shuts down after a **10 second countdown**. Any key, a click, the *Cancel* button, or tapping Meta+Z and saying **"Bass, cancel"** stops it. Steam is closed properly first.
+3. A low ding means Bass understood. "Didn't catch that" means it didn't: just tap again.
+
+- **Discord can't hear you while Bass listens** (only for those few seconds).
+- **grandMA3:** "Bass, kill frequency" refuses while grandMA3 is open and tells you to save your show and close it first. (A terminal where you set `WINEPREFIX` to the MA3 folder counts as MA3 open too.)
+- Everything runs on your PC, nothing goes online, and Bass only listens after you tap the key.
+- **Turn it off:** Control Center, **Extras**, untick *Voice control* (or `bass voice off`; `bass voice on` brings it back).
+
+### Sounds, icons and screens
+
+- **Bass sounds:** Bass Boost on/off, Show Mode, a game starting, a saved replay and Bass hearing a voice command each have a short sound of their own (`bass-boost-on`, `bass-boost-off`, `bass-show-mode`, `bass-game-start`, `bass-replay-saved`, `bass-voice-ok`).
+- **Check sounds:** Control Center, **Extras**, *Check sounds* (or `bass sound check`) plays every sound once, in turn, and shows which file each one comes from. Swap any of them with `bass sound set <event> ~/my-sound.ogg`; `bass sound reset` undoes it.
+- **New look:** Bass icons in the Control Center and popups, a new boot splash, login screen, lock screen and Plasma start-up.
+
+## 11. Ultrawide: smoothest and sharpest
 
 For the MSI MAG301CR2 (2560×1080, 200 Hz, FreeSync Premium 48–200 Hz).
 
@@ -161,9 +210,9 @@ The Wallpaper Engine plugin and `joycond` on the PC were first built on the PC i
    sudo pacman -U pkgs/wallpaper-engine-kde-plugin-git-*.pkg.tar.zst pkgs/joycond-git-*.pkg.tar.zst
    ```
    They replace the hand-built ones (same package names).
-4. Log out and back in (or run `bass wallpaper reset` first if a wallpaper misbehaves).
+4. Log out and back in. If a wallpaper misbehaves afterwards, run `bass wallpaper reset`.
 
-## 11. If something goes wrong
+## 12. If something goes wrong
 
 - **It won't boot:** the **Bass Boot Report** screen appears. Take a photo and send it to Claude. Press **3** for a repair terminal.
 - **It stops very early and says "root account is locked":** the boot stopped before Bass started (in the initramfs). The Bass Boot Report is printed just above that line: take a photo and send it to Claude. To repair, boot the USB stick and run `bass rescue list` (or `bass rescue chroot`).
