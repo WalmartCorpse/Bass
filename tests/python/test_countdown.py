@@ -266,3 +266,35 @@ def test_main_takes_the_key(qapp, tmp_path, monkeypatch):
     assert countdown.main(["x", "--seconds", "10", "--cancel-file", "c", "--key", "Meta+Z"]) == 0
     assert seen == {"seconds": 10.0, "cancel_file": "c", "key": "Meta+Z"}
     assert countdown.main(["x", "--key"]) == 2
+
+
+# -- no Qt at all: "couldn't show" (2), never "cancelled" (1) or a shutdown (0) ---------------
+
+def test_pyside6_missing_exits_2_from_the_real_entry_point(tmp_path):
+    import os
+    import subprocess
+    import sys
+    fake = tmp_path / "fake" / "PySide6"
+    fake.mkdir(parents=True)
+    (fake / "__init__.py").write_text("raise ImportError('PySide6 is broken')\n")
+    pysrc = Path(__file__).resolve().parents[2] / "packages" / "bass-controlcenter" / "pysrc"
+    env = dict(os.environ, PYTHONPATH=f"{tmp_path / 'fake'}{os.pathsep}{pysrc}", QT_QPA_PLATFORM="offscreen")
+    p = subprocess.run([sys.executable, "-m", "bass_cc.countdown", "--seconds", "0.2"], env=env,
+                       capture_output=True, text=True, timeout=30)
+    assert p.returncode == 2, p.stderr
+    assert "PySide6 is broken" in p.stderr
+
+
+def test_pyside6_import_failure_in_main_exits_2(qapp, monkeypatch):
+    import sys
+    from bass_cc import countdown
+    monkeypatch.setitem(sys.modules, "PySide6.QtWidgets", None)
+    assert countdown.main(["bass-countdown", "--seconds", "0.2"]) == 2
+
+
+def test_the_entry_module_does_not_import_qt():
+    import ast
+    src = (Path(__file__).resolve().parents[2] / "packages" / "bass-controlcenter" / "pysrc" / "bass_cc"
+           / "countdown.py").read_text()
+    top = [n for n in ast.parse(src).body if isinstance(n, (ast.Import, ast.ImportFrom))]
+    assert not [n for n in top if "PySide6" in ast.dump(n)]

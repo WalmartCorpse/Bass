@@ -18,30 +18,20 @@ Contract with bass voice shutdown:
   exit 0   the time ran out with the window shown and active: Bass closes
            Steam, then shuts down
   exit 1   cancelled: nothing shuts down
-  exit 2   bad arguments, or the window could not be shown or never got the
-           focus: nothing shuts down either (only 0 ever leads to a shutdown)
+  exit 2   bad arguments, Qt (PySide6) could not be loaded, or the window
+           could not be shown or never got the focus: nothing shuts down
+           either (only 0 ever leads to a shutdown)
 Nothing is printed on stdout; no sound (Bass never talks back).
 """
 
 from __future__ import annotations
 
 import math
-import os
 import sys
-import time
-from typing import Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPalette
-from PySide6.QtWidgets import (
-    QApplication,
-    QDialog,
-    QHBoxLayout,
-    QLabel,
-    QProgressBar,
-    QPushButton,
-    QVBoxLayout,
-)
+if TYPE_CHECKING:  # the window module needs Qt; it is imported only when used
+    from .countdown_window import CountdownWindow
 
 ICON = "bass-voice"
 APP_ID = "org.bass.voice"  # the Wayland app id the KWin rule matches
@@ -49,192 +39,20 @@ SECONDS = 10
 POLL_MS = 100
 ACTIVATE_WITHIN = 1.5  # seconds for the window to get the focus, else exit 2
 
-# The Bass look (as the game-start window).
-BG = "#0b0d14"
-CARD = "#121420"
-LINE = "#20233a"
-FIELD = "#1a1d2c"
-TEXT = "#e2e4f0"
-FAINT = "#8c90a5"
-PURPLE = "#8b5cf6"
-PURPLE_HI = "#a78bfa"
-CYAN = "#22d3ee"
-
-STYLE = f"""
-QDialog#countdown {{ background: {BG}; border: 1px solid {LINE}; }}
-QLabel {{ color: {TEXT}; background: transparent; }}
-QLabel#title {{ font-size: 22px; font-weight: 700; }}
-QLabel#number {{ color: {PURPLE_HI}; font-size: 72px; font-weight: 800; }}
-QLabel#detail {{ color: {TEXT}; font-size: 14px; }}
-QLabel#hint {{ color: {FAINT}; font-size: 13px; }}
-QProgressBar {{ background: {FIELD}; border: none; border-radius: 3px; max-height: 6px; min-height: 6px; }}
-QProgressBar::chunk {{ background: {PURPLE}; border-radius: 3px; }}
-QPushButton#cancel {{ background: {PURPLE}; color: white; font-size: 16px; font-weight: 700; border: 2px solid {PURPLE};
-                     border-radius: 12px; padding: 10px 44px; }}
-QPushButton#cancel:hover {{ background: {PURPLE_HI}; border-color: {PURPLE_HI}; }}
-QPushButton#cancel:focus {{ border: 2px solid {CYAN}; }}
-"""
+# The window lives in bass_cc.countdown_window (Qt). This module imports no Qt
+# at the top, so a missing or broken PySide6 is caught in main() (exit 2).
+_GUI_NAMES = ("CountdownWindow", "_dark_palette")
 
 
-def _dark_palette() -> QPalette:
-    p = QPalette()
-    for role, c in ((QPalette.Window, BG), (QPalette.Base, FIELD), (QPalette.AlternateBase, CARD),
-                    (QPalette.WindowText, TEXT), (QPalette.Text, TEXT), (QPalette.ButtonText, TEXT),
-                    (QPalette.Button, FIELD), (QPalette.Highlight, PURPLE), (QPalette.HighlightedText, "#ffffff")):
-        p.setColor(role, QColor(c))
-    return p
+def _gui():
+    from . import countdown_window
+    return countdown_window
 
 
-def _label(text: str, name: str) -> QLabel:
-    lab = QLabel(text)
-    lab.setObjectName(name)
-    lab.setAlignment(Qt.AlignHCenter)
-    return lab
-
-
-class CountdownWindow(QDialog):
-    def __init__(self, seconds: float = SECONDS, cancel_file: str | None = None,
-                 clock: Callable[[], float] = time.monotonic, key: str | None = None, parent=None):
-        super().__init__(parent)
-        self.seconds = float(seconds)
-        self.cancel_file = cancel_file
-        self.clock = clock
-        self.outcome: str | None = None  # "timeout" (shut down), "cancel" or "unshown"
-        self.activated = False
-        self.setObjectName("countdown")
-        self.setWindowTitle("Shutting down - Bass")
-        self.setWindowIcon(QIcon.fromTheme(ICON))
-        self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
-        self.setPalette(_dark_palette())
-        self.setStyleSheet(STYLE)
-        self.setFixedWidth(440)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 24, 28, 22)
-        lay.setSpacing(8)
-        head = QHBoxLayout()
-        head.setSpacing(10)
-        head.addStretch(1)
-        icon = QLabel()
-        pm = self.windowIcon().pixmap(32, 32)
-        if not pm.isNull():
-            icon.setPixmap(pm)
-            head.addWidget(icon)
-        self.title = _label("Shutting down", "title")
-        head.addWidget(self.title)
-        head.addStretch(1)
-        lay.addLayout(head)
-        self.number = _label("", "number")
-        lay.addWidget(self.number)
-        self.bar = QProgressBar()
-        self.bar.setTextVisible(False)
-        self.bar.setRange(0, 1000)
-        lay.addWidget(self.bar)
-        lay.addSpacing(6)
-        self.detail = _label("Steam and your games close first.", "detail")
-        lay.addWidget(self.detail)
-        # the spoken phrase never splits over two lines
-        self.hint = _label(hint_text(key).replace("Bass, cancel", "Bass,\u00a0cancel"), "hint")
-        self.hint.setWordWrap(True)
-        lay.addWidget(self.hint)
-        lay.addSpacing(8)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        self.cancel_button = QPushButton("Cancel")
-        self.cancel_button.setObjectName("cancel")
-        self.cancel_button.setCursor(Qt.PointingHandCursor)
-        self.cancel_button.setDefault(True)
-        self.cancel_button.clicked.connect(self.cancel)
-        row.addWidget(self.cancel_button)
-        row.addStretch(1)
-        lay.addLayout(row)
-
-        # Any key or click anywhere in the window: seen before any child
-        # widget gets it (an application-wide filter while the window is up).
-        app = QApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
-        self.start = self.clock()
-        self.timer = QTimer(self)
-        self.timer.setInterval(POLL_MS)
-        self.timer.timeout.connect(self._tick)
-        self._show(self.seconds)
-        self.timer.start()
-        QTimer.singleShot(int(ACTIVATE_WITHIN * 1000), self._check_activated)
-        self.cancel_button.setFocus()
-
-    # -- countdown --------------------------------------------------------------------
-    def remaining(self) -> float:
-        return max(0.0, self.seconds - (self.clock() - self.start))
-
-    def _show(self, left: float):
-        self.number.setText(str(math.ceil(left - 1e-9)))
-        self.bar.setValue(int(1000 * left / self.seconds) if self.seconds > 0 else 0)
-
-    def _tick(self):
-        if self.outcome is not None:
-            return
-        if self.cancel_file and os.path.exists(self.cancel_file):
-            self.cancel()
-            return
-        left = self.remaining()
-        if left <= 0:
-            # Only a countdown the owner could see and stop shuts down.
-            self._finish("timeout" if self.activated and self.isActiveWindow() else "unshown")
-        else:
-            self._show(left)
-
-    # -- focus ---------------------------------------------------------------------------
-    def event(self, ev: QEvent) -> bool:
-        if ev.type() == QEvent.WindowActivate:
-            self._activation(True)
-        elif ev.type() == QEvent.WindowDeactivate:
-            self._activation(False)
-        return super().event(ev)
-
-    def _activation(self, active: bool):
-        if active:
-            self.activated = True
-        elif self.activated and self.outcome is None:
-            self.cancel()  # the focus went elsewhere: like a click outside
-
-    def _check_activated(self):
-        if not self.activated and self.outcome is None:
-            print("bass countdown: the window did not get the focus; not shutting down", file=sys.stderr)
-            self._finish("unshown")
-
-    # -- cancel -------------------------------------------------------------------------
-    def eventFilter(self, obj: QObject, ev: QEvent) -> bool:
-        if self.outcome is None and ev.type() in (QEvent.KeyPress, QEvent.MouseButtonPress):
-            w = obj if obj is self else getattr(obj, "window", lambda: None)()
-            if w is self:
-                self.cancel()
-                return True
-        return False
-
-    def cancel(self):
-        self._finish("cancel")
-
-    def reject(self):  # Esc
-        self.cancel()
-
-    def closeEvent(self, ev):
-        self.cancel()
-        ev.accept()
-
-    def _finish(self, how: str):
-        if self.outcome is not None:
-            return
-        self.outcome = how
-        self.timer.stop()
-        app = QApplication.instance()
-        if app is not None:
-            app.removeEventFilter(self)
-        self.hide()
-        self.done(self.exit_code())
-
-    def exit_code(self) -> int:
-        return {"timeout": 0, "cancel": 1}.get(self.outcome or "", 2)
+def __getattr__(name: str) -> Any:  # bass_cc.countdown.CountdownWindow etc., on first use
+    if name in _GUI_NAMES:
+        return getattr(_gui(), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def hint_text(key: str | None) -> str:
@@ -248,7 +66,9 @@ def hint_text(key: str | None) -> str:
 def run(seconds: float = SECONDS, cancel_file: str | None = None,
         on_show: Callable[[CountdownWindow], None] | None = None, key: str | None = None) -> int:
     """Show the countdown. 0 = time ran out (shut down), 1 = cancelled, 2 = never got the focus."""
-    w = CountdownWindow(seconds, cancel_file, key=key)
+    from PySide6.QtCore import QTimer
+    window_class = globals().get("CountdownWindow") or _gui().CountdownWindow
+    w = window_class(seconds, cancel_file, key=key)
     w.show()
     w.raise_()
     w.activateWindow()
@@ -284,10 +104,11 @@ def main(argv: list[str] | None = None) -> int:
               "  (run by bass voice shutdown)",
               file=sys.stderr)
         return 2
-    try:
+    try:  # Qt is loaded here: any failure, an import one too, is "couldn't show it"
+        from PySide6.QtWidgets import QApplication
         app = QApplication.instance() or QApplication(argv[:1])
         app.setDesktopFileName(APP_ID)
-        app.setPalette(_dark_palette())
+        app.setPalette((globals().get("_dark_palette") or _gui()._dark_palette)())
         return run(seconds, cancel_file, key=key)
     except Exception as e:  # no window, no shutdown
         print(f"bass countdown: {e}", file=sys.stderr)

@@ -6,7 +6,10 @@ pkgdesc='Bass system configuration files (snapper, security, ...)'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
 license=('GPL-3.0-or-later')
-depends=('snapper' 'snap-pac' 'firewalld' 'apparmor' 'libnotify' 'python' 'procps-ng' 'bluez' 'joycond-git' 'ethtool' 'libmysofa' 'mkinitcpio')
+depends=('snapper' 'snap-pac' 'firewalld' 'apparmor' 'libnotify' 'python' 'procps-ng' 'bluez' 'joycond-git' 'ethtool' 'libmysofa' 'mkinitcpio'
+  # /etc/xdg/kwinrulesrc (the voice shutdown countdown's window rule) is read
+  # only by KWin 6.8 and later (cascaded window rules)
+  'kwin>=6.8')
 install=bass-settings.install
 source=()
 

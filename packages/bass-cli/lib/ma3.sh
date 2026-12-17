@@ -142,9 +142,11 @@ bass_ma3_running() {
     return 0
   fi
   prefix="$(bass_path "$(_ma3_prefix)")"
-  # NUL-separated environ; unreadable ones (other users) are skipped
-  if grep -s -l -z -x -F -e "WINEPREFIX=$prefix" -e "WINEPREFIX=$prefix/" \
-    "$(bass_path /proc)"/[0-9]*/environ >/dev/null 2>&1; then
+  # NUL-separated environ. -q: exit 0 on a match even though other files
+  # failed (root's 0400 environ files, pids gone mid-scan), which without -q
+  # make grep exit 2 whatever matched.
+  if grep -s -q -z -x -F -e "WINEPREFIX=$prefix" -e "WINEPREFIX=$prefix/" \
+    "$(bass_path /proc)"/[0-9]*/environ 2>/dev/null; then
     return 0
   fi
   rel="$(_ma3_state_get exe)"

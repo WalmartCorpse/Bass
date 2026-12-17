@@ -396,6 +396,21 @@ sys.stdout.buffer.write(b"".join(r.randint(-8000, 8000).to_bytes(2, "little", si
   [ "$status" -eq 0 ]
 }
 
+@test "grandMA3 by WINEPREFIX is found even when other environ files cannot be read" {
+  # root's 0400 environ files and pids that vanish mid-scan make grep report an
+  # error (exit 2) even when another file matched
+  local prefix="$BASS_ROOT/home/tester/.local/share/bass/ma3"
+  mkdir -p "$BASS_ROOT/proc/4242" "$BASS_ROOT/proc/4244/environ" "$BASS_ROOT/proc/1"
+  printf 'WINEPREFIX=%s\0' "$prefix" >"$BASS_ROOT/proc/4242/environ"
+  ln -s /nonexistent "$BASS_ROOT/proc/1/environ"
+  run bash -c 'source "$BASS_LIB/common.sh"; source "$BASS_LIB/ma3.sh"; bass_ma3_running'
+  [ "$status" -eq 0 ]
+  # and with no match, the errors do not count as running
+  rm -rf "$BASS_ROOT/proc/4242"
+  run bash -c 'source "$BASS_LIB/common.sh"; source "$BASS_LIB/ma3.sh"; bass_ma3_running'
+  [ "$status" -eq 1 ]
+}
+
 @test "grandMA3 opened during the countdown: still nothing shuts down" {
   cat >"$FB/countdown" <<'X'
 #!/usr/bin/env bash
@@ -499,6 +514,11 @@ X
   grep -qx 'layerrule=2' "$f"
   grep -qx 'fsplevel=0' "$f"       # focus stealing prevention: none
   grep -qx 'fsplevelrule=2' "$f"
+  # /etc/xdg/kwinrulesrc is read only since KWin 6.8.0 (cascaded window rules)
+  grep -q 'KWin 6.8.0' "$f"
+  local deps
+  deps="$(cd "$BASS_REPO_DIR/packages/bass-settings" && bash -c 'source PKGBUILD; printf "%s\n" "${depends[@]}"')"
+  grep -qx 'kwin>=6.8' <<<"$deps"
   # no [General]: a user's own rule list must not be replaced or replace it
   if grep -q '^\[General\]' "$f"; then return 1; fi
   # every other line is a comment or key=value
