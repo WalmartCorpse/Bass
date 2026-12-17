@@ -673,3 +673,98 @@ PY
   [[ "$output" != *"Vesktop"* ]]
   ! grep -q '^notify-send' "$BASS_TEST_LOG" || false
 }
+
+# --- 1.3 upgrade: 1.2 drop-ins --------------------------------------------------
+
+# old_hear <surround> <eq>: drop-ins as Bass 1.2 left them (no competitive or
+# stereo game sink, no per-game rules) and 1.2's HEAR line in bass.conf.
+old_hear() {
+  mkdir -p "${PWF%/*}" "${PUF%/*}" "$BASS_ROOT/home/tester/.config/bass"
+  { echo "# 1.2"; echo 'node.name = "bass_hear_game"'
+    [ "$1" = 1 ] && echo '{ type = sofa label = spatializer name = spFL }'
+    [ "$2" = 1 ] && echo '{ type = builtin label = linear name = eL_pre }'
+    true; } >"$PWF"
+  printf '# 1.2\nstream.rules = [ ]\n' >"$PUF"
+  echo "HEAR=surround=$1 eq=$2" >"$BASS_ROOT/home/tester/.config/bass/bass.conf"
+}
+sinks_live() { # the sinks pactl lists (real format: id, name, driver, spec, state)
+  local n i=50
+  : >"$FX/pactl"
+  for n in "$@"; do printf '%s\t%s\tPipeWire\tfloat32le 2ch 48000Hz\tSUSPENDED\n' $((i++)) "$n" >>"$FX/pactl"; done
+}
+
+@test "hear migrate rewrites 1.2 drop-ins with the same parts, without restarting sound" {
+  hear_env
+  old_hear 1 0
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"next time you log in"* ]]
+  grep -q 'bass_hear_game_comp' "$PWF"
+  grep -q 'bass_hear_game_stereo' "$PWF"
+  grep -q 'bass.game.sound = "comp"' "$PUF"
+  grep -q 'type = sofa' "$PWF"
+  ! grep -q 'name = eL_pre\|name = e_pre' "$PWF" || false
+  ! grep -q '^systemctl' "$BASS_TEST_LOG" || false
+  # idempotent: a second run changes nothing and says nothing
+  cp "$PWF" "$BASS_ROOT/pw1"; cp "$PUF" "$BASS_ROOT/pu1"
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  cmp "$PWF" "$BASS_ROOT/pw1" && cmp "$PUF" "$BASS_ROOT/pu1"
+}
+
+@test "hear migrate keeps the HD 280 PRO correction when 1.2 had it, and reads the parts from the file without bass.conf" {
+  hear_env
+  old_hear 1 1
+  rm "$BASS_ROOT/home/tester/.config/bass/bass.conf"
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.hear and .surround and .eq'
+}
+
+@test "hear migrate does nothing while hear-better is off, or when the head model is gone" {
+  hear_env
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  [ ! -e "$PWF" ] && [ ! -e "$PUF" ]
+  old_hear 1 1
+  rm "$BASS_ROOT/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa"
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ]
+  ! grep -q bass_hear_game_comp "$PWF" || false
+}
+
+@test "hear migrate now rewrites with the same parts and restarts sound" {
+  hear_env
+  "$BASS" audio hear on eq
+  : >"$BASS_TEST_LOG"
+  run "$BASS" audio hear migrate now
+  [ "$status" -eq 0 ]
+  assert_called "systemctl --user restart pipewire.service pipewire-pulse.service wireplumber.service"
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.hear and (.surround | not) and .eq'
+  # hear-better off: nothing to update, nothing restarted
+  "$BASS" audio hear off
+  : >"$BASS_TEST_LOG"
+  run "$BASS" audio hear migrate now
+  [ "$status" -eq 0 ]
+  ! grep -q '^systemctl' "$BASS_TEST_LOG" || false
+}
+
+@test "hear status says whether the 1.3 game sinks are live" {
+  hear_env
+  "$BASS" audio hear on
+  sinks_live bass_hear_game bass_hear_chat
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.hear and .live == false'
+  sinks_live bass_hear_game bass_hear_game_comp bass_hear_game_stereo bass_hear_chat
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.live == true'
+  echo '1 *' >"$FX/pactl.rc"   # no sound server answering: unknown
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.live == null'
+  rm "$FX/pactl.rc"
+  "$BASS" audio hear off
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.hear == false and .live == false'
+}

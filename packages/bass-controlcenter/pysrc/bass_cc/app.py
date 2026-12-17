@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -27,6 +27,39 @@ PAGES = [TogglesPage, GamesPage, SoundPage, SnapshotsPage, BackupsPage, UpdatesP
          ExtrasPage, ShortcutsPage]
 
 
+NAV_ICON = 22
+
+
+def nav_icon(name: str, palette: QPalette) -> QIcon:
+    """The page-list icon. The bass-* SVGs are drawn in Bass purple, which
+    vanishes on the selected row's highlight: they get Selected/Active pixmaps
+    in the palette's highlighted-text colour. A name the theme lacks gets an
+    empty icon of the same size, so every row's text lines up."""
+    icon = QIcon.fromTheme(name)
+    if icon.isNull():
+        pm = QPixmap(NAV_ICON, NAV_ICON)
+        pm.fill(Qt.transparent)
+        return QIcon(pm)
+    if not name.startswith("bass-"):
+        return icon
+    colour = palette.color(QPalette.HighlightedText)
+    out = QIcon()
+    for size in (NAV_ICON, 2 * NAV_ICON):
+        src = icon.pixmap(QSize(size, size))
+        tinted = QPixmap(src.size())
+        tinted.setDevicePixelRatio(src.devicePixelRatio())
+        tinted.fill(Qt.transparent)
+        p = QPainter(tinted)
+        p.drawPixmap(0, 0, src)
+        p.setCompositionMode(QPainter.CompositionMode_SourceIn)
+        p.fillRect(tinted.rect(), colour)
+        p.end()
+        out.addPixmap(src, QIcon.Normal)
+        out.addPixmap(tinted, QIcon.Selected)
+        out.addPixmap(tinted, QIcon.Active)
+    return out
+
+
 class ControlCenter(QMainWindow):
     def __init__(self, client: BassClient | None = None):
         super().__init__()
@@ -44,11 +77,11 @@ class ControlCenter(QMainWindow):
         row = QHBoxLayout()
         self.nav = QListWidget()
         self.nav.setMaximumWidth(200)
-        self.nav.setIconSize(QSize(22, 22))
+        self.nav.setIconSize(QSize(NAV_ICON, NAV_ICON))
         self.stack = QStackedWidget()
         self.pages = [P(self.client) for P in PAGES]
         for p in self.pages:
-            item = QListWidgetItem(QIcon.fromTheme(p.icon), p.title)
+            item = QListWidgetItem(nav_icon(p.icon, self.nav.palette()), p.title)
             item.setData(Qt.UserRole, p.icon)
             self.nav.addItem(item)
             # A long page (Extras) scrolls instead of squeezing its text together.

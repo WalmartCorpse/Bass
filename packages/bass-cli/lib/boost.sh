@@ -247,6 +247,19 @@ _boost_toggle() {
   return "$rc"
 }
 
+# _boost_key: the Boost key (Meta+Shift+B by default): the one set in System
+# Settings > Shortcuts, else the shipped kglobalaccel file's, else "none".
+_boost_key() {
+  local k="" f
+  k="$(kreadconfig6 --file kglobalshortcutsrc --group services --group org.bass.boost-toggle.desktop \
+    --key _launch 2>/dev/null)"
+  if [[ -z "$k" ]]; then
+    f="$(bass_path /usr/share/kglobalaccel/org.bass.boost-toggle.desktop)"
+    [[ -f "$f" ]] && k="$(sed -n 's/^X-KDE-Shortcuts=//p' "$f" | head -n1)"
+  fi
+  printf '%s\n' "${k:-none}"
+}
+
 bass_boost_main() {
   local action="" json=0 a
   for a in "$@"; do
@@ -265,10 +278,14 @@ bass_boost_main() {
       bass_boost_is_on || _boost_kde_off
       ;;
     status)
-      if bass_boost_is_on; then
-        ((json)) && bass_json boost true || echo "Bass Boost: on"
+      local on=false
+      bass_boost_is_on && on=true
+      if ((json)); then
+        bass_json boost "$on" key:str "$(_boost_key)"
+      elif [[ "$on" == true ]]; then
+        echo "Bass Boost: on"
       else
-        ((json)) && bass_json boost false || echo "Bass Boost: off"
+        echo "Bass Boost: off"
       fi
       ;;
     *)

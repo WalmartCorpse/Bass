@@ -307,3 +307,35 @@ def test_sound_check_runs_as_a_process_and_parses_every_exit():
         BassClient.parse_sound_check(2, "")
     with pytest.raises(BassError):
         BassClient.parse_sound_check(0, "not json")
+
+
+def test_boost_key_comes_from_bass():
+    run = fake({("bass", "boost", "status", "--json"): (0, J({"boost": False, "key": "Meta+Ctrl+B"}))})
+    assert BassClient(run).boost_key() == "Meta+Ctrl+B"
+    assert BassClient(fake({("bass", "boost", "status", "--json"): (0, J({"boost": False}))})).boost_key() == "none"
+
+
+def test_hear_live_migrate_and_update_now():
+    run = fake({("bass", "audio", "hear", "status", "--json"): (0, J({"hear": True, "surround": True, "eq": True,
+                                                                     "live": False}))})
+    c = BassClient(run)
+    h = c.hear()
+    assert h.seven_one and h.live is False and h.waiting
+    c.hear_migrate()
+    c.hear_update_now()
+    assert ["bass", "audio", "hear", "migrate"] in run.calls
+    assert ["bass", "audio", "hear", "migrate", "now"] in run.calls
+    h = BassClient(fake({("bass", "audio", "hear", "status", "--json"): (0, J({"hear": True, "surround": True,
+                                                                              "live": None}))})).hear()
+    assert h.live is None and not h.waiting   # unknown is not "waiting"
+
+
+def test_game_add_all_errors_say_what_happened():
+    from bass_cc.client import SteamNotSetUp, SteamOpen
+    with pytest.raises(SteamOpen):
+        BassClient(fake({("bass", "game", "add", "--all"): (1, "")})).game_add_all()
+    with pytest.raises(SteamNotSetUp):
+        BassClient(fake({("bass", "game", "add", "--all"): (3, "")})).game_add_all()
+    with pytest.raises(BassError) as e:
+        BassClient(fake({("bass", "game", "add", "--all"): (2, "")})).game_add_all()
+    assert not isinstance(e.value, (SteamOpen, SteamNotSetUp))

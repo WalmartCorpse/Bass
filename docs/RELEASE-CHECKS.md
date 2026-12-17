@@ -309,19 +309,20 @@ Have ready: a friend in a Discord call (for D13j), the small speaker, CS2 or Dea
   bass version
   ```
   Pass: it says `Bass 1.3`. After a restart the new boot splash shows (if not: `sudo limine-mkinitcpio`, restart, and record that you needed it). The **Bass Boost** button sits right after the Control Center in the taskbar, and is still there (only once) after you log out and in a second time.
+  If 7.1 was on in 1.2: before you log out, Control Center, **Sound** says "7.1 was updated for Bass 1.3: it switches over next time you log in". After logging out and in, that line is gone and D13g's sink check shows three lines.
 - [ ] **D13b. Boot splash on both screens.** Restart. Pass: the Bass logo and the moving sound-wave bars are in the middle of the MSI (2560x1080) and in the middle of the Philips (1920x1080), not cut off or squashed.
 - [ ] **D13c. Boot report from the initramfs.** Restart. In the Limine menu press `e` on the Bass entry, change `root=` to something wrong (for example add `x` to the end of the UUID), and boot it once (nothing is saved).
   Pass: just above "root account is locked" the **Bass Boot Report** is printed. Take a photo. Restart normally: everything is back.
-- [ ] **D13d. Login, lock and start-up screens.** Pass: the login screen shows the Bass background on both monitors; Meta+L shows the same picture on the lock screen; after you log in, the Bass start-up screen (logo and wave) shows for less than 2 seconds and fades out.
-- [ ] **D13e. Icons.** Pass: the Control Center page list shows the purple Bass icons (Toggles, Games, Sound, ...), and Bass popups (Meta+Shift+B in D13h) show a Bass icon.
+- [ ] **D13d. Login, lock and start-up screens.** Pass: the login screen shows the Bass background on both monitors; Meta+L shows the same picture on the lock screen on both monitors; after you log in, the Bass start-up screen (logo and wave) shows on both monitors for less than 2 seconds and fades out.
+- [ ] **D13e. Icons.** Pass: the Control Center page list shows the purple Bass icons (Toggles, Games, Sound, ...), and the icon of the page you clicked stays visible on its highlighted row. Bass popups (Meta+Shift+B in D13h) show a Bass icon, and the "Save your show and close grandMA3 first" notification in D13k shows the purple Talk to Bass icon (also in the notification history in the tray).
 - [ ] **D13f. Every sound.** Control Center, Extras, *Check sounds* (or `bass sound check`). Do it once on the HD 280 PRO and once on the small speaker.
   Pass: every sound plays, and the page says "Played all 20 sounds". The voice ding (`bass-voice-ok`, the last one) is audible on both, even on the small speaker.
 - [ ] **D13g. 7.1 set up.** Control Center, **Sound**, *Set up 7.1*. Then:
   ```
-  pactl list short sinks | grep bass_hear
+  pactl list short sinks | grep -wE 'bass_hear_game(_comp|_stereo)?'
   journalctl --user -b -u pipewire | grep -iE "error|fail"
   ```
-  Pass: three lines in the first list (`bass_hear_game`, `bass_hear_game_comp`, `bass_hear_game_stereo`); the second prints nothing about `lsp`, `limiter` or `compressor`. Fail: copy both outputs.
+  Pass: the first prints exactly three lines (`bass_hear_game`, `bass_hear_game_comp`, `bass_hear_game_stereo`); the second prints nothing about `lsp`, `limiter` or `compressor`. Fail: copy both outputs.
   - **Same loudness:** play pink noise through the 7.1 and then the stereo path:
     ```
     old=$(pactl get-default-sink)

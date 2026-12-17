@@ -386,9 +386,16 @@ SH
 
 # ---- 1.3: per-game sound, automatic Boost, add --all ---------------------------
 
+# hear_on: hear-better on with the 1.3 game sinks live (pactl lists them).
 hear_on() {
   mkdir -p "$BASS_ROOT/home/tester/.config/pipewire/pipewire.conf.d"
   : >"$BASS_ROOT/home/tester/.config/pipewire/pipewire.conf.d/60-bass-hear.conf"
+  sinks_live bass_hear_game bass_hear_game_comp bass_hear_game_stereo bass_hear_chat
+}
+sinks_live() {
+  local n i=50
+  : >"$FX/pactl"
+  for n in "$@"; do printf '%s\t%s\tPipeWire\tfloat32le 2ch 48000Hz\tSUSPENDED\n' $((i++)) "$n" >>"$FX/pactl"; done
 }
 add_game() {
   printf '"AppState"\n{\n\t"appid"\t\t"%s"\n\t"name"\t\t"%s"\n}\n' "$1" "$2" >"$STEAM/steamapps/appmanifest_$1.acf"
@@ -642,6 +649,48 @@ wait_called() {
   sed -i 's|"PROTON_LOG=1 %command%"|"not-bass-game %command%"|' "$STEAM/userdata/123/config/localconfig.vdf"
   run "$BASS" game add 570
   [ "$(launch_of 570)" = "not-bass-game bass-game %command%" ]
+}
+
+@test "1.3 game sinks not live yet (1.2 sound still running): bass-game routes like 1.2, no property" {
+  hear_on
+  sinks_live bass_hear_game bass_hear_chat
+  SteamAppId=730 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -qx 'PULSE_SINK=bass_hear_game' "$BASS_ROOT/game-env"
+  ! grep -q '^PULSE_PROP=' "$BASS_ROOT/game-env" || false
+  assert_called "pactl list short sinks"
+  # no sound server answering: the same
+  echo '1 *' >"$FX/pactl.rc"
+  SteamAppId=730 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -qx 'PULSE_SINK=bass_hear_game' "$BASS_ROOT/game-env"
+  ! grep -q '^PULSE_PROP=' "$BASS_ROOT/game-env" || false
+}
+
+@test "bass-game updates 1.2 hear-better drop-ins before routing, without restarting sound" {
+  hear_on
+  install -Dm644 /dev/null "$BASS_ROOT/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa"
+  pw="$BASS_ROOT/home/tester/.config/pipewire/pipewire.conf.d/60-bass-hear.conf"
+  printf '# 1.2\n{ type = sofa label = spatializer name = spFL }\n' >"$pw"
+  sinks_live bass_hear_game bass_hear_chat
+  SteamAppId=730 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -q bass_hear_game_comp "$pw"
+  grep -q 'bass.game.sound = "comp"' "$BASS_ROOT/home/tester/.config/pipewire/pipewire-pulse.conf.d/60-bass-hear.conf"
+  ! grep -q '^systemctl.*restart' "$BASS_TEST_LOG" || false
+  grep -qx 'PULSE_SINK=bass_hear_game' "$BASS_ROOT/game-env"
+}
+
+@test "a failing hear-better update never stops the game" {
+  hear_on
+  install -Dm644 /dev/null "$BASS_ROOT/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa"
+  printf '# 1.2\n{ type = sofa label = spatializer name = spFL }\n' \
+    >"$BASS_ROOT/home/tester/.config/pipewire/pipewire.conf.d/60-bass-hear.conf"
+  : >"$BASS_ROOT/home/tester/.config/pipewire/pipewire-pulse.conf.d"   # a file: mkdir fails
+  SteamAppId=730 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -q '^fakegame' "$BASS_TEST_LOG"
+  grep -qx 'PULSE_SINK=bass_hear_game_comp' "$BASS_ROOT/game-env"
 }
 
 @test "hear-better routing keeps a PULSE_PROP the launch option already set" {

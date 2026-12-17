@@ -130,7 +130,7 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 - **Fresh install:** download the newest ISO (`bass-1.3-x86_64.iso`) and follow steps 1 to 6.
 - **Upgrade a PC that runs 1.2** (keeps everything):
-  - If you set up the signing key (`docs/SIGNING.md`): Control Center, **Updates**, *Update now*. Done.
+  - If you set up the signing key (`docs/SIGNING.md`): Control Center, **Updates**, *Update now*. Then the steps under "After upgrading" below.
   - If not: download **bass-packages** from the newest green run (like step 1, but the **bass-packages** artifact), unzip it, then in that folder:
     ```
     mkdir pkgs && tar -C pkgs -xf bass-packages.tar
@@ -143,7 +143,7 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
      ```
      sudo limine-mkinitcpio
      ```
-  2. If 7.1 was on in 1.2: Control Center, **Sound**, *Turn 7.1 off*, then *Set up 7.1* (or run `bass audio hear on`). This adds the new competitive and stereo game sound.
+  2. If 7.1 was on in 1.2, it updates itself for 1.3 (the first time a game starts, or when you open Control Center, **Sound**) and switches over the next time you log in. Until then games sound like in 1.2. To switch over right away: Control Center, **Sound**, *Update now (restarts sound)* (or `bass audio hear migrate now`).
   3. Games you set up in 1.2 get Bass Boost switched on once, by themselves. Turn it off for one game with `bass game set <id> boost=0`.
 
 ### Sound per game

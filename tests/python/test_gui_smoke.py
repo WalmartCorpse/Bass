@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication
 
 from bass_cc.client import (AudioStatus, BackupStatus, BassClient, BassError, BootReportStatus,
                             FanStatus, GameInfo, GameProfile, HearStatus, NetStatus, SecurityStatus,
-                            Snapshot, SoundStatus, StartupApp, VoiceStatus)
+                            Snapshot, SoundStatus, StartupApp, SteamNotSetUp, SteamOpen, VoiceStatus)
 
 
 class FakeClient(BassClient):
@@ -39,6 +39,9 @@ class FakeClient(BassClient):
     def voice(self): return VoiceStatus(enabled=True, key="Meta+Z", model=True, vosk=True)
     def set_voice(self, on): self.calls.append(("voice", on))
     def set_hear(self, on): self.calls.append(("hear", on))
+    def hear_migrate(self): self.calls.append(("migrate",))
+    def hear_update_now(self): self.calls.append(("update_now",))
+    def boost_key(self): return "Meta+Ctrl+B"
     def hw_report(self): return "RAM: 3600 MT/s. Good."
     def display_report(self): return "DP-1 (game screen): 2560x1080 @ 200 Hz, adaptive sync automatic, primary"
     def display_best(self): self.best_called = True
@@ -341,11 +344,25 @@ def test_games_page_add_all_says_quit_steam_when_refused(qapp):
     from bass_cc.pages.games import GamesPage
 
     class Running(FakeClient):
-        def game_add_all(self): raise BassError("bass game add --all failed (exit 1)")
+        def game_add_all(self): raise SteamOpen("bass game add --all refused (exit 1)")
     _w, page = _page(qapp, Running(), GamesPage)
     page.add_all_btn.click()
     _wait(qapp, lambda: "Quit Steam" in page.status.text())
     assert "Quit Steam" in page.status.text()
+
+    class NoUser(FakeClient):
+        def game_add_all(self): raise SteamNotSetUp("Steam is not set up yet")
+    _w, page = _page(qapp, NoUser(), GamesPage)
+    page.add_all_btn.click()
+    _wait(qapp, lambda: "log in" in page.status.text())
+    assert "Quit Steam" not in page.status.text()
+
+    class Broken(FakeClient):
+        def game_add_all(self): raise BassError("bass game add --all failed (exit 2)")
+    _w, page = _page(qapp, Broken(), GamesPage)
+    page.add_all_btn.click()
+    _wait(qapp, lambda: "did not work" in page.status.text())
+    assert "Quit Steam" not in page.status.text() and "exit 2" in page.status.text()
 
 
 def test_games_page_game_start_window_switch(qapp):
@@ -365,7 +382,7 @@ def test_extras_page_voice_and_shortcuts(qapp):
     from bass_cc.pages.extras import ExtrasPage
     w, page = _page(qapp, FakeClient(), ExtrasPage)
     _wait(qapp, lambda: page.voice.isChecked())
-    assert "Meta+Z" in page.voice_keys.text() and "Meta+Shift+B" in page.voice_keys.text()
+    assert "Meta+Z" in page.voice_keys.text() and "Meta+Ctrl+B" in page.voice_keys.text()
     assert page.voice_note.isHidden()
     page.voice.click()
     _wait(qapp, lambda: ("voice", False) in w.client.calls)
@@ -379,7 +396,8 @@ def test_extras_page_voice_needs_its_packages(qapp):
         def voice(self): return VoiceStatus(enabled=False, key="none", model=False, vosk=True)
     _w, page = _page(qapp, NoModel(), ExtrasPage)
     _wait(qapp, lambda: not page.voice_note.isHidden())
-    assert "bass-voice-model" in page.voice_note.text()
+    assert "Updates" in page.voice_note.text() and "INSTALL.md" in page.voice_note.text()
+    assert "pacman -S" not in page.voice_note.text()
     assert not page.voice.isChecked()
 
 
@@ -409,3 +427,97 @@ def test_games_page_lists_games_when_the_window_setting_cannot_be_read(qapp):
     _w, page = _page(qapp, Broken(), GamesPage)
     _wait(qapp, lambda: page.list.count() == 2)
     assert page.list.count() == 2 and not page.prompt.isEnabled()
+
+
+def test_sound_page_updates_1_2_sound_on_load_and_offers_update_now(qapp):
+    from bass_cc.pages.sound import SoundPage
+
+    class Waiting(FakeClient):
+        def hear(self): return HearStatus(hear=True, surround=True, eq=True, live=False)
+    w, page = _page(qapp, Waiting(), SoundPage)
+    _wait(qapp, lambda: page.update_btn.isVisibleTo(page))
+    assert ("migrate",) in w.client.calls
+    assert "next time you log in" in page.update_note.text()
+    assert page.update_btn.text() == "Update now (restarts sound)"
+    page.update_btn.click()
+    _wait(qapp, lambda: ("update_now",) in w.client.calls)
+    assert ("update_now",) in w.client.calls
+
+
+def test_sound_page_no_update_note_when_live_unknown_or_just_set_up(qapp):
+    from bass_cc.pages.sound import SoundPage
+
+    class Unknown(FakeClient):
+        def hear(self): return HearStatus(hear=True, surround=True, live=None)
+    _w, page = _page(qapp, Unknown(), SoundPage)
+    _wait(qapp, lambda: page.off_btn.isVisibleTo(page))
+    assert not page.update_btn.isVisibleTo(page)
+
+    class Slow(FakeClient):  # the sinks are still coming up right after a restart
+        def hear(self):
+            done = ("hear", True) in self.calls
+            return HearStatus(hear=done, surround=done, live=False if done else None)
+    w, page = _page(qapp, Slow(), SoundPage)
+    _wait(qapp, lambda: page.setup_btn.isVisibleTo(page))
+    page.setup_btn.click()
+    _wait(qapp, lambda: page.off_btn.isVisibleTo(page))
+    assert not page.update_btn.isVisibleTo(page)
+
+
+def test_extras_page_survives_a_failing_voice_status(qapp):
+    from bass_cc.pages.extras import ExtrasPage
+
+    class Broken(FakeClient):
+        def voice(self): raise BassError("bass voice status failed (exit 1)")
+    _w, page = _page(qapp, Broken(), ExtrasPage)
+    _wait(qapp, lambda: page.boot_sound.isChecked())
+    assert page.boot_sound.isChecked() and page.discord.isChecked()
+    assert not page.voice.isEnabled()
+
+
+@pytest.fixture
+def bass_icon_theme(tmp_path):
+    """The bass-* SVGs as an icon theme, like bass-branding installs them."""
+    from pathlib import Path
+    from PySide6.QtGui import QIcon
+    src = Path(__file__).resolve().parents[2] / "packages" / "bass-branding" / "icons"
+    apps = tmp_path / "hicolor" / "scalable" / "apps"
+    apps.mkdir(parents=True)
+    (tmp_path / "hicolor" / "index.theme").write_text(
+        "[Icon Theme]\nName=hicolor\nDirectories=scalable/apps\n"
+        "[scalable/apps]\nSize=24\nMinSize=8\nMaxSize=512\nType=Scalable\n")
+    for f in src.glob("*.svg"):
+        (apps / f.name).write_bytes(f.read_bytes())
+    old_paths, old_name = QIcon.themeSearchPaths(), QIcon.themeName()
+    QIcon.setThemeSearchPaths([str(tmp_path)])
+    QIcon.setThemeName("hicolor")
+    yield
+    QIcon.setThemeSearchPaths(old_paths)
+    QIcon.setThemeName(old_name)
+
+
+def _opaque_colours(img):
+    return {(img.pixelColor(x, y).red(), img.pixelColor(x, y).green(), img.pixelColor(x, y).blue())
+            for x in range(img.width()) for y in range(img.height()) if img.pixelColor(x, y).alpha() > 200}
+
+
+def test_sidebar_bass_icons_stay_visible_on_the_selected_row(qapp, bass_icon_theme):
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QIcon, QPalette
+    from bass_cc.app import ControlCenter
+    w = ControlCenter(FakeClient())
+    hl = w.nav.palette().color(QPalette.HighlightedText)
+    icon = w.nav.item(1).icon()  # Games: bass-game
+    for mode in (QIcon.Selected, QIcon.Active):
+        assert _opaque_colours(icon.pixmap(QSize(22, 22), mode).toImage()) == {(hl.red(), hl.green(), hl.blue())}
+    assert (0x8b, 0x5c, 0xf6) in _opaque_colours(icon.pixmap(QSize(22, 22), QIcon.Normal).toImage())
+
+
+def test_sidebar_rows_line_up_without_a_theme_icon(qapp):
+    from PySide6.QtCore import QSize
+    from bass_cc.app import ControlCenter
+    w = ControlCenter(FakeClient())
+    for i in range(w.nav.count()):
+        ic = w.nav.item(i).icon()
+        assert not ic.isNull(), w.nav.item(i).text()
+        assert ic.actualSize(QSize(22, 22)) == QSize(22, 22)

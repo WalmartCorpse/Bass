@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, Q
                                QListWidget, QListWidgetItem, QPushButton, QWidget)
 
 from ..bg import call_async
-from ..client import BassError
+from ..client import BassError, SteamNotSetUp, SteamOpen
 from .base import Page
 
 ULTRAWIDE = [("Off (game decides)", "off"), ("16:9 in the middle", "center"),
@@ -138,8 +138,12 @@ class GamesPage(Page):
 
         def done(summary, err):
             self.add_all_btn.setEnabled(True)
-            if err:
-                self.say(f"That did not work: {err}. Quit Steam (Steam > Exit) and try again.")
+            if isinstance(err, SteamOpen):
+                self.say("Steam is open: Quit Steam (Steam > Exit) and try again. Steam rewrites its settings when it closes.")
+            elif isinstance(err, SteamNotSetUp):
+                self.say("Steam isn't set up yet: start Steam, log in once, then try again.")
+            elif err:
+                self.say(f"That did not work: {err}")
             else:
                 self.say(str(summary))
             self.refresh()

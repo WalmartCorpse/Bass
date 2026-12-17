@@ -164,11 +164,12 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
 @test "status --json reports true when on and false after state dir wiped" {
   "$BASS" boost on
   run "$BASS" boost status --json
-  [ "$output" = '{"boost":true}' ]
+  echo "$output" | jq -e '.boost == true'
   rm -rf "$BASS_ROOT/run/bass"
   run "$BASS" boost status --json
   [ "$status" -eq 0 ]
-  [ "$output" = '{"boost":false}' ]
+  echo "$output" | jq -e '.boost == false'
+  [ "$(echo "$output" | jq -c 'keys')" = '["boost","key"]' ]
 }
 
 @test "status human output" {
@@ -480,4 +481,19 @@ wait_called() {
   for _ in $(seq 20); do [ "$(cat "/proc/$(cat "$pf")/comm" 2>/dev/null)" = sleep ] && break; sleep 0.05; done
   [ "$(cat "/proc/$(cat "$pf")/comm")" = sleep ]
   flock -n "$BASS_ROOT/run/user/1000/bass/toggle.lock" true
+}
+
+
+@test "status --json reports the Boost key: the one the owner set, else the shipped default" {
+  install -Dm644 "$BASS_REPO_DIR/packages/bass-cli/kglobalaccel/org.bass.boost-toggle.desktop" \
+    "$BASS_ROOT/usr/share/kglobalaccel/org.bass.boost-toggle.desktop"
+  run "$BASS" boost status --json
+  echo "$output" | jq -e '.key == "Meta+Shift+B"'
+  assert_called "kreadconfig6 --file kglobalshortcutsrc --group services --group org.bass.boost-toggle.desktop --key _launch"
+  echo "Meta+Ctrl+B" >"$FX/kreadconfig6"
+  run "$BASS" boost status --json
+  echo "$output" | jq -e '.key == "Meta+Ctrl+B"'
+  rm "$FX/kreadconfig6" "$BASS_ROOT/usr/share/kglobalaccel/org.bass.boost-toggle.desktop"
+  run "$BASS" boost status --json
+  echo "$output" | jq -e '.key == "none"'
 }

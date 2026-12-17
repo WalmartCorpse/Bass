@@ -380,11 +380,7 @@ _hear_on() {
   if ((sur)) && [[ ! -f "$(bass_path "$_HEAR_SOFA")" ]]; then
     bass_die 3 "the head model for virtual surround is missing ($_HEAR_SOFA, package libmysofa)"
   fi
-  pw="$(_hear_pw_file)"
-  pu="$(_hear_pulse_file)"
-  mkdir -p "${pw%/*}" "${pu%/*}" || bass_die 1 "cannot create PipeWire config folders"
-  { _hear_pw_conf "$sur" "$eq" >"$pw.tmp" && mv -f "$pw.tmp" "$pw"; } || bass_die 1 "could not write $pw"
-  { _hear_pulse_conf >"$pu.tmp" && mv -f "$pu.tmp" "$pu"; } || bass_die 1 "could not write $pu"
+  _hear_write "$sur" "$eq"
   bass_conf_set HEAR "surround=$sur eq=$eq"
   _hear_restart
   echo "Hear-better: on ($( ((sur)) && echo "virtual surround for games")$( ((sur && eq)) && echo ", ")$( ((eq)) && echo "HD 280 PRO correction"))."
@@ -398,19 +394,94 @@ _hear_off() {
 }
 
 _hear_status() {
-  local json="$1" on=false sur=false eq=false
+  local json="$1" on=false sur=false eq=false live=false
   if [[ -f "$(_hear_pw_file)" ]]; then
     on=true
     grep -q 'type = sofa' "$(_hear_pw_file)" && sur=true
     grep -q 'name = e_pre\|name = eL_pre' "$(_hear_pw_file)" && eq=true
+    live=null
+    if bass_hear_live; then live=true; elif (($? == 1)); then live=false; fi
   fi
   if ((json)); then
     local j sinks='[]'
     [[ "$on" == true ]] && sinks='["bass_hear_game","bass_hear_game_comp","bass_hear_game_stereo"]'
     j="$(bass_json hear "$on" surround "$sur" eq "$eq")"
-    printf '%s,"game_sinks":%s}\n' "${j%\}}" "$sinks"
+    printf '%s,"game_sinks":%s,"live":%s}\n' "${j%\}}" "$sinks" "$live"
   else
     echo "Hear-better: $([[ "$on" == true ]] && echo on || echo off) (surround: $sur, HD 280 PRO correction: $eq)"
+    [[ "$live" == false ]] && echo "The 1.3 game sound switches over next time you log in (or now: bass audio hear migrate now)."
+    return 0
+  fi
+}
+
+# bass_hear_live: 0 when the sound server has all three 1.3 game sinks
+# (bass_hear_game, _comp, _stereo), 1 when it answers without them, 2 when it
+# cannot tell (no pactl, no server within 2 s). Without Steam's libraries:
+# bass-game calls it from inside Steam's runtime.
+bass_hear_live() {
+  local out
+  command -v pactl >/dev/null 2>&1 || return 2
+  out="$(env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 2 pactl list short sinks 2>/dev/null </dev/null)" || return 2
+  out="$(printf '%s\n' "$out" | cut -f2)"
+  grep -qx bass_hear_game <<<"$out" && grep -qx bass_hear_game_comp <<<"$out" &&
+    grep -qx bass_hear_game_stereo <<<"$out"
+}
+
+# _hear_parts: "<surround> <eq>" (0/1) of the hear-better that is on: from
+# bass.conf HEAR (written by every `hear on` since 1.2), else from the drop-in
+# itself; neither found = both (plain `bass audio hear on`).
+_hear_parts() {
+  local h sur=0 eq=0 f re='^surround=([01]) eq=([01])$'
+  h="$(bass_conf_get HEAR | tail -n1)"
+  if [[ "$h" =~ $re ]]; then
+    echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+    return 0
+  fi
+  f="$(_hear_pw_file)"
+  grep -q 'type = sofa' "$f" 2>/dev/null && sur=1
+  grep -q 'name = e_pre\|name = eL_pre' "$f" 2>/dev/null && eq=1
+  ((sur || eq)) || { sur=1 eq=1; }
+  echo "$sur $eq"
+}
+
+# _hear_write <surround> <eq>: (re)write both drop-ins; nothing restarted.
+_hear_write() {
+  local sur="$1" eq="$2" pw pu
+  pw="$(_hear_pw_file)"
+  pu="$(_hear_pulse_file)"
+  mkdir -p "${pw%/*}" "${pu%/*}" || bass_die 1 "cannot create PipeWire config folders"
+  { _hear_pw_conf "$sur" "$eq" >"$pw.tmp" && mv -f "$pw.tmp" "$pw"; } || bass_die 1 "could not write $pw"
+  { _hear_pulse_conf >"$pu.tmp" && mv -f "$pu.tmp" "$pu"; } || bass_die 1 "could not write $pu"
+}
+
+# bass_hear_migrate [now]: Bass 1.2 left drop-ins without the competitive and
+# stereo game sinks, the limiter and the per-game rules, and `status` still
+# says on. While hear-better is on and its drop-ins lack them, rewrite both
+# with the same parts (surround, eq). No marker: an up-to-date drop-in is
+# left alone, so it runs on every game start (bass-game) and Sound page load.
+# Sound is not restarted (a game or a call may be running): the new sinks
+# come with the next login. "now" rewrites whenever hear-better is on and
+# restarts sound. Skipped (exit 0) if surround is on but its head model is gone.
+bass_hear_migrate() {
+  local now="${1:-}" pw pu sur eq
+  pw="$(_hear_pw_file)"
+  pu="$(_hear_pulse_file)"
+  [[ -f "$pw" ]] || return 0
+  if [[ "$now" != now ]] && grep -q 'bass_hear_game_comp' "$pw" && grep -q 'bass.game.sound' "$pu" 2>/dev/null; then
+    return 0
+  fi
+  read -r sur eq <<<"$(_hear_parts)"
+  if ((sur)) && [[ ! -f "$(bass_path "$_HEAR_SOFA")" ]]; then
+    echo "bass audio: the head model for virtual surround is missing ($_HEAR_SOFA); 7.1 left as it is" >&2
+    return 0
+  fi
+  _hear_write "$sur" "$eq"
+  bass_conf_set HEAR "surround=$sur eq=$eq"
+  if [[ "$now" == now ]]; then
+    _hear_restart
+    echo "7.1 updated; sound restarted."
+  else
+    echo "7.1 was updated for Bass 1.3: it switches over next time you log in."
   fi
 }
 
@@ -421,6 +492,12 @@ _audio_hear() {
     on) shift; _hear_on "$@" ;;
     off) _hear_off ;;
     status) _hear_status "$json" ;;
-    *) echo "Usage: bass audio hear on [surround] [eq] | off | status [--json]" >&2; return 2 ;;
+    migrate)
+      case "${2:-}" in
+        "" | now) bass_hear_migrate "${2:-}" ;;
+        *) echo "Usage: bass audio hear migrate [now]" >&2; return 2 ;;
+      esac
+      ;;
+    *) echo "Usage: bass audio hear on [surround] [eq] | off | status [--json] | migrate [now]" >&2; return 2 ;;
   esac
 }

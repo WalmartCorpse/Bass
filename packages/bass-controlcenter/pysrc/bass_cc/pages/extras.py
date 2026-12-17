@@ -6,11 +6,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QGroupBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from ..bg import call_async, run_process, start_detached
-from ..client import BassClient
+from ..client import BassClient, BassError
 from .base import Page
 
-# The Boost key ships in bass-cli's kglobalaccel/org.bass.boost-toggle.desktop.
-BOOST_KEY = "Meta+Shift+B"
+
+def keys_text(key: str) -> str:
+    """A key from kglobalshortcutsrc for a label (several are tab-separated)."""
+    return html.escape(key.replace("\t", " or ")) if key and key != "none" else "off"
 
 
 def human(n: int) -> str:
@@ -37,7 +39,8 @@ class ExtrasPage(Page):
         how = QLabel('Tap the key, then say "Bass, goodnight" to sleep, or "Bass, kill frequency" to shut down '
                      '(10 s countdown: any key or click stops it). Discord can\'t hear you while Bass listens.')
         self.voice_keys = QLabel("")
-        self.voice_note = QLabel("Voice control needs two packages: sudo pacman -S bass-voice-model python-vosk")
+        self.voice_note = QLabel("Voice control needs two packages that come with Bass 1.3: update in Control Center "
+                                 "\u203a Updates (or see docs/INSTALL.md, section 10).")
         self.voice_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
         vlay.addWidget(self.voice)
         for w in (how, self.voice_keys, self.voice_note):
@@ -157,13 +160,16 @@ class ExtrasPage(Page):
             if err or res is None:
                 self.say(f"Could not read status: {err}")
                 return
-            snd, rpc, fan, apps, voice, power = res
-            on = voice.available and voice.enabled
-            # kglobalshortcutsrc keeps several keys tab-separated
-            talk = html.escape(voice.key.replace("\t", " or ")) if on and voice.key != "none" else "off"
-            self.voice_keys.setText(f"Talk to Bass: <b>{talk}</b> &nbsp;&nbsp; Bass Boost on/off: <b>{BOOST_KEY}</b>"
+            snd, rpc, fan, apps, voice, power, boost_key = res
+            on = voice is not None and voice.available and voice.enabled
+            self.voice.setEnabled(voice is not None)
+            talk = keys_text(voice.key) if on else "off"
+            if voice is None:
+                talk = "could not be read"
+            self.voice_keys.setText(f"Talk to Bass: <b>{talk}</b> &nbsp;&nbsp; "
+                                    f"Bass Boost on/off: <b>{keys_text(boost_key)}</b>"
                                     "<br><small>Change keys in System Settings &gt; Shortcuts.</small>")
-            self.voice_note.setVisible(voice.available and not voice.ready)
+            self.voice_note.setVisible(voice is not None and voice.available and not voice.ready)
             for box, v in ((self.boot_sound, snd.boot_sound), (self.discord, rpc), (self.fan, fan.control),
                            (self.voice, on), (self.show_quiet, power == "balanced")):
                 box.blockSignals(True)
@@ -186,5 +192,12 @@ class ExtrasPage(Page):
                 box.blockSignals(True)
                 box.setChecked(a.on)
                 box.blockSignals(False)
-        call_async(lambda: (self.client.sound(), self.client.discord_rpc(), self.client.fan(), self.client.startup(),
-                            self.client.voice(), self.client.show_power()), done, self)
+        def read():
+            def soft(fn, fallback):  # one failing status must not blank the page
+                try:
+                    return fn()
+                except BassError:
+                    return fallback
+            return (self.client.sound(), self.client.discord_rpc(), self.client.fan(), self.client.startup(),
+                    soft(self.client.voice, None), self.client.show_power(), soft(self.client.boost_key, "none"))
+        call_async(read, done, self)

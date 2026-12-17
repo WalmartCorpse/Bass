@@ -33,6 +33,15 @@ class BassError(Exception):
     """A bass command failed (exit 1/2) or printed unusable output."""
 
 
+class SteamOpen(BassError):
+    """bass game add --all refused (exit 1): Steam is running (or one of its
+    settings files could not be changed)."""
+
+
+class SteamNotSetUp(BassError):
+    """bass game add --all: Steam has no user yet (exit 3)."""
+
+
 @dataclass
 class Snapshot:
     id: int
@@ -173,11 +182,17 @@ class HearStatus:
     hear: bool = False
     surround: bool = False
     eq: bool = False
+    live: bool | None = None  # the 1.3 game sinks exist in the sound server (None: unknown)
 
     @property
     def seven_one(self) -> bool:
         """The Bass 7.1 for games is set up (hear-better on, with surround)."""
         return self.available and self.hear and self.surround
+
+    @property
+    def waiting(self) -> bool:
+        """Set up (or updated for 1.3) but not running yet: next login, or Update now."""
+        return self.available and self.hear and self.live is False
 
 
 @dataclass
@@ -279,6 +294,11 @@ class BassClient:
     def boost(self) -> bool:
         rc, d = self._json("boost", "status")
         return rc == 0 and bool(d.get("boost", False))
+
+    def boost_key(self) -> str:
+        """The Bass Boost key as set in System Settings (default Meta+Shift+B)."""
+        rc, d = self._json("boost", "status")
+        return str(d.get("key") or "none") if rc == 0 else "none"
 
     def set_boost(self, on: bool) -> None:
         self._do("boost", "on" if on else "off")
@@ -443,8 +463,10 @@ class BassClient:
         tools skipped). Steam must be closed: refused (BassError) while it runs.
         Returns bass's one-line summary."""
         rc, out = self._run([BASS, "game", "add", "--all"])
+        if rc == 1:
+            raise SteamOpen("bass game add --all refused (exit 1)")
         if rc == 3:
-            raise BassError("Steam is not set up yet (start Steam and log in once)")
+            raise SteamNotSetUp("Steam is not set up yet")
         if rc != 0:
             raise BassError(f"bass game add --all failed (exit {rc})")
         lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
@@ -472,6 +494,14 @@ class BassClient:
 
     def set_hear(self, on: bool) -> None:
         self._do_strict("audio", "hear", "on" if on else "off")
+
+    def hear_migrate(self) -> None:
+        """Rewrite 1.2 hear-better drop-ins for 1.3 (no sound restart; no-op when current)."""
+        self._do("audio", "hear", "migrate")
+
+    def hear_update_now(self) -> None:
+        """Rewrite with the same parts and restart sound, so the 1.3 game sound runs now."""
+        self._do_strict("audio", "hear", "migrate", "now")
 
     def show_power(self) -> str:
         rc, d = self._json("show", "status")

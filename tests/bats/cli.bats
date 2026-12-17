@@ -230,7 +230,7 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   # third word: bass game add --all, bass game prompt on|off, bass audio hear on|off|status
   grep -qF '"game add" "--all"' "$c"
   grep -qF '"game prompt" "on off"' "$c"
-  grep -qF '"audio hear" "on off status"' "$c"
+  grep -qF '"audio hear" "on off status migrate"' "$c"
   if command -v zsh >/dev/null; then zsh -n "$c"; fi
 }
 
@@ -254,7 +254,8 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
     grep -qF -- "$l" "$D" || { echo "INSTALL.md lacks: $l" >&2; return 1; }
   done
   # every Control Center label the guide names is on a page
-  for l in 'Set up 7.1' 'Turn 7.1 off' 'Put every game through Bass' 'Game-start window' 'Voice control' 'Check sounds'; do
+  for l in 'Set up 7.1' 'Update now (restarts sound)' 'Put every game through Bass' 'Game-start window' 'Voice control' \
+    'Check sounds'; do
     grep -qF -- "*$l*" "$D" || { echo "INSTALL.md does not name: $l" >&2; return 1; }
     cat "$P"/*.py | grep -qF -- "$l" || { echo "no Control Center label: $l" >&2; return 1; }
   done
@@ -264,6 +265,7 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   ! grep -q 'v1\.0' "$R" || false
   for l in 'bass_hear_game_stereo' 'speaker-test -t pink' 'Meta+Shift+B' 'Enter' '"Bass, good night"' \
     '"Bass, kill frequency"' '"Bass, cancel"' 'bass ma3 launch' 'pacman -Q kwin' 'pacman -Qo /etc/xdg/kwinrulesrc' \
+    "grep -wE 'bass_hear_game(_comp|_stereo)?'" 'exactly three lines' 'switches over next time you log in' \
     'cannot hear you' 'root account is locked' '1920x1080' '2560x1080' 'Check sounds'; do
     grep -qF -- "$l" "$R" || { echo "RELEASE-CHECKS.md lacks: $l" >&2; return 1; }
   done
