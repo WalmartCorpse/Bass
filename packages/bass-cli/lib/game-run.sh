@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# bass-game's run record and its one teardown (sourced by bin/bass-game, and
+# by modules that need to know whether a game runs: bass_game_running).
+# shellcheck shell=bash
+#
+# Run record: $XDG_RUNTIME_DIR/bass/game-run/<pid>, one per running game,
+# named after its bass-game process. KEY=value lines, appended while the game
+# starts; for a key written twice the last line counts. Keys: APPID,
+# TEAR_GROUP, BENCH_START, HELPERS (space-separated helper names), SCOPE.
+# It lives in the session's runtime dir, so logout or reboot clears it.
+#
+# Teardown: bass_game_teardown <pid> runs once per game, at the game's exit in
+# bass-game and from the systemd-run watcher if bass-game was killed;
+# whichever comes first claims the record by renaming it to <pid>.down (an
+# atomic rename: the other finds no record and does nothing). Then it runs
+# the hooks, stops the game's helper units and removes the record. Bass Boost
+# is released afterwards by bass-game (_gb_release).
+#
+# Hooks: a module adds a function name to BASS_TEARDOWN_HOOKS when it is
+# sourced (BASS_TEARDOWN_HOOKS+=(_my_teardown)); bass-game sources it before
+# the game starts and before its watcher mode. Each hook is called as
+# `<hook> <pid>`, in the order added, in a subshell without Steam's
+# LD_PRELOAD/LD_LIBRARY_PATH, with stdin from /dev/null. It can still read the
+# record with bass_run_get <pid> <KEY> (that falls back to the claimed
+# <pid>.down). A hook that fails or exits stops neither the other hooks nor
+# the teardown.
+#
+# Helpers: bass_run_helper <name> <pid> <delay> starts a one-shot unit
+# bass-game-helper-<pid>-<name> running `bass-game --helper <name> <pid>
+# <delay>`, which sleeps <delay> seconds and then, if the game's record still
+# exists, runs the function bass_helper_<name> <pid> (defined by the module
+# that owns the helper, sourced by bass-game). Teardown stops the helpers
+# that are still running.
+
+BASS_TEARDOWN_HOOKS=()
+
+# bass_run_dir: print the run record directory.
+bass_run_dir() { bass_path "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bass/game-run"; }
+
+# bass_run_record <pid> KEY=value...: append keys to the game's record
+# (creating it). 2 on a bad pid, key or value; 1 if it cannot be written.
+bass_run_record() {
+  local pid="$1" kv d
+  shift
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 2
+  for kv in "$@"; do
+    [[ "$kv" =~ ^[A-Z][A-Z0-9_]*= && "$kv" != *$'\n'* ]] || return 2
+  done
+  d="$(bass_run_dir)"
+  mkdir -p "$d" 2>/dev/null || return 1
+  printf '%s\n' "$@" >>"$d/$pid" 2>/dev/null || return 1
+}
+
+# bass_run_get <pid> <KEY>: print the key's last value from the record (or
+# from the claimed <pid>.down while the teardown runs). 1 if not there.
+bass_run_get() {
+  local d f line v="" found=1
+  [[ "$1" =~ ^[0-9]+$ ]] || return 2
+  d="$(bass_run_dir)"
+  for f in "$d/$1" "$d/$1.down"; do
+    # read through the open file, so a record renamed meanwhile still reads
+    { while IFS= read -r line || [[ -n "$line" ]]; do
+      if [[ "$line" == "$2="* ]]; then
+        v="${line#*=}"
+        found=0
+      fi
+    done <"$f"; } 2>/dev/null && break
+  done
+  ((found == 0)) || return 1
+  printf '%s\n' "$v"
+}
+
+# bass_game_running: 0 if some game runs: a record whose bass-game process is
+# still alive (a record left by a killed bass-game whose watcher failed does
+# not count). The one definition of "a game runs".
+bass_game_running() {
+  local f
+  for f in "$(bass_run_dir)"/*; do
+    [[ "${f##*/}" =~ ^[0-9]+$ && -f "$f" ]] || continue
+    kill -0 "${f##*/}" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+# bass_run_helper <name> <pid> <delay>: start the game's helper <name> in its
+# own user unit, outside Steam's process tree and libraries, and add it to
+# HELPERS. 2 on bad arguments; 1 if there is no record or it cannot start.
+bass_run_helper() {
+  local name="$1" pid="$2" delay="$3" have
+  [[ "$name" =~ ^[a-z][a-z0-9]*$ && "$pid" =~ ^[0-9]+$ && "$delay" =~ ^[0-9]+$ ]] || return 2
+  [[ -f "$(bass_run_dir)/$pid" ]] || return 1
+  env -u LD_PRELOAD -u LD_LIBRARY_PATH systemd-run --user --quiet --collect \
+    --unit="bass-game-helper-$pid-$name" -- "${BASS_GAME_SELF:-/usr/bin/bass-game}" --helper "$name" "$pid" "$delay" \
+    </dev/null >/dev/null 2>&1 || return 1
+  have="$(bass_run_get "$pid" HELPERS)"
+  bass_run_record "$pid" "HELPERS=${have:+$have }$name"
+}
+
+# bass_run_helper_main <name> <pid> <delay>: the helper unit's body
+# (`bass-game --helper`). 2 on bad arguments or an unknown helper.
+bass_run_helper_main() {
+  local name="${1:-}" pid="${2:-}" delay="${3:-}"
+  [[ "$name" =~ ^[a-z][a-z0-9]*$ && "$pid" =~ ^[0-9]+$ && "$delay" =~ ^[0-9]+$ ]] || return 2
+  declare -F "bass_helper_$name" >/dev/null || return 2
+  sleep "$delay"
+  [[ -f "$(bass_run_dir)/$pid" ]] || return 0 # the game has ended
+  "bass_helper_$name" "$pid"
+}
+
+# bass_game_tree_pids <pid>: print the pids of the game started by bass-game
+# <pid>, one per line: its scope's cgroup.procs when SCOPE is recorded and
+# readable, else the descendants of <pid> by the parent pid in /proc/*/stat.
+bass_game_tree_pids() {
+  local pid="$1" scope cg f line rest p pp
+  local -A kids=()
+  local -a todo
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 2
+  scope="$(bass_run_get "$pid" SCOPE)"
+  if [[ -n "$scope" ]] &&
+    cg="$(env -u LD_PRELOAD -u LD_LIBRARY_PATH systemctl --user show --property=ControlGroup --value "$scope" 2>/dev/null)" &&
+    [[ "$cg" == /* ]] && f="$(bass_path "/sys/fs/cgroup$cg/cgroup.procs")" && [[ -r "$f" ]]; then
+    cat "$f"
+    return 0
+  fi
+  for f in "$(bass_path /proc)"/[0-9]*/stat; do
+    IFS= read -r line <"$f" 2>/dev/null || continue
+    p="${line%% *}"
+    rest="${line##*) }" # the command name may hold spaces and parentheses
+    read -r _ pp _ <<<"$rest"
+    [[ "$p" =~ ^[0-9]+$ && "$pp" =~ ^[0-9]+$ ]] || continue
+    kids[$pp]+="$p "
+  done
+  todo=("$pid")
+  while ((${#todo[@]})); do
+    p="${todo[0]}"
+    todo=("${todo[@]:1}")
+    for pp in ${kids[$p]:-}; do
+      printf '%s\n' "$pp"
+      todo+=("$pp")
+    done
+  done
+}
+
+# bass_game_teardown <pid>: the game's one teardown (see the top of this
+# file). 0 at once if the record is gone (already torn down, or never made).
+bass_game_teardown() {
+  local pid="$1" d h helpers n
+  local -a units=()
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 2
+  d="$(bass_run_dir)"
+  mv -T "$d/$pid" "$d/$pid.down" 2>/dev/null || return 0
+  for h in "${BASS_TEARDOWN_HOOKS[@]}"; do
+    (
+      unset LD_PRELOAD LD_LIBRARY_PATH
+      "$h" "$pid"
+    ) </dev/null || true
+  done
+  helpers="$(bass_run_get "$pid" HELPERS)"
+  for n in $helpers; do
+    [[ "$n" =~ ^[a-z][a-z0-9]*$ ]] && units+=("bass-game-helper-$pid-$n.service")
+  done
+  if ((${#units[@]})); then
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH systemctl --user stop --no-block "${units[@]}" </dev/null >/dev/null 2>&1 || true
+  fi
+  rm -f "$d/$pid.down"
+  return 0
+}

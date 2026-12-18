@@ -5,8 +5,13 @@
 # shows the game-start window (sound and play options; see below). With no
 # profile it adds NVAPI (DLSS and Reflex support in Proton), turns frame
 # generation off, turns Bass Boost on while the game runs and (hear-better on)
-# routes its sound, then runs the game unchanged. Never touches game files or
-# memory.
+# routes its sound, then runs the game unchanged. It always waits for the game
+# (never execs it): at the game's exit one teardown runs (lib/game-run.sh),
+# and the same teardown runs from a watcher unit if bass-game itself is
+# killed. Never touches game files or memory.
+#
+# Nothing here may stop the game from starting: each step that can fail says
+# "bass-game: <what>; starting without it" on stderr and goes on.
 set -u
 
 BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
@@ -23,6 +28,16 @@ BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
   bass_hear_migrate() { :; }
   bass_hear_live() { return 2; }
 }
+# shellcheck disable=SC1091
+. "$BASS_LIB/game-run.sh" 2>/dev/null || {
+  bass_run_record() { return 1; }
+  # shellcheck disable=SC2329  # called from 1.4 Task 3 on (helpers)
+  bass_run_helper() { return 1; }
+  bass_run_helper_main() { return 2; }
+  bass_game_teardown() { :; }
+}
+# 1.4 Tasks 7 and 9: source the modules that add teardown hooks and helpers
+# here (game-tearing.sh, bench.sh), before the watcher and helper modes below.
 
 # Per-game Bass Boost bookkeeping (see the end of this file):
 #   $XDG_RUNTIME_DIR/bass/game-boost/<pid>  one marker per running game that wants Boost
@@ -46,14 +61,23 @@ _gb_release() {
   return 0
 }
 
-# Watcher mode (started by systemd-run outside Steam's process tree): wait
-# for the game's bass-game process to end, then release its Boost, so Boost
-# goes off even when Steam kills bass-game itself.
+# Watcher mode (started by systemd-run outside Steam's process tree, for
+# every game): wait for the game's bass-game process to end, then run the
+# game's teardown (a no-op if bass-game already ran it) and release its
+# Boost, so everything goes back even when Steam kills bass-game itself.
 if [[ "${1:-}" == --watch ]]; then
   [[ "${2:-}" =~ ^[0-9]+$ ]] || exit 2
-  while kill -0 "$2" 2>/dev/null; do sleep 5; done
+  while kill -0 "$2" 2>/dev/null; do sleep "${BASS_GAME_WATCH_POLL:-5}"; done
+  bass_game_teardown "$2"
   _gb_release "$2"
   exit 0
+fi
+
+# Helper mode (a unit started by bass_run_helper): bass-game --helper <name>
+# <pid> <delay>.
+if [[ "${1:-}" == --helper ]]; then
+  bass_run_helper_main "${2:-}" "${3:-}" "${4:-}"
+  exit $?
 fi
 
 (($#)) || { echo "usage (Steam launch option): bass-game %command%" >&2; exit 2; }
@@ -100,11 +124,7 @@ if [[ -n "$appid" ]] && ((10#$appid > 0)) && [[ ! -f "$(_game_dir)/$appid.conf" 
   rm -f "$gs_out"
 fi
 
-if [[ -n "$appid" ]]; then
-  bass_game_load "$appid"
-else
-  bass_game_load 0
-fi
+bass_game_load "${appid:-0}"
 
 # The window's choices for this launch: only the keys it shows, each value
 # checked like a profile's. Ban safety: frame generation only ever comes from
@@ -119,6 +139,15 @@ while IFS= read -r line; do
   [[ "$k" == FRAMEGEN && "$v" == 1 && "$G_FRAMEGEN" != 1 ]] && continue
   printf -v "G_$k" '%s' "$v"
 done <<<"$gs_lines"
+# auto values (SCHED, GPU_LOCK, TEARING) -> GE_* from the competitive list
+bass_game_resolve "${appid:-0}"
+
+# The game's command. Set here, before any step that may swap Proton; later
+# steps append ARGS and wrap it in MangoHud and gamescope.
+cmd=("$@")
+# 1.4 Task 8: PROTON_RUN swap (bass_proton_swap edits the cmd array element
+# <innermost tool>/proton and STEAM_COMPAT_TOOL_PATHS; the crash retry uses
+# the same function).
 
 # NVAPI: Proton's NVIDIA layer, needed for DLSS and Reflex (not an injection).
 export PROTON_ENABLE_NVAPI=1
@@ -150,6 +179,25 @@ if [[ "$G_DLSS" == 1 ]]; then
   export DXVK_NVAPI_DRS_NGX_DLSS_FG_OVERRIDE=on
   export DXVK_NVAPI_DRS_NGX_DLSS_RR_OVERRIDE_RENDER_PRESET_SELECTION=render_preset_latest
   export DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=render_preset_latest
+fi
+
+# NTSync: on by default in Proton-GE; the profile's NTSYNC=0 turns it off.
+[[ "$G_NTSYNC" == 0 ]] && export PROTON_NO_NTSYNC=1
+# NVIDIA's shader cache: 12 GiB and never trimmed (also in
+# environment.d/60-bass-gaming.conf; set here too for a Steam started before
+# that file applied). A value already there (launch option) is kept.
+[[ -n "${__GL_SHADER_DISK_CACHE_SIZE:-}" ]] || export __GL_SHADER_DISK_CACHE_SIZE=12884901888
+[[ -n "${__GL_SHADER_DISK_CACHE_SKIP_CLEANUP:-}" ]] || export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
+# vkd3d-proton's (DX12) shader cache: in Bass's cache folder per game instead
+# of the game's install folder, so it survives "Verify integrity" and
+# reinstalls. Not for app id 0 (a non-Steam shortcut has no app id of its own).
+if [[ -n "$appid" ]] && ((10#$appid > 0)); then
+  vk="$HOME/.cache/bass/vkd3d/$((10#$appid))"
+  if mkdir -p "$(bass_path "$vk")" 2>/dev/null; then
+    export VKD3D_SHADER_CACHE_PATH="$vk"
+  else
+    echo "bass-game: could not make the DX12 shader cache folder; starting without it" >&2
+  fi
 fi
 
 # Per-game sound (hear-better on): the game's streams carry the property
@@ -195,7 +243,6 @@ case "$snd" in
     ;;
 esac
 
-cmd=("$@")
 if [[ -n "$G_ARGS" ]]; then
   read -r -a extra <<<"$G_ARGS"
   cmd+=("${extra[@]}")
@@ -223,6 +270,8 @@ if [[ -n "$cap" ]]; then
     export MANGOHUD_CONFIG="no_display,fps_limit=$cap" # limiter only, no overlay
   fi
 fi
+# 1.4 Task 9: bench logging options (bass_bench_mangohud_opts) when a bench is
+# pending.
 if [[ "$G_MANGOHUD" == 1 || -n "$cap" ]]; then
   mkdir -p "$(_game_logdir)" 2>/dev/null
   cmd=(mangohud "${cmd[@]}")
@@ -238,43 +287,62 @@ esac
 # sound already says it.
 bass_sound_play bass-game-start
 
-# Boost wanted by this game? Not if it is off in the profile, or if Boost was
-# turned on by hand (then it stays as the owner left it).
-d="$(_gb_dir)"
-if [[ "$G_BOOST" != 1 ]] || { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; then
-  exec "${cmd[@]}"
+# The game's run record (lib/game-run.sh): bass_game_running sees the game,
+# and the teardown below reads what the steps from here on record.
+if ! bass_run_record "$$" "APPID=${appid:-0}"; then
+  echo "bass-game: could not write the game's run record; starting without it" >&2
 fi
 
+# Boost wanted by this game? Not if it is off in the profile, or if Boost was
+# turned on by hand (then it stays as the owner left it).
 # Per-game Bass Boost: on while any game that wants it runs. Each game leaves
 # a marker; the last one to exit turns Boost off (two Boost games at once do
-# not switch it off under each other). A watcher outside Steam's process tree
-# does the same if this wrapper is killed. Boost also resets at reboot.
-mkdir -p "$d"
-: >"$d/$$"
-if ! bass_boost_is_on; then
-  if BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost on >/dev/null 2>&1; then
-    : >"$d.owned"
+# not switch it off under each other). The watcher below does the same if
+# this wrapper is killed. Boost also resets at reboot. Without its marker a
+# game never turns Boost on (nothing could turn it off again).
+d="$(_gb_dir)"
+if [[ "$G_BOOST" == 1 ]] && ! { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; then
+  if mkdir -p "$d" 2>/dev/null && : 2>/dev/null >"$d/$$"; then
+    # 1.4 Task 4: bass boost on --game [--sched] [--gpu-lock] from GE_*
+    if ! bass_boost_is_on; then
+      if BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost on >/dev/null 2>&1; then
+        : >"$d.owned"
+      else
+        echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2
+      fi
+    fi
   else
-    echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2
+    echo "bass-game: could not mark the game for Bass Boost; starting without it" >&2
   fi
 fi
-if command -v systemd-run >/dev/null 2>&1; then
-  systemd-run --user --quiet --collect --unit="bass-game-boost-$$" \
-    "${BASS_GAME_SELF:-/usr/bin/bass-game}" --watch "$$" >/dev/null 2>&1 || true
+
+# 1.4 Task 7: tearing rule for this game's window class (records TEAR_GROUP).
+
+# The watcher, for every game: a unit outside Steam's process tree that runs
+# the teardown and releases Boost if this wrapper is killed.
+if ! env -u LD_PRELOAD -u LD_LIBRARY_PATH systemd-run --user --quiet --collect --unit="bass-game-boost-$$" \
+  "${BASS_GAME_SELF:-/usr/bin/bass-game}" --watch "$$" </dev/null >/dev/null 2>&1; then
+  echo "bass-game: could not start the clean-up watcher; starting without it" >&2
 fi
+
 child=""
 # shellcheck disable=SC2329  # used by the trap below
 forward() {
   [[ -n "$child" ]] && kill -TERM "$child" 2>/dev/null
 }
 trap forward TERM INT HUP
+# 1.4 Task 3: start the game in bass-game.slice through a scope (records
+# SCOPE), or plainly if PRIORITY=0 or the probe fails.
 "${cmd[@]}" &
 child=$!
+# 1.4 Tasks 3 and 7: helpers (bass_run_helper ntsync "$$" 30; winclass "$$" 60).
 rc=0
 while :; do
   wait "$child"
   rc=$?
   kill -0 "$child" 2>/dev/null || break
 done
+# 1.4 Task 8: Proton fallback retry once on a crash within 30 s.
+bass_game_teardown "$$"
 _gb_release "$$"
 exit "$rc"

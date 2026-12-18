@@ -26,7 +26,7 @@ setup() {
   cat >"$BASS_ROOT/bin/fakegame" <<SH
 #!/usr/bin/env bash
 printf 'fakegame %s\n' "\$*" >>"$BASS_TEST_LOG"
-env | grep -E '^(PROTON_|DISABLE_LSFGVK|LSFGVK_|DXVK_NVAPI|PULSE_SINK|PULSE_PROP|MANGOHUD_CONFIG)' | sort >"$BASS_ROOT/game-env"
+env | grep -E '^(PROTON_|DISABLE_LSFGVK|LSFGVK_|DXVK_NVAPI|PULSE_SINK|PULSE_PROP|MANGOHUD_CONFIG|__GL_SHADER|VKD3D_|PROTON_NO_NTSYNC)' | sort >"$BASS_ROOT/game-env"
 exit \${FAKEGAME_RC:-0}
 SH
   chmod +x "$BASS_ROOT/bin/fakegame"
@@ -1104,4 +1104,44 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   printf 'NET_SHAPE=bogus\n' >"$c/bass.conf"
   run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; bass_conf_choice NET_SHAPE auto auto on off' _ "$BASS_REPO_DIR"
   [ "$output" = auto ]
+}
+
+@test "NVIDIA cache variables are added only when missing" {
+  ( unset __GL_SHADER_DISK_CACHE_SIZE __GL_SHADER_DISK_CACHE_SKIP_CLEANUP; SteamAppId=570 "$GAME" fakegame )
+  grep -qx '__GL_SHADER_DISK_CACHE_SIZE=12884901888' "$BASS_ROOT/game-env"
+  grep -qx '__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1' "$BASS_ROOT/game-env"
+  # a launch-option value (or one Steam's environment already has) is kept
+  ( unset __GL_SHADER_DISK_CACHE_SIZE; __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=0 SteamAppId=570 "$GAME" __GL_SHADER_DISK_CACHE_SIZE=1000 fakegame )
+  grep -qx '__GL_SHADER_DISK_CACHE_SIZE=1000' "$BASS_ROOT/game-env"
+  grep -qx '__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=0' "$BASS_ROOT/game-env"
+}
+
+@test "VKD3D_SHADER_CACHE_PATH is ~/.cache/bass/vkd3d/<appid> and the folder exists; not set for app id 0" {
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -qx 'VKD3D_SHADER_CACHE_PATH=/home/tester/.cache/bass/vkd3d/570' "$BASS_ROOT/game-env"
+  [ -d "$BASS_ROOT/home/tester/.cache/bass/vkd3d/570" ]
+  SteamAppId=0 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  ! grep -q '^VKD3D_' "$BASS_ROOT/game-env" || false
+  run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  ! grep -q '^VKD3D_' "$BASS_ROOT/game-env" || false
+  # a folder that cannot be made: the game starts without it
+  rm -rf "$BASS_ROOT/home/tester/.cache/bass/vkd3d"
+  : >"$BASS_ROOT/home/tester/.cache/bass/vkd3d"
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bass-game: could not make the DX12 shader cache folder; starting without it"* ]]
+  ! grep -q '^VKD3D_' "$BASS_ROOT/game-env" || false
+}
+
+@test "NTSYNC=0 exports PROTON_NO_NTSYNC=1; default exports nothing" {
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  ! grep -q '^PROTON_NO_NTSYNC' "$BASS_ROOT/game-env" || false
+  "$BASS" game set 570 ntsync=0
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -qx 'PROTON_NO_NTSYNC=1' "$BASS_ROOT/game-env"
 }
