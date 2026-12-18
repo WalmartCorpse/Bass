@@ -198,6 +198,21 @@ _boost_kde_off() {
   rm -f "$pf"
 }
 
+# _boost_tearing_cleanup: remove every [bass-tearing-*] group (lib/
+# game-tearing.sh) when no game runs (bass_game_running, lib/game-run.sh: a
+# dead game's record does not count). In a subshell; never fails.
+_boost_tearing_cleanup() {
+  (
+    # shellcheck source=packages/bass-cli/lib/game-run.sh
+    . "${BASS_LIB:-/usr/lib/bass}/game-run.sh" 2>/dev/null || exit 0
+    # shellcheck source=packages/bass-cli/lib/game-tearing.sh
+    . "${BASS_LIB:-/usr/lib/bass}/game-tearing.sh" 2>/dev/null || exit 0
+    bass_game_running && exit 0
+    _tear_rule_remove_all || _boost_note "could not remove old tearing rules from kwinrulesrc"
+  ) </dev/null
+  return 0
+}
+
 _boost_kde_reload() {
   if command -v qdbus6 >/dev/null 2>&1; then
     qdbus6 org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
@@ -349,8 +364,12 @@ bass_boost_main() {
     toggle) _boost_toggle ;;
     restore-session)
       # Login-time cleanup after a crash/reboot: boost is off but KDE was left
-      # reduced. Does nothing while boost is on.
-      bass_boost_is_on || _boost_kde_off
+      # reduced, or tearing rules of games that are gone were left in
+      # kwinrulesrc. Does nothing while boost is on.
+      if ! bass_boost_is_on; then
+        _boost_kde_off
+        _boost_tearing_cleanup
+      fi
       ;;
     status)
       local on=false

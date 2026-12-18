@@ -1,0 +1,160 @@
+{
+ "/dev/dri/card0": {
+  "driver": {
+   "name": "simpledrm",
+   "desc": "simpledrm driver",
+   "version": {
+    "major": 0,
+    "minor": 8,
+    "patch": 0,
+    "date": "0"
+   },
+   "kernel": {
+    "sysname": "Linux",
+    "release": "6.18.2-cachyos",
+    "version": "#1 SMP PREEMPT_DYNAMIC"
+   },
+   "client_caps": {
+    "STEREO_3D": true,
+    "UNIVERSAL_PLANES": true,
+    "ATOMIC": true,
+    "ASPECT_RATIO": true,
+    "WRITEBACK_CONNECTORS": true,
+    "CURSOR_PLANE_HOTSPOT": false
+   },
+   "caps": {
+    "DUMB_BUFFER": 1,
+    "VBLANK_HIGH_CRTC": 1,
+    "DUMB_PREFERRED_DEPTH": 24,
+    "DUMB_PREFER_SHADOW": 0,
+    "PRIME": 3,
+    "TIMESTAMP_MONOTONIC": 1,
+    "ASYNC_PAGE_FLIP": 1,
+    "CURSOR_WIDTH": 256,
+    "CURSOR_HEIGHT": 256,
+    "ADDFB2_MODIFIERS": 1,
+    "PAGE_FLIP_TARGET": 0,
+    "CRTC_IN_VBLANK_EVENT": 1,
+    "SYNCOBJ": 1,
+    "SYNCOBJ_TIMELINE": 1,
+    "ATOMIC_ASYNC_PAGE_FLIP": 0
+   }
+  },
+  "device": {
+   "available_nodes": 5,
+   "bus_type": 0
+  },
+  "connectors": [
+   {
+    "id": 99,
+    "type": 11,
+    "status": 2,
+    "phy_width": 800,
+    "phy_height": 340,
+    "subpixel": 1,
+    "encoder_id": 98,
+    "encoders": [
+     98
+    ],
+    "modes": [],
+    "properties": {}
+   },
+   {
+    "id": 100,
+    "type": 10,
+    "status": 2,
+    "phy_width": 0,
+    "phy_height": 0,
+    "subpixel": 1,
+    "encoder_id": 0,
+    "encoders": [
+     97
+    ],
+    "modes": [],
+    "properties": {}
+   }
+  ],
+  "encoders": [],
+  "crtcs": [],
+  "planes": []
+ },
+ "/dev/dri/card1": {
+  "driver": {
+   "name": "nvidia-drm",
+   "desc": "nvidia-drm driver",
+   "version": {
+    "major": 0,
+    "minor": 8,
+    "patch": 0,
+    "date": "0"
+   },
+   "kernel": {
+    "sysname": "Linux",
+    "release": "6.18.2-cachyos",
+    "version": "#1 SMP PREEMPT_DYNAMIC"
+   },
+   "client_caps": {
+    "STEREO_3D": true,
+    "UNIVERSAL_PLANES": true,
+    "ATOMIC": true,
+    "ASPECT_RATIO": true,
+    "WRITEBACK_CONNECTORS": true,
+    "CURSOR_PLANE_HOTSPOT": false
+   },
+   "caps": {
+    "DUMB_BUFFER": 1,
+    "VBLANK_HIGH_CRTC": 1,
+    "DUMB_PREFERRED_DEPTH": 24,
+    "DUMB_PREFER_SHADOW": 0,
+    "PRIME": 3,
+    "TIMESTAMP_MONOTONIC": 1,
+    "ASYNC_PAGE_FLIP": 1,
+    "CURSOR_WIDTH": 256,
+    "CURSOR_HEIGHT": 256,
+    "ADDFB2_MODIFIERS": 1,
+    "PAGE_FLIP_TARGET": 0,
+    "CRTC_IN_VBLANK_EVENT": 1,
+    "SYNCOBJ": 1,
+    "SYNCOBJ_TIMELINE": 1,
+    "ATOMIC_ASYNC_PAGE_FLIP": 1
+   }
+  },
+  "device": {
+   "available_nodes": 5,
+   "bus_type": 0
+  },
+  "connectors": [
+   {
+    "id": 99,
+    "type": 11,
+    "status": 1,
+    "phy_width": 800,
+    "phy_height": 340,
+    "subpixel": 1,
+    "encoder_id": 98,
+    "encoders": [
+     98
+    ],
+    "modes": [],
+    "properties": {}
+   },
+   {
+    "id": 100,
+    "type": 10,
+    "status": 2,
+    "phy_width": 0,
+    "phy_height": 0,
+    "subpixel": 1,
+    "encoder_id": 0,
+    "encoders": [
+     97
+    ],
+    "modes": [],
+    "properties": {}
+   }
+  ],
+  "encoders": [],
+  "crtcs": [],
+  "planes": []
+ }
+}

@@ -36,8 +36,12 @@ BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
   bass_run_helper_main() { return 2; }
   bass_game_teardown() { :; }
 }
-# 1.4 Tasks 7 and 9: source the modules that add teardown hooks and helpers
-# here (game-tearing.sh, bench.sh), before the watcher and helper modes below.
+# Modules that add teardown hooks and helpers, before the watcher and helper
+# modes below. Tearing (a KWin rule while the game runs; its hook removes it).
+# Without it the game starts with no rule (a note says so).
+# shellcheck disable=SC1091
+. "$BASS_LIB/game-tearing.sh" 2>/dev/null || true
+# 1.4 Task 9: source bench.sh here (after game-tearing.sh: hooks run in order).
 
 # Per-game Bass Boost bookkeeping (see the end of this file):
 #   $XDG_RUNTIME_DIR/bass/game-boost/<pid>  one marker per running game that wants Boost
@@ -333,7 +337,27 @@ if [[ "$G_BOOST" == 1 ]] && ! { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; th
   fi
 fi
 
-# 1.4 Task 7: tearing rule for this game's window class (records TEAR_GROUP).
+# Tearing (TEARING, auto = competitive games; lib/game-tearing.sh): the KWin
+# rule [bass-tearing-<appid>] for the game's window class, written before the
+# game starts. TEAR_GROUP is recorded first, so the teardown (or the watcher,
+# after a kill) removes it. A native game whose class Bass has not learned
+# yet gets no rule this time; the winclass helper learns it (see below).
+tear_learn=0
+if [[ "${GE_TEARING:-0}" == 1 && -n "$appid" ]] && ((10#$appid > 0)); then
+  if ! declare -F _tear_rule_add >/dev/null; then
+    echo "bass-game: tearing rule; starting without it" >&2
+  elif [[ "$(bass_tearing_supported)" == no ]]; then
+    echo "bass-game: tearing isn't supported by the graphics driver yet; starting without it" >&2
+  elif tclass="$(bass_tearing_class "$((10#$appid))" "${cmd[@]}")"; then
+    if ! bass_run_record "$$" "TEAR_GROUP=bass-tearing-$((10#$appid))"; then
+      echo "bass-game: could not record the tearing rule; starting without it" >&2
+    elif ! _tear_rule_add "$((10#$appid))" "$tclass"; then
+      echo "bass-game: could not add the tearing rule; starting without it" >&2
+    fi
+  else
+    tear_learn=1
+  fi
+fi
 
 child=""
 stopping=0 # TERM, INT or HUP came in: the owner or Steam wants the game gone
@@ -372,7 +396,11 @@ child=$!
 if [[ -n "$appid" ]] && ((10#$appid > 0)) && ! bass_run_helper ntsync "$$" 30; then
   echo "bass-game: could not start the NTSync check; starting without it" >&2
 fi
-# 1.4 Task 7: helper winclass "$$" 60.
+# Tearing for a native game: 60 s in, learn its window class (WINCLASS) for
+# the next start.
+if ((tear_learn)) && ! bass_run_helper winclass "$$" 60; then
+  echo "bass-game: could not start the window class check; starting without it" >&2
+fi
 rc=0
 while :; do
   wait "$child"

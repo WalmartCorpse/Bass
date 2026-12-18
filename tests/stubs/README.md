@@ -78,3 +78,14 @@ upload.
 Time and waits in `bass net`: `BASS_NOW` (unix seconds) stands in for the
 clock (the measurement's `DATE` and its age), and `BASS_NET_SLEEP` replaces
 every wait's length (shape.bats sets it to 0).
+
+`drm_info -j` prints the DRM devices JSON in `$DRM_INFO_JSON` (default
+`fixtures/drm_info-async.json`), like `kscreen-doctor`; its `.rc` fixture is
+checked first, so a failing `-j` prints nothing. Both fixtures have two
+devices: `card0` (simpledrm, no connected connector) and `card1`
+(nvidia-drm, connector `status` 1 = connected, the screen). In
+`drm_info-async.json` card1 has `driver.caps.ATOMIC_ASYNC_PAGE_FLIP` 1 and
+card0 0; `drm_info-noasync.json` swaps them, so a check that looked at the
+wrong card would get the wrong answer. The key is the one Bass assumes in
+`lib/game-tearing.sh` (see its comment). To test a missing `drm_info`,
+tearing.bats builds a stub dir without it.
