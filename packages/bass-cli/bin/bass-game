@@ -41,6 +41,10 @@ BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
 # Without it the game starts with no rule (a note says so).
 # shellcheck disable=SC1091
 . "$BASS_LIB/game-tearing.sh" 2>/dev/null || true
+# Proton fallback (PROTON_RUN swap and the crash retry). Without it the game
+# starts with Steam's Proton and is never retried.
+# shellcheck disable=SC1091
+. "$BASS_LIB/game-proton.sh" 2>/dev/null || true
 # 1.4 Task 9: source bench.sh here (after game-tearing.sh: hooks run in order).
 
 # Per-game Bass Boost bookkeeping (see the end of this file):
@@ -149,9 +153,33 @@ bass_game_resolve "${appid:-0}"
 # The game's command. Set here, before any step that may swap Proton; later
 # steps append ARGS and wrap it in MangoHud and gamescope.
 cmd=("$@")
-# 1.4 Task 8: PROTON_RUN swap (bass_proton_swap edits the cmd array element
-# <innermost tool>/proton and STEAM_COMPAT_TOOL_PATHS; the crash retry uses
-# the same function).
+# Proton (lib/game-proton.sh): pf_tool is the Proton this launch runs with
+# (empty for a native game), the one a crash on start is retried away from.
+# PROTON_RUN (Bass's choice after an earlier crash, or the owner's pin) swaps
+# it for this launch: the argv element <innermost tool>/proton and
+# STEAM_COMPAT_TOOL_PATHS, never Steam's files. The crash retry below uses
+# the same swap.
+pf_tool=""
+if declare -F bass_proton_swap >/dev/null; then
+  if bass_proton_in_use; then
+    pf_tool="$(bass_proton_innermost)"
+    if [[ -n "$G_PROTON_RUN" ]]; then
+      if ! pf_run="$(bass_proton_find "$G_PROTON_RUN")"; then
+        echo "bass-game: the Proton chosen for this game ($G_PROTON_RUN) is not installed; starting without it" >&2
+      elif bass_proton_same "$pf_run" "$pf_tool"; then
+        :
+      elif [[ "$(bass_proton_runtime "$pf_run")" != "$(bass_proton_runtime "$pf_tool")" ]]; then
+        echo "bass-game: the Proton chosen for this game ($G_PROTON_RUN) needs another Steam runtime; starting without it" >&2
+      elif bass_proton_swap "$pf_run"; then
+        pf_tool="$pf_run"
+      else
+        echo "bass-game: could not switch to the Proton chosen for this game ($G_PROTON_RUN); starting without it" >&2
+      fi
+    fi
+  fi
+elif [[ -n "$G_PROTON_RUN" ]]; then
+  echo "bass-game: the Proton chosen for this game; starting without it" >&2
+fi
 
 # NVAPI: Proton's NVIDIA layer, needed for DLSS and Reflex (not an injection).
 export PROTON_ENABLE_NVAPI=1
@@ -370,28 +398,87 @@ trap forward TERM INT HUP
 # The game's priority: in bass-game.slice (CPUWeight 1000, above the desktop's
 # app.slice) through a transient scope, when a probe shows the user manager
 # can make one. Without PRIORITY, or if the probe fails, the game starts plainly.
-# The scope runs a tiny wrapper that touches a marker just before it execs the
-# game: if systemd-run fails and the marker is absent, the game never started,
-# so it starts plainly below (a game that ran and exited non-zero leaves the
-# marker, so it never starts twice).
-plain=("${cmd[@]}")
-marker=""
+scope_ok=0
+mk=""
 if [[ "$G_PRIORITY" == 1 ]]; then
   mk="$(bass_run_dir)"
   if mkdir -p "$mk" 2>/dev/null && env -u LD_PRELOAD -u LD_LIBRARY_PATH systemd-run --user --scope --quiet --slice=bass-game.slice -- true </dev/null >/dev/null 2>&1; then
-    scope="bass-game-${appid:-0}-$$"
-    bass_run_record "$$" "SCOPE=$scope.scope" 2>/dev/null
-    marker="$mk/$$.started"
-    rm -f "$marker"
-    # shellcheck disable=SC2016  # the wrapper's own $1 and $@, not ours
-    cmd=(systemd-run --user --scope --quiet --slice=bass-game.slice "--unit=$scope" --
-      bash -c '{ : >"$1"; } 2>/dev/null || exit 125; shift; exec "$@"' bass-game-scope "$marker" "${cmd[@]}")
+    scope_ok=1
   else
     echo "bass-game: could not start the game in its priority group; starting without it" >&2
   fi
 fi
-"${cmd[@]}" &
-child=$!
+
+# start_game [<unit suffix>]: start cmd in the background, in its scope
+# bass-game-<appid>-<pid><suffix> (recorded as SCOPE) when the probe passed;
+# sets child. The scope runs a tiny wrapper that touches a marker just before
+# it execs the game: if systemd-run fails and the marker is absent, the game
+# never started, so finish_game starts it plainly (a game that ran and exited
+# non-zero leaves the marker, so it never starts twice).
+marker=""
+start_game() {
+  local scope
+  marker=""
+  if ((scope_ok)); then
+    scope="bass-game-${appid:-0}-$$${1:-}"
+    bass_run_record "$$" "SCOPE=$scope.scope" 2>/dev/null
+    marker="$mk/$$.started"
+    rm -f "$marker"
+    # shellcheck disable=SC2016  # the wrapper's own $1 and $@, not ours
+    systemd-run --user --scope --quiet --slice=bass-game.slice "--unit=$scope" -- \
+      bash -c '{ : >"$1"; } 2>/dev/null || exit 125; shift; exec "$@"' bass-game-scope "$marker" "${cmd[@]}" &
+  else
+    "${cmd[@]}" &
+  fi
+  child=$!
+}
+
+# wait_game: wait for the game (through trapped signals) and set rc. While
+# the Proton retry's window timer (pf_timer) runs, whichever ends first
+# decides: the timer ending first means the retry has run for the whole
+# window (pf_worked), and the wait goes on for the game.
+pf_timer=""
+wait_game() {
+  local p r
+  while :; do
+    if [[ -n "$pf_timer" ]]; then
+      p=""
+      wait -n -p p "$child" "$pf_timer"
+      r=$?
+      if [[ "${p:-}" == "$pf_timer" ]]; then
+        pf_timer=""
+        pf_worked
+        continue
+      elif [[ "${p:-}" == "$child" ]]; then
+        rc=$r
+        return 0
+      fi
+      kill -0 "$child" 2>/dev/null && continue # a trapped signal came in
+    fi
+    wait "$child"
+    rc=$?
+    kill -0 "$child" 2>/dev/null || return 0
+  done
+}
+
+# finish_game: wait for the game; if its scope never started it, start it
+# plainly (with a note) and wait for that.
+finish_game() {
+  wait_game
+  if [[ -n "$marker" ]]; then
+    if ((rc != 0 && !stopping)) && [[ ! -e "$marker" ]]; then
+      echo "bass-game: game priority; starting without it" >&2
+      "${cmd[@]}" &
+      child=$!
+      wait_game
+    fi
+    rm -f "$marker"
+  fi
+}
+
+rc=0
+pf_start=$SECONDS
+start_game
 # NTSync: 30 s in, note whether the game's processes hold /dev/ntsync open.
 if [[ -n "$appid" ]] && ((10#$appid > 0)) && ! bass_run_helper ntsync "$$" 30; then
   echo "bass-game: could not start the NTSync check; starting without it" >&2
@@ -401,26 +488,63 @@ fi
 if ((tear_learn)) && ! bass_run_helper winclass "$$" 60; then
   echo "bass-game: could not start the window class check; starting without it" >&2
 fi
-rc=0
-while :; do
-  wait "$child"
-  rc=$?
-  kill -0 "$child" 2>/dev/null || break
-done
-if [[ -n "$marker" ]]; then
-  if ((rc != 0 && !stopping)) && [[ ! -e "$marker" ]]; then
-    echo "bass-game: game priority; starting without it" >&2
-    "${plain[@]}" &
-    child=$!
-    while :; do
-      wait "$child"
-      rc=$?
-      kill -0 "$child" 2>/dev/null || break
-    done
+finish_game
+
+# Proton fallback (lib/game-proton.sh, PROTON_FALLBACK=on): a Proton game that
+# crashed on start (non-zero within 30 s, not stopped by Steam or the owner:
+# exit 130/137/143 or the trap's flag) is started once more with the fallback
+# tool, by the same swap as PROTON_RUN, in its own scope (suffix -retry).
+# Everything else (Boost, tearing rule, run record) stays on in between: the
+# one teardown below runs after the retry. If the retry is still running
+# after the window, PROTON_RUN is saved at that moment (the game goes on).
+# Not with a PROTON_RUN already set (Bass's choice or the owner's pin), and
+# not for app id 0 (nowhere to save it). The owner is always told.
+pf_ok=0
+# shellcheck disable=SC2329  # called from wait_game
+pf_worked() {
+  ((stopping)) && return 0
+  pf_ok=1
+  if bass_game_auto_set "$appid" PROTON_RUN "${pf_new##*/}"; then
+    bass_proton_notify "$pf_game crashed on start with $pf_from. Bass started it again with $pf_to, and it worked: Bass will use $pf_to for $pf_game from now on. (Control Center > Games to change.)"
+  else
+    echo "bass-game: could not save the Proton choice" >&2
+    bass_proton_notify "$pf_game crashed on start with $pf_from. Bass started it again with $pf_to, and it worked, but Bass could not save that choice. Bass changed nothing."
   fi
-  rm -f "$marker"
+}
+if [[ -n "$pf_tool" && -z "$G_PROTON_RUN" && -n "$appid" ]] && ((10#$appid > 0)) &&
+  bass_proton_crashed "$rc" "$((SECONDS - pf_start))" "$stopping" && bass_proton_fallback_on; then
+  pf_from="$(bass_proton_label "$pf_tool")"
+  if ! pf_new="$(bass_proton_fallback_for "$pf_tool")"; then
+    echo "bass-game: the game crashed on start with $pf_from, and no other installed Proton fits it (same Steam runtime, not older); not retried" >&2
+  elif ((stopping)); then
+    :
+  elif ! bass_proton_swap "$pf_new"; then
+    echo "bass-game: the game crashed on start with $pf_from, and Bass could not switch Proton; not retried" >&2
+  else
+    pf_to="$(bass_proton_label "$pf_new")"
+    pf_game="$G_NAME"
+    [[ -n "$pf_game" ]] || pf_game="$(_game_name "$appid")"
+    [[ -n "$pf_game" ]] || pf_game="The game"
+    echo "bass-game: the game crashed on start with $pf_from; starting it again with $pf_to" >&2
+    sleep "$(bass_proton_window)" </dev/null >/dev/null 2>&1 3>&- &
+    pf_timer=$!
+    start_game -retry
+    finish_game
+    if [[ -n "$pf_timer" ]]; then
+      kill "$pf_timer" 2>/dev/null
+      wait "$pf_timer" 2>/dev/null
+      pf_timer=""
+    fi
+    if ((!pf_ok)); then
+      if bass_proton_crashed "$rc" 0 "$stopping"; then
+        bass_proton_notify "$pf_game crashed on start with $pf_from and with $pf_to. Bass changed nothing."
+      else
+        bass_proton_notify "$pf_game crashed on start with $pf_from. Bass started it again with $pf_to, but it was closed before Bass could tell whether that works. Bass changed nothing."
+      fi
+    fi
+  fi
 fi
-# 1.4 Task 8: Proton fallback retry once on a crash within 30 s.
+
 bass_game_teardown "$$"
 _gb_release "$$"
 exit "$rc"
