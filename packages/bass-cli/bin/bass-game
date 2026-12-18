@@ -190,8 +190,9 @@ fi
 [[ -n "${__GL_SHADER_DISK_CACHE_SKIP_CLEANUP:-}" ]] || export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
 # vkd3d-proton's (DX12) shader cache: in Bass's cache folder per game instead
 # of the game's install folder, so it survives "Verify integrity" and
-# reinstalls. Not for app id 0 (a non-Steam shortcut has no app id of its own).
-if [[ -n "$appid" ]] && ((10#$appid > 0)); then
+# reinstalls. Not for app id 0 (a non-Steam shortcut has no app id of its
+# own). A value already there (launch option) is kept.
+if [[ -z "${VKD3D_SHADER_CACHE_PATH:-}" && -n "$appid" ]] && ((10#$appid > 0)); then
   vk="$HOME/.cache/bass/vkd3d/$((10#$appid))"
   if mkdir -p "$(bass_path "$vk")" 2>/dev/null; then
     export VKD3D_SHADER_CACHE_PATH="$vk"
@@ -293,21 +294,31 @@ if ! bass_run_record "$$" "APPID=${appid:-0}"; then
   echo "bass-game: could not write the game's run record; starting without it" >&2
 fi
 
+# The watcher, for every game: a unit outside Steam's process tree that runs
+# the teardown and releases Boost if this wrapper is killed. It starts before
+# anything it has to undo (spec step 10 moved up), so a kill at any later
+# point is covered.
+if ! env -u LD_PRELOAD -u LD_LIBRARY_PATH systemd-run --user --quiet --collect --unit="bass-game-boost-$$" \
+  "${BASS_GAME_SELF:-/usr/bin/bass-game}" --watch "$$" </dev/null >/dev/null 2>&1; then
+  echo "bass-game: could not start the clean-up watcher; starting without it" >&2
+fi
+
 # Boost wanted by this game? Not if it is off in the profile, or if Boost was
 # turned on by hand (then it stays as the owner left it).
 # Per-game Bass Boost: on while any game that wants it runs. Each game leaves
 # a marker; the last one to exit turns Boost off (two Boost games at once do
-# not switch it off under each other). The watcher below does the same if
+# not switch it off under each other). The watcher above does the same if
 # this wrapper is killed. Boost also resets at reboot. Without its marker a
 # game never turns Boost on (nothing could turn it off again).
 d="$(_gb_dir)"
 if [[ "$G_BOOST" == 1 ]] && ! { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; then
   if mkdir -p "$d" 2>/dev/null && : 2>/dev/null >"$d/$$"; then
     # 1.4 Task 4: bass boost on --game [--sched] [--gpu-lock] from GE_*
+    # .owned comes first, so a kill during `bass boost on` still turns it off
+    # (boost off undoes only what boost on recorded; an extra one is harmless).
     if ! bass_boost_is_on; then
-      if BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost on >/dev/null 2>&1; then
-        : >"$d.owned"
-      else
+      : >"$d.owned"
+      if ! BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost on >/dev/null 2>&1; then
         echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2
       fi
     fi
@@ -317,13 +328,6 @@ if [[ "$G_BOOST" == 1 ]] && ! { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; th
 fi
 
 # 1.4 Task 7: tearing rule for this game's window class (records TEAR_GROUP).
-
-# The watcher, for every game: a unit outside Steam's process tree that runs
-# the teardown and releases Boost if this wrapper is killed.
-if ! env -u LD_PRELOAD -u LD_LIBRARY_PATH systemd-run --user --quiet --collect --unit="bass-game-boost-$$" \
-  "${BASS_GAME_SELF:-/usr/bin/bass-game}" --watch "$$" </dev/null >/dev/null 2>&1; then
-  echo "bass-game: could not start the clean-up watcher; starting without it" >&2
-fi
 
 child=""
 # shellcheck disable=SC2329  # used by the trap below

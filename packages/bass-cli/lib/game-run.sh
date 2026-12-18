@@ -10,11 +10,16 @@
 # It lives in the session's runtime dir, so logout or reboot clears it.
 #
 # Teardown: bass_game_teardown <pid> runs once per game, at the game's exit in
-# bass-game and from the systemd-run watcher if bass-game was killed;
-# whichever comes first claims the record by renaming it to <pid>.down (an
-# atomic rename: the other finds no record and does nothing). Then it runs
-# the hooks, stops the game's helper units and removes the record. Bass Boost
-# is released afterwards by bass-game (_gb_release).
+# bass-game and from the systemd-run watcher if bass-game was killed. It
+# claims the record by renaming it to <pid>.down, runs the hooks, stops the
+# game's helper units and removes the record. Bass Boost is released
+# afterwards by bass-game (_gb_release). A teardown holds a lock on the
+# record's file (flock; the lock follows the file through the rename), so a
+# second call waits for the first and then finds nothing left to do. If the
+# one running is killed midway, its lock goes with it and the next call (the
+# watcher's) adopts <pid>.down and finishes: after each hook the teardown
+# appends DONE=<hook> to the record and a resumed teardown skips those, so
+# only the hook that was interrupted can run twice.
 #
 # Hooks: a module adds a function name to BASS_TEARDOWN_HOOKS when it is
 # sourced (BASS_TEARDOWN_HOOKS+=(_my_teardown)); bass-game sources it before
@@ -23,7 +28,8 @@
 # LD_PRELOAD/LD_LIBRARY_PATH, with stdin from /dev/null. It can still read the
 # record with bass_run_get <pid> <KEY> (that falls back to the claimed
 # <pid>.down). A hook that fails or exits stops neither the other hooks nor
-# the teardown.
+# the teardown. Hooks must be idempotent: a hook interrupted by a kill runs
+# again when the watcher finishes the teardown.
 #
 # Helpers: bass_run_helper <name> <pid> <delay> starts a one-shot unit
 # bass-game-helper-<pid>-<name> running `bass-game --helper <name> <pid>
@@ -32,7 +38,8 @@
 # that owns the helper, sourced by bass-game). Teardown stops the helpers
 # that are still running.
 
-BASS_TEARDOWN_HOOKS=()
+# Sourcing this file again keeps the hooks registered so far.
+declare -p BASS_TEARDOWN_HOOKS >/dev/null 2>&1 || BASS_TEARDOWN_HOOKS=()
 
 # bass_run_dir: print the run record directory.
 bass_run_dir() { bass_path "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bass/game-run"; }
@@ -144,16 +151,40 @@ bass_game_tree_pids() {
 # bass_game_teardown <pid>: the game's one teardown (see the top of this
 # file). 0 at once if the record is gone (already torn down, or never made).
 bass_game_teardown() {
-  local pid="$1" d h helpers n
+  local pid="$1" d h helpers n line lockfd="" rc
   local -a units=()
+  local -A fin=()
   [[ "$pid" =~ ^[0-9]+$ ]] || return 2
   d="$(bass_run_dir)"
-  mv -T "$d/$pid" "$d/$pid.down" 2>/dev/null || return 0
+  # lock the record's file (it keeps its lock through the rename); wait for a
+  # teardown that is still running, then look again
+  { exec {lockfd}<"$d/$pid"; } 2>/dev/null || { exec {lockfd}<"$d/$pid.down"; } 2>/dev/null || return 0
+  flock -w 120 "$lockfd" 2>/dev/null
+  rc=$?
+  if ((rc == 1)); then # timed out: another teardown is still at work
+    exec {lockfd}<&-
+    return 0
+  fi # (no flock at all: go on with the rename alone)
+  if mv -T "$d/$pid" "$d/$pid.down" 2>/dev/null; then
+    :
+  elif [[ -f "$d/$pid.down" ]]; then
+    # a teardown killed midway: finish it, skipping the hooks it completed
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" =~ ^DONE=([A-Za-z_][A-Za-z0-9_]*)$ ]] && fin[${BASH_REMATCH[1]}]=1
+    done <"$d/$pid.down"
+  else
+    exec {lockfd}<&-
+    return 0
+  fi
   for h in "${BASS_TEARDOWN_HOOKS[@]}"; do
+    [[ "$h" =~ ^[A-Za-z_][A-Za-z0-9_]*$ && -z "${fin[$h]:-}" ]] || continue
+    declare -F "$h" >/dev/null || continue
     (
+      exec {lockfd}<&-
       unset LD_PRELOAD LD_LIBRARY_PATH
       "$h" "$pid"
     ) </dev/null || true
+    printf 'DONE=%s\n' "$h" >>"$d/$pid.down" 2>/dev/null
   done
   helpers="$(bass_run_get "$pid" HELPERS)"
   for n in $helpers; do
@@ -163,5 +194,6 @@ bass_game_teardown() {
     env -u LD_PRELOAD -u LD_LIBRARY_PATH systemctl --user stop --no-block "${units[@]}" </dev/null >/dev/null 2>&1 || true
   fi
   rm -f "$d/$pid.down"
+  exec {lockfd}<&-
   return 0
 }

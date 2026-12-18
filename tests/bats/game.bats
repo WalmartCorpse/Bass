@@ -1124,6 +1124,10 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   SteamAppId=0 run "$GAME" fakegame
   [ "$status" -eq 0 ]
   ! grep -q '^VKD3D_' "$BASS_ROOT/game-env" || false
+  # a launch-option value is kept
+  SteamAppId=570 run "$GAME" VKD3D_SHADER_CACHE_PATH=/mine fakegame
+  [ "$status" -eq 0 ]
+  grep -qx 'VKD3D_SHADER_CACHE_PATH=/mine' "$BASS_ROOT/game-env"
   run "$GAME" fakegame
   [ "$status" -eq 0 ]
   ! grep -q '^VKD3D_' "$BASS_ROOT/game-env" || false

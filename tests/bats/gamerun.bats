@@ -123,6 +123,33 @@ lib() {
   [ "$(grep -c '^hook$' "$BASS_TEST_LOG")" -eq 1 ]
 }
 
+@test "sourcing game-run.sh again keeps the hooks registered so far" {
+  run lib 'h() { echo hook >>"$BASS_TEST_LOG"; }; BASS_TEARDOWN_HOOKS+=(h)
+    source "$1/packages/bass-cli/lib/game-run.sh"
+    echo "${BASS_TEARDOWN_HOOKS[*]}"; bass_run_record 4242 APPID=1 && bass_game_teardown 4242'
+  [ "$status" -eq 0 ]
+  [ "$output" = "h" ]
+  assert_called "hook"
+}
+
+@test "a hook that is not defined is skipped" {
+  run lib 'h() { echo hook >>"$BASS_TEST_LOG"; }; BASS_TEARDOWN_HOOKS+=(_no_such_hook h)
+    bass_run_record 4242 APPID=1 && bass_game_teardown 4242 2>&1; echo "rc=$?"'
+  [ "$output" = "rc=0" ]
+  assert_called "hook"
+}
+
+@test "a teardown killed midway is finished by the next call; finished hooks are skipped" {
+  # a record as a killed teardown leaves it: claimed, the first hook done
+  mkdir -p "$RUN"
+  printf 'APPID=570\nDONE=h1\n' >"$RUN/4242.down"
+  run lib 'h1() { echo h1 >>"$BASS_TEST_LOG"; }; h2() { echo "h2 $(bass_run_get "$1" APPID)" >>"$BASS_TEST_LOG"; }
+    BASS_TEARDOWN_HOOKS+=(h1 h2); bass_game_teardown 4242 && bass_game_teardown 4242'
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^h[12]' "$BASS_TEST_LOG" | tr '\n' '|')" = "h2 570|" ]
+  [ ! -e "$RUN/4242.down" ]
+}
+
 @test "teardown stops the helper units in HELPERS" {
   run lib 'bass_run_record 4242 APPID=570 && bass_run_helper ntsync 4242 30 && bass_run_helper winclass 4242 60 &&
     bass_run_get 4242 HELPERS && bass_game_teardown 4242'
@@ -268,6 +295,60 @@ SH
   assert_called "bass boost off"
   [ ! -e "$RUN/$pid" ] && [ ! -e "$RUN/$pid.down" ]
   [ ! -e "$GB.owned" ]
+}
+
+@test "the watcher finishes a teardown that a kill interrupted" {
+  use_test_hook
+  # the first hook kills its own bass-game (once), mid-teardown
+  cat >>"$BASS_LIB/game-run.sh" <<SH
+_kill_hook() {
+  echo "kill-hook \$1" >>"$BASS_TEST_LOG"
+  [ -e "$BASS_ROOT/killed" ] && return 0
+  : >"$BASS_ROOT/killed"
+  kill -9 "\$1"
+}
+_after_hook() { echo "after-hook \$1 \$(bass_run_get "\$1" APPID)" >>"$BASS_TEST_LOG"; }
+BASS_TEARDOWN_HOOKS=(_kill_hook _after_hook)
+SH
+  SteamAppId=570 run "$GAME" fakegame
+  [ "$status" -eq 137 ]
+  local pid
+  pid="$(sed -n 's/^kill-hook //p' "$BASS_TEST_LOG")"
+  [ -n "$pid" ] && [ -e "$RUN/$pid.down" ]
+  ! grep -q '^after-hook' "$BASS_TEST_LOG" || false
+  run "$GAME" --watch "$pid"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^after-hook' "$BASS_TEST_LOG")" -eq 1 ]
+  assert_called "after-hook $pid 570"
+  [ "$(grep -c '^kill-hook' "$BASS_TEST_LOG")" -eq 2 ] # only the interrupted hook ran twice
+  [ ! -e "$RUN/$pid.down" ]
+  assert_called "bass boost off"
+}
+
+@test "a kill during bass boost on: the watcher was already started and turns Boost off" {
+  # a bass that hangs in "boost on" until the test lets it go
+  cat >"$BASS_ROOT/bin/bass" <<SH
+#!/usr/bin/env bash
+printf 'bass %s\n' "\$*" >>"$BASS_TEST_LOG"
+if [ "\$2" = on ]; then
+  while [ -d "$BASS_ROOT" ] && [ ! -e "$BASS_ROOT/stop-boost" ]; do sleep 0.1; done
+fi
+exit 0
+SH
+  chmod +x "$BASS_ROOT/bin/bass"
+  SteamAppId=570 "$GAME" fakegame 3>&- & local pid=$!
+  for _ in $(seq 50); do grep -q '^bass boost on' "$BASS_TEST_LOG" && break; sleep 0.1; done
+  grep -q '^bass boost on' "$BASS_TEST_LOG"
+  kill -9 "$pid"; wait "$pid" 2>/dev/null || true
+  touch "$BASS_ROOT/stop-boost"
+  # the watcher unit was asked for before boost on
+  [ "$(grep -E '^(systemd-run .*--watch|bass boost on)' "$BASS_TEST_LOG" | sed 's/ .*--watch.*/ watch/' | tr '\n' '|')" = "systemd-run watch|bass boost on|" ]
+  ! grep -q '^fakegame' "$BASS_TEST_LOG" || false
+  run "$GAME" --watch "$pid"
+  [ "$status" -eq 0 ]
+  assert_called "bass boost off"
+  [ ! -e "$GB.owned" ]
+  [ ! -e "$RUN/$pid" ]
 }
 
 @test "teardown runs once: normal exit and watcher at the same time" {
