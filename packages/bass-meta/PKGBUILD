@@ -21,6 +21,9 @@ depends=(
   # gaming
   'steam' 'vesktop' 'wine-staging' 'winetricks' 'proton-ge-custom' 'protonup-qt'
   'mangohud' 'gamemode' 'gamescope'
+  # gaming CPU scheduler while a game runs (scx_lavd --performance as a
+  # transient unit, bass-root sched-on); nothing of it is enabled
+  'scx-scheds'
   # frame generation, only for games whose Bass profile turns it on (bass game set <id> framegen=1)
   'lsfg-vk'
   # streaming / recording (Bass OBS preset: bass obs setup)

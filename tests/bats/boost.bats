@@ -27,7 +27,7 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   [ "$status" -eq 0 ]
   [ "$(cat "$(state_file)")" = "on" ]
   assert_called "powerprofilesctl set performance"
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --gpu-lock"
 }
 
 @test "boost on starts gamemode system hold" {
@@ -91,10 +91,15 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   assert_called "qdbus6 org.kde.KWin /KWin reconfigure"
 }
 
-@test "boost on locks NVIDIA graphics clocks to the maximum" {
+@test "boost on by hand locks NVIDIA graphics clocks to the maximum" {
   printf '210\n2520\n1500\n' >"$FX/nvidia-smi"
   run "$BASS" boost on
   assert_called "nvidia-smi -lgc 2520,2520"
+  # a game's Boost locks only when the game asks for it (1.4)
+  "$BASS" boost off
+  : >"$BASS_TEST_LOG"
+  run "$BASS" boost on --game
+  ! grep -q -- '-lgc' "$BASS_TEST_LOG" || false
 }
 
 @test "boost off restores balanced, restarts paused units, unlocks clocks" {

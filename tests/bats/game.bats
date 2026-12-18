@@ -73,7 +73,8 @@ teardown() {
   ! grep -q 'LSFGVK_ENV\|DXVK_NVAPI_DRS\|MANGOHUD_CONFIG' "$BASS_ROOT/game-env" || false
   ! grep -q '^kscreen-doctor\|^mangohud' "$BASS_TEST_LOG" || false
   # Boost is on by default for every game that starts through Bass (1.3)
-  [ "$(grep -E '^(bass boost|fakegame)' "$BASS_TEST_LOG" | tr '\n' '|')" = "bass boost on|fakegame -foo|bass boost off|" ]
+  # Dota 2 is on the competitive list: scheduler and GPU lock (1.4)
+  [ "$(grep -E '^(bass boost|fakegame)' "$BASS_TEST_LOG" | tr '\n' '|')" = "bass boost on --game --sched --gpu-lock|fakegame -foo|bass boost off|" ]
 }
 
 @test "frame generation and the DLSS override are never on unless the game's profile says so" {
@@ -127,7 +128,7 @@ teardown() {
 @test "per-game Boost: on for the game, off when it exits, even when it crashes" {
   SteamAppId=1422450 FAKEGAME_RC=7 run "$GAME" fakegame
   [ "$status" -eq 7 ]
-  [ "$(grep -E '^(bass boost|fakegame)' "$BASS_TEST_LOG" | tr '\n' '|')" = "bass boost on|fakegame |bass boost off|" ]
+  [ "$(grep -E '^(bass boost|fakegame)' "$BASS_TEST_LOG" | tr '\n' '|')" = "bass boost on --game --sched --gpu-lock|fakegame |bass boost off|" ]
 }
 
 @test "per-game Boost leaves Boost on if it was already on" {
@@ -182,7 +183,7 @@ SH
   SteamAppId=570 run "$GAME" fakegame
   [ ! -e "$BASS_ROOT/pwned" ] && [ ! -e "$BASS_ROOT/pwned2" ]
   # the bad BOOST line is skipped, so Boost keeps its default (on)
-  assert_called "bass boost on"
+  assert_called "bass boost on --game --sched --gpu-lock"
   assert_called "mangohud fakegame"
 }
 
@@ -757,7 +758,7 @@ pre13_profile() { # a profile as 1.2's `bass game set` wrote it: every key, BOOS
   pre13_profile 570 "Dota 2"
   SteamAppId=570 run "$GAME" fakegame
   [ "$status" -eq 0 ]
-  assert_called "bass boost on"
+  assert_called "bass boost on --game --sched --gpu-lock"
   [ -f "$BASS_ROOT/home/tester/.local/state/bass/game-boost-migrated" ]
 }
 
@@ -865,7 +866,7 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   grep -qx 'DISABLE_LSFGVK=1' "$BASS_ROOT/game-env"
   ! grep -q 'DXVK_NVAPI_DRS\|MANGOHUD_CONFIG' "$BASS_ROOT/game-env" || false
   ! grep -q '^gamescope\|^mangohud' "$BASS_TEST_LOG" || false
-  assert_called "bass boost on"
+  assert_called "bass boost on --game --sched --gpu-lock"
 }
 
 @test "frame generation from the window only counts when the saved profile turns it on" {
@@ -935,7 +936,7 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   chmod +x "$BASS_ROOT/bin/bass"
   LD_PRELOAD=/steam/overlay.so LD_LIBRARY_PATH=/steam/runtime SteamAppId=570 run "$GAME" fakegame -x
   [ "$status" -eq 0 ]
-  grep -qx 'bass boost on preload=unset libpath=unset' "$BASS_TEST_LOG"
+  grep -qx 'bass boost on --game --sched --gpu-lock preload=unset libpath=unset' "$BASS_TEST_LOG"
   grep -qx 'bass boost off preload=unset libpath=unset' "$BASS_TEST_LOG"
 }
 
@@ -1024,6 +1025,42 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   "$BASS" game set 730 gpu_lock=off
   run "$BASS" game show 730 --json
   echo "$output" | jq -e '.effective == {"sched":true,"gpu_lock":false,"tearing":true}'
+}
+
+@test "BOOST=0: the scheduler and GPU lock are off too (both go through Boost)" {
+  "$BASS" game set 730 boost=0
+  run "$BASS" game show 730 --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.effective == {"sched":false,"gpu_lock":false,"tearing":true}'
+  "$BASS" game set 730 sched=on gpu_lock=on
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.effective == {"sched":false,"gpu_lock":false,"tearing":true}'
+}
+
+@test "bass-game passes the game's scheduler and GPU-lock wishes to bass boost on" {
+  # 292030 is not on the competitive list: scheduler on, GPU lock off
+  SteamAppId=292030 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  assert_called "bass boost on --game --sched"
+  "$BASS" game set 292030 sched=off
+  : >"$BASS_TEST_LOG"
+  SteamAppId=292030 run "$GAME" fakegame
+  assert_called "bass boost on --game"
+  "$BASS" game set 292030 gpu_lock=on
+  : >"$BASS_TEST_LOG"
+  SteamAppId=292030 run "$GAME" fakegame
+  assert_called "bass boost on --game --gpu-lock"
+}
+
+@test "bass-game skips Boost with a note when it cannot mark Boost as the game's own" {
+  export XDG_RUNTIME_DIR=/run/user/1000
+  # a directory where the .owned file goes: it cannot be written
+  mkdir -p "$BASS_ROOT/run/user/1000/bass/game-boost.owned"
+  SteamAppId=570 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  ! grep -q '^bass boost' "$BASS_TEST_LOG" || false
+  [[ "$output" == *"bass-game: Bass Boost; starting without it"* ]]
 }
 
 @test "PROTON_RUN and WINCLASS go to the state file, not the profile" {

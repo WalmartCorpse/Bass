@@ -82,3 +82,8 @@ setup() {
   deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
   [[ "$deps" == *"'alsa-utils'"* ]]
 }
+
+@test "bass-meta depends on scx-scheds (the gaming scheduler scx_lavd, 1.4)" {
+  deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
+  [[ "$deps" == *"'scx-scheds'"* ]]
+}

@@ -460,8 +460,9 @@ SH
   use_test_hook
   SteamAppId=570 run "$GAME" fakegame
   [ "$status" -eq 0 ]
+  # no competitive list installed here: the scheduler only, no GPU lock (1.4)
   [ "$(grep -E '^(bass boost|fakegame|hook)' "$BASS_TEST_LOG" | sed 's/^hook [0-9]*/hook/' | tr '\n' '|')" = \
-    "bass boost on|fakegame |hook APPID=570|bass boost off|" ]
+    "bass boost on --game --sched|fakegame |hook APPID=570|bass boost off|" ]
 }
 
 @test "a watcher is started for every game, not only Boost games" {
@@ -536,7 +537,7 @@ SH
   kill -9 "$pid"; wait "$pid" 2>/dev/null || true
   touch "$BASS_ROOT/stop-boost"
   # the watcher unit was asked for before boost on
-  [ "$(grep -E '^(systemd-run .*--watch|bass boost on)' "$BASS_TEST_LOG" | sed 's/ .*--watch.*/ watch/' | tr '\n' '|')" = "systemd-run watch|bass boost on|" ]
+  [ "$(grep -E '^(systemd-run .*--watch|bass boost on)' "$BASS_TEST_LOG" | sed 's/ .*--watch.*/ watch/' | tr '\n' '|')" = "systemd-run watch|bass boost on --game --sched|" ]
   ! grep -q '^fakegame' "$BASS_TEST_LOG" || false
   run "$GAME" --watch "$pid"
   [ "$status" -eq 0 ]

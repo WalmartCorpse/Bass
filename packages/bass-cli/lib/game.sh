@@ -197,7 +197,8 @@ bass_game_auto_set() {
 
 # bass_game_resolve <appid>: after bass_game_load, set GE_SCHED, GE_GPU_LOCK
 # and GE_TEARING to 1|0. on = 1, off = 0. auto: the scheduler is on; GPU lock
-# and tearing are on only for a game on the competitive list.
+# and tearing are on only for a game on the competitive list. The scheduler
+# and the GPU lock come only through Bass Boost, so BOOST=0 makes both 0.
 # shellcheck disable=SC2034  # GE_* are read by bin/bass-game and `bass boost`
 bass_game_resolve() {
   local comp=0
@@ -205,6 +206,20 @@ bass_game_resolve() {
   case "$G_SCHED" in on | auto) GE_SCHED=1 ;; *) GE_SCHED=0 ;; esac
   case "$G_GPU_LOCK" in on) GE_GPU_LOCK=1 ;; off) GE_GPU_LOCK=0 ;; *) GE_GPU_LOCK=$comp ;; esac
   case "$G_TEARING" in on) GE_TEARING=1 ;; off) GE_TEARING=0 ;; *) GE_TEARING=$comp ;; esac
+  if [[ "$G_BOOST" != 1 ]]; then
+    GE_SCHED=0
+    GE_GPU_LOCK=0
+  fi
+}
+
+# bass_game_boost_flags: after bass_game_resolve, print the `bass boost on`
+# flags for this game on one line: --game, plus --sched and --gpu-lock when
+# the game wants them.
+bass_game_boost_flags() {
+  local f="--game"
+  [[ "${GE_SCHED:-0}" == 1 ]] && f+=" --sched"
+  [[ "${GE_GPU_LOCK:-0}" == 1 ]] && f+=" --gpu-lock"
+  printf '%s\n' "$f"
 }
 
 # _game_ntsync_last <appid>: "in use" | "not in use" | "" from the .last file.

@@ -313,13 +313,19 @@ fi
 d="$(_gb_dir)"
 if [[ "$G_BOOST" == 1 ]] && ! { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; then
   if mkdir -p "$d" 2>/dev/null && : 2>/dev/null >"$d/$$"; then
-    # 1.4 Task 4: bass boost on --game [--sched] [--gpu-lock] from GE_*
     # .owned comes first, so a kill during `bass boost on` still turns it off
-    # (boost off undoes only what boost on recorded; an extra one is harmless).
+    # (boost off undoes only what boost on recorded; an extra one is harmless,
+    # and it waits for a `boost on` still running: one shared lock). Without
+    # .owned nothing would turn it off again, so no Boost then.
+    # The game's wishes go along: --game [--sched] [--gpu-lock] (from GE_*).
     if ! bass_boost_is_on; then
-      : >"$d.owned"
-      if ! BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost on >/dev/null 2>&1; then
-        echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2
+      if : 2>/dev/null >"$d.owned"; then
+        read -r -a bflags <<<"$(bass_game_boost_flags)"
+        if ! BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost on "${bflags[@]}" >/dev/null 2>&1; then
+          echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2
+        fi
+      else
+        echo "bass-game: Bass Boost; starting without it" >&2
       fi
     fi
   else

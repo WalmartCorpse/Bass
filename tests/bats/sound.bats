@@ -390,7 +390,7 @@ played() { wait_called "pw-play $BASS_ROOT$SYS/$1.oga"; }
   printf 'BOOST=1\n' >"$BASS_ROOT/usr/share/bass/games/1422450.conf"
   SteamAppId=1422450 PATH="$BASS_ROOT/bin:$PATH" run "$BASS_REPO_DIR/packages/bass-cli/bin/bass-game" fakegame
   [ "$status" -eq 0 ]
-  assert_called "bass boost on quiet=1"
+  assert_called "bass boost on --game --sched quiet=1"
   assert_called "bass boost off quiet=1"
   played bass-game-start
 }

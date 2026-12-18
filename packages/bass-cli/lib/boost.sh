@@ -1,18 +1,32 @@
 #!/usr/bin/env bash
-# bass boost on|off|toggle|status [--json] - Bass Boost, one toggle for max gaming perf.
+# bass boost on [--game [--sched] [--gpu-lock]]|off|toggle|status [--json] - Bass Boost, one toggle for max gaming perf.
 # shellcheck shell=bash
 #
 # Design (spec: "Bass Boost"). Work is split by who can reach what:
 #
-#  Root half (bass-root boost-on / boost-off, via pkexec):
+#  Root half (one pkexec call: bass-root boost-on [flags] / boost-off). In
+#  this order, and in exact reverse on off (each item undoes only what its
+#  /run/bass record says Bass did; see libexec/bass-root):
 #   - Power profile: powerprofilesctl set performance / balanced. This is what
 #     moves the CPU governor to performance on CachyOS (power-profiles-daemon).
-#   - NVIDIA "prefer maximum performance": nvidia-settings' PowerMizer
-#     attribute needs an X server and does not work on Wayland, so we do not
-#     use it. Instead we lock the GPU graphics clock to its highest supported
-#     value with `nvidia-smi -lgc <max>,<max>` (needs root, no display server) and
-#     undo it with `nvidia-smi -rgc`. Only undone if we locked it.
+#     Given back last on off.
+#   - System timers (snapper, fstrim, man-db, ...): stopped if active, record
+#     /run/bass/boost-paused-system.
+#   - --sched: the gaming CPU scheduler, scx_lavd --performance as the
+#     transient unit bass-scx (record /run/bass/sched), never over a
+#     scheduler someone else runs.
+#   - --gpu-lock: the GPU graphics clock locked to its highest supported value
+#     with `nvidia-smi -lgc <max>,<max>` (record /run/bass/boost-nvidia).
 #   - State: /run/bass/boost (tmpfs, so a reboot or crash comes back "off").
+#  Who chooses the flags: `bass boost on --game [--sched] [--gpu-lock]` comes
+#  from bin/bass-game with the game's own wishes (bass_game_boost_flags in
+#  game.sh); Boost by hand (`bass boost on` or `toggle` without --game) means
+#  --sched --gpu-lock. _boost_root_args prints the flag list (1.4 Tasks 5 and
+#  6 add shaping and fans there).
+#  `on` and `off` take one shared blocking lock ($XDG_RUNTIME_DIR/bass/
+#  boost.lock), so an `off` waits for an `on` that is still running: after
+#  bass-game is killed, an orphaned `boost on` cannot finish after the
+#  watcher's `boost off` and leave Boost on.
 #
 #  User half (this file, runs in the user's session; root can't reach it):
 #   - GameMode "system hold": `gamemoded -r` registers only the calling process
@@ -21,7 +35,7 @@
 #     with libgamemodeauto preloaded, which registers it with gamemoded). Its
 #     PID is kept in $XDG_RUNTIME_DIR/bass/boost-gamemode.pid and killed on
 #     off, only if /proc says that PID is still a `sleep`.
-#   - Paused units: user units in BOOST_PAUSE (default bass-backup.timer) are
+#   - Paused units: user units in BOOST_PAUSE (default: _BOOST_PAUSE_DEFAULT) are
 #     stopped with `systemctl --user stop` if active. Those actually stopped
 #     are recorded in $XDG_RUNTIME_DIR/bass/boost-paused; off restarts only
 #     those, so off with no record is a clean no-op restore.
@@ -63,10 +77,15 @@ _boost_kde_prev() {
   bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/boost-kde-prev"
 }
 
+# The default BOOST_PAUSE (1.4): backups, Bass's reminders and Baloo's file
+# indexer (the user unit kde-baloo.service; stopping the unit works where
+# `balooctl6 suspend` is known to fail while indexing, KDE bug 443693).
+_BOOST_PAUSE_DEFAULT="bass-backup.timer bass-update-reminder.timer bass-clean-reminder.timer kde-baloo.service"
+
 _boost_pause_list() {
   local l="${BASS_BOOST_PAUSE:-}"
   [[ -n "$l" ]] || l="$(bass_conf_get BOOST_PAUSE)"
-  printf '%s\n' "${l:-bass-backup.timer}"
+  printf '%s\n' "${l:-$_BOOST_PAUSE_DEFAULT}"
 }
 
 _boost_pause_on() {
@@ -184,14 +203,49 @@ _boost_fully_on() {
   _boost_holder_alive "$(_boost_rt)/boost-gamemode.pid"
 }
 
-_boost_on() {
+# What this Boost wants from the root half. Boost by hand wants everything;
+# a game's Boost (--game) only what the game asked for.
+_BOOST_SCHED=1
+_BOOST_GPU_LOCK=1
+
+# _boost_root_args: print the bass-root boost-on flags, one word per line.
+_boost_root_args() {
+  ((_BOOST_SCHED)) && echo --sched
+  ((_BOOST_GPU_LOCK)) && echo --gpu-lock
+  return 0
+}
+
+# _boost_locked <fn> [args]: run <fn> under the shared Boost lock (blocking).
+# <fn> runs in a subshell without the lock's fd, so nothing it leaves running
+# (the GameMode holder) keeps the lock; the lock is held until <fn> is done.
+# Without flock it just runs.
+_boost_locked() {
+  local rt fd="" rc=0
+  rt="$(_boost_rt)"
+  if command -v flock >/dev/null 2>&1 && mkdir -p "$rt" && exec {fd}>"$rt/boost.lock"; then
+    flock "$fd" || _boost_note "could not take the Boost lock, going on without it"
+    ("$@") {fd}>&- || rc=$?
+    exec {fd}>&-
+    return "$rc"
+  fi
+  ("$@") || rc=$?
+  return "$rc"
+}
+
+_boost_on() { _boost_locked _boost_on_locked; }
+_boost_off() { _boost_locked _boost_off_locked; }
+
+_boost_on_locked() {
+  local args=()
   # Already fully on: nothing to do, no pkexec, no sound (like Show Mode).
+  # A second game changes nothing either: the first one's choices stay.
   if _boost_fully_on; then
     echo "Bass Boost: on"
     return 0
   fi
+  mapfile -t args < <(_boost_root_args)
   # Privileged half first: if auth is refused nothing user-side is touched.
-  bass_root boost-on || bass_die 1 "could not enable Bass Boost (privileged step failed)"
+  bass_root boost-on "${args[@]}" || bass_die 1 "could not enable Bass Boost (privileged step failed)"
   _boost_pause_on
   _boost_gamemode_on
   _boost_kde_on
@@ -199,7 +253,7 @@ _boost_on() {
   echo "Bass Boost: on"
 }
 
-_boost_off() {
+_boost_off_locked() {
   local rc=0
   bass_root boost-off || rc=1
   _boost_kde_off
@@ -261,13 +315,22 @@ _boost_key() {
 }
 
 bass_boost_main() {
-  local action="" json=0 a
+  local action="" json=0 game=0 sched=0 gpu=0 a
   for a in "$@"; do
     case "$a" in
       --json) json=1 ;;
+      --game) game=1 ;;
+      --sched) sched=1 ;;
+      --gpu-lock) gpu=1 ;;
+      -*) action=bad ;;
       *) [[ -z "$action" ]] && action="$a" ;;
     esac
   done
+  # A game's Boost: only what the game asked for. By hand: everything.
+  if ((game)); then
+    _BOOST_SCHED=$sched
+    _BOOST_GPU_LOCK=$gpu
+  fi
   case "$action" in
     on) _boost_on ;;
     off) _boost_off ;;
@@ -289,7 +352,7 @@ bass_boost_main() {
       fi
       ;;
     *)
-      echo "Usage: bass boost on|off|toggle|status|restore-session [--json]" >&2
+      echo "Usage: bass boost on [--game [--sched] [--gpu-lock]]|off|toggle|status|restore-session [--json]" >&2
       return 2
       ;;
   esac

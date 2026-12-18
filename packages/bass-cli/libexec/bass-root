@@ -29,6 +29,12 @@ BASS_ROOT_ACTIONS=(
   boost-on
   boost-off
   boost-reset
+  sched-on
+  sched-off
+  gpu-lock-on
+  gpu-lock-off
+  timers-pause
+  timers-resume
   show-on
   show-off
   snapshot-create
@@ -104,34 +110,167 @@ _profile_release() {
   rm -f "$(bass_path /var/lib/bass)/boost-profile-set"
 }
 
-# boost-on: system-wide half of Bass Boost (see lib/boost.sh for the design).
-do_boost_on() {
-  local max
-  _profile_performance
-  if command -v nvidia-smi >/dev/null 2>&1; then
-    max="$(nvidia-smi --query-supported-clocks=gr --format=csv,noheader,nounits 2>/dev/null |
-      grep -E '^[0-9]+$' | sort -n | tail -n 1)"
-    if [[ -n "$max" ]] && nvidia-smi -lgc "$max,$max" >/dev/null 2>&1; then
-      bass_state_set boost-nvidia 1
-    else
-      note "could not lock NVIDIA clocks, skipping"
-    fi
-  else
-    note "nvidia-smi not found, skipping NVIDIA clocks"
+# --- Bass Boost's root items ---------------------------------------------------
+# Each item is idempotent, undoes only what its /run/bass/<name> record says
+# Bass did, and is skipped with a note (exit 0) when its tool or kernel feature
+# is missing. boost-on runs them in order, boost-off in exact reverse.
+
+# System timers Boost pauses (spec 1.4 item 4): stopped only if active, never
+# disabled (they start again at boot), and a job already running finishes.
+_BOOST_SYSTEM_TIMERS=(
+  snapper-cleanup.timer snapper-timeline.timer fstrim.timer man-db.timer shadow.timer
+  archlinux-keyring-wkd-sync.timer paccache.timer plocate-updatedb.timer pacman-filesdb-refresh.timer
+)
+
+# _timer_allowed <unit>: 0 if it is on the allowlist above.
+_timer_allowed() {
+  local t
+  for t in "${_BOOST_SYSTEM_TIMERS[@]}"; do
+    [[ "$t" == "$1" ]] && return 0
+  done
+  return 1
+}
+
+# timers-pause: stop the active allowlisted timers, record each in
+# /run/bass/boost-paused-system (one unit per line, never twice).
+do_timers_pause() {
+  local d rec t
+  d="$(bass_path /run/bass)"
+  rec="$d/boost-paused-system"
+  mkdir -p "$d" || return 1
+  for t in "${_BOOST_SYSTEM_TIMERS[@]}"; do
+    systemctl is-active --quiet "$t" 2>/dev/null || continue
+    systemctl stop "$t" || { note "could not pause $t"; continue; }
+    grep -qxF -- "$t" "$rec" 2>/dev/null || printf '%s\n' "$t" >>"$rec"
+  done
+  return 0
+}
+
+# timers-resume: start exactly the timers the record names (allowlisted
+# names only), then drop the record. Timers with Persistent=true run their
+# missed job now: after the game, not during it.
+do_timers_resume() {
+  local rec t
+  rec="$(bass_path /run/bass)/boost-paused-system"
+  [[ -f "$rec" ]] || return 0
+  while IFS= read -r t || [[ -n "$t" ]]; do
+    _timer_allowed "$t" || continue
+    systemctl start "$t" || note "could not restart $t"
+  done <"$rec"
+  rm -f "$rec"
+}
+
+# sched-on: the gaming CPU scheduler (spec 1.4 item 1). sched_ext's status
+# files (kernel docs, "sched-ext"): /sys/kernel/sched_ext/state is
+# disabled|enabling|enabled|disabling, root/ops names the loaded scheduler.
+# Starts scx_lavd --performance (CachyOS's "LAVD gaming mode") as the
+# transient unit bass-scx, so a reboot leaves nothing; when it exits or
+# stalls the kernel goes back to the fair scheduler by itself. Never touches
+# a scheduler that someone else (the owner's own scx_loader) already runs:
+# any state but "disabled" means do nothing and record nothing. Waits up to
+# 3 s (30 polls, 0.1 s apart) for state=enabled and ops naming lavd (the ops
+# name may carry a version suffix, so a "lavd" prefix counts); otherwise the
+# unit is stopped and nothing is recorded.
+do_sched_on() {
+  local sx state ops i
+  sx="$(bass_path /sys/kernel/sched_ext)"
+  if [[ ! -r "$sx/state" ]]; then
+    note "this kernel has no sched_ext, skipping the gaming scheduler"
+    return 0
   fi
+  state="$(cat "$sx/state" 2>/dev/null)"
+  if [[ "$state" != disabled ]]; then
+    [[ -n "$(bass_state_get sched)" ]] ||
+      note "another CPU scheduler is running (sched_ext: $state), leaving it alone"
+    return 0
+  fi
+  if [[ ! -x "$(bass_path /usr/bin/scx_lavd)" ]]; then
+    note "scx_lavd not found (package scx-scheds), skipping the gaming scheduler"
+    return 0
+  fi
+  if ! systemd-run --unit=bass-scx --collect -p Restart=no /usr/bin/scx_lavd --performance >/dev/null 2>&1; then
+    note "could not start the gaming scheduler, skipping it"
+    return 0
+  fi
+  for ((i = 0; i < 30; i++)); do
+    state="$(cat "$sx/state" 2>/dev/null)"
+    ops="$(cat "$sx/root/ops" 2>/dev/null)"
+    if [[ "$state" == enabled && "$ops" == lavd* ]]; then
+      bass_state_set sched bass-scx
+      return 0
+    fi
+    sleep 0.1
+  done
+  systemctl stop bass-scx >/dev/null 2>&1 || true
+  note "the gaming scheduler did not start within 3 s, skipping it"
+  return 0
+}
+
+# sched-off: stop bass-scx only if sched-on recorded it.
+do_sched_off() {
+  [[ -n "$(bass_state_get sched)" ]] || return 0
+  systemctl stop bass-scx >/dev/null 2>&1 || note "the gaming scheduler had already stopped"
+  rm -f "$(bass_path /run/bass)/sched"
+}
+
+# gpu-lock-on: steady GPU clocks (spec 1.4 item 2). nvidia-settings'
+# PowerMizer needs X, so the graphics clock is locked to its highest
+# supported value with `nvidia-smi -lgc <max>,<max>` (root, no display
+# server; Volta and newer). Recorded in /run/bass/boost-nvidia.
+do_gpu_lock_on() {
+  local max
+  if ! command -v nvidia-smi >/dev/null 2>&1; then
+    note "nvidia-smi not found, skipping NVIDIA clocks"
+    return 0
+  fi
+  max="$(nvidia-smi --query-supported-clocks=gr --format=csv,noheader,nounits 2>/dev/null |
+    grep -E '^[0-9]+$' | sort -n | tail -n 1)"
+  if [[ -n "$max" ]] && nvidia-smi -lgc "$max,$max" >/dev/null 2>&1; then
+    bass_state_set boost-nvidia 1
+  else
+    note "could not lock NVIDIA clocks, skipping"
+  fi
+  return 0
+}
+
+# gpu-lock-off: reset the clocks only if gpu-lock-on locked them.
+do_gpu_lock_off() {
+  [[ -n "$(bass_state_get boost-nvidia)" ]] || return 0
+  nvidia-smi -rgc >/dev/null 2>&1 || note "could not reset NVIDIA clocks"
+  rm -f "$(bass_path /run/bass)/boost-nvidia"
+}
+
+# boost-on [--sched] [--gpu-lock]: system-wide half of Bass Boost (see
+# lib/boost.sh). The user half chooses the flags. Order: power profile,
+# system timers, scheduler, GPU lock. (1.4 Tasks 5 and 6 add --shape-up
+# <kbit> --shape-down <kbit> and --fans after these.) An unknown flag exits 2
+# before anything changes.
+do_boost_on() {
+  local sched=0 gpu=0
+  while (($#)); do
+    case "$1" in
+      --sched) sched=1 ;;
+      --gpu-lock) gpu=1 ;;
+      *) echo "bass-root: boost-on: unknown flag: $1" >&2; exit 2 ;;
+    esac
+    shift
+  done
+  _profile_performance
+  do_timers_pause
+  ((sched)) && do_sched_on
+  ((gpu)) && do_gpu_lock_on
   bass_state_set boost on
 }
 
-# boost-off: idempotent; safe with no state at all. Keeps the performance
-# profile if Show Mode is on.
+# boost-off: idempotent; safe with no state at all. The exact reverse of
+# boost-on, each item by its own record, and the power profile back last
+# (kept at performance if Show Mode is on).
 do_boost_off() {
-  local d
+  do_gpu_lock_off
+  do_sched_off
+  do_timers_resume
   _profile_release show
-  if [[ -n "$(bass_state_get boost-nvidia)" ]]; then
-    nvidia-smi -rgc >/dev/null 2>&1 || note "could not reset NVIDIA clocks"
-  fi
-  d="$(bass_path /run/bass)"
-  rm -f "$d/boost" "$d/boost-nvidia"
+  rm -f "$(bass_path /run/bass)/boost"
 }
 
 # show-on [balanced]: system-wide half of Show Mode (see lib/show.sh):
@@ -159,6 +298,9 @@ do_show_off() {
 # user chose themselves (no marker = no call).
 do_boost_reset() {
   local marker
+  # a paused-timers record from before the reboot is stale: the timers
+  # started again at boot (never while Boost is on: boost-off needs it)
+  [[ "$(bass_state_get boost)" == "on" ]] || rm -f "$(bass_path /run/bass)/boost-paused-system"
   marker="$(bass_path /var/lib/bass)/boost-profile-set"
   [[ -f "$marker" ]] || return 0
   [[ "$(bass_state_get boost)" == "on" || "$(bass_state_get show)" == "on" ]] && return 0
@@ -577,9 +719,15 @@ do_clean_journal() {
 
 case "$action" in
   noop) exit 0 ;;
-  boost-on) do_boost_on; exit 0 ;;
+  boost-on) do_boost_on "$@"; exit 0 ;;
   boost-off) do_boost_off; exit 0 ;;
   boost-reset) do_boost_reset; exit 0 ;;
+  sched-on) do_sched_on; exit 0 ;;
+  sched-off) do_sched_off; exit 0 ;;
+  gpu-lock-on) do_gpu_lock_on; exit 0 ;;
+  gpu-lock-off) do_gpu_lock_off; exit 0 ;;
+  timers-pause) do_timers_pause; exit $? ;;
+  timers-resume) do_timers_resume; exit 0 ;;
   show-on) do_show_on "$@"; exit 0 ;;
   show-off) do_show_off; exit 0 ;;
   snapshot-create) do_snapshot_create "$@"; exit $? ;;
