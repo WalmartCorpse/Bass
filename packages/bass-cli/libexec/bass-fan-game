@@ -14,7 +14,10 @@
 #           in a row (10 s): exit 1. Any failed write: exit 1. Either way the
 #           unit stops and ExecStopPost hands the fans back.
 #  restore  write the saved pwmN_enable values back (the BIOS curve). Runs as
-#           ExecStopPost, so also after a crash, a kill or the loop dying.
+#           ExecStopPost, so also after a crash, a kill or the loop dying; a
+#           loop that died leaves a reason in /run/bass/fan-game-failed.
+#           If it87 was unloaded meanwhile, it is loaded again first.
+#           The loop stops by itself when the record's headers file is gone.
 #
 # Record (/run/bass/fan-game/, written by bass-root before the unit starts):
 #   headers      the header numbers, space-separated
@@ -69,6 +72,8 @@ _fg_run() {
   ((${#hs[@]})) || { echo "bass-fan-game: no header to drive" >&2; return 1; }
   it="$(_fan_it8688)" || { echo "bass-fan-game: no it8688 fan chip" >&2; return 1; }
   while :; do
+    # the record gone means someone handed the fans back: never take them again
+    [[ -f "$d/headers" ]] || { echo "bass-fan-game: record gone, stopping" >&2; return 1; }
     if t="$(_fan_game_temp "$it")"; then
       fails=0
     else
@@ -100,8 +105,23 @@ _fg_run() {
   done
 }
 
+# _fg_restore: ExecStopPost. systemd passes SERVICE_RESULT (success, exit-code,
+# signal, ...) and EXIT_STATUS: a loop that died leaves a reason for status.
+_fg_restore() {
+  local res="${SERVICE_RESULT:-}" st="${EXIT_STATUS:-}"
+  if [[ -n "$res" && "$res" != success ]]; then
+    res="${res//[^A-Za-z0-9_-]/}"
+    st="${st//[^A-Za-z0-9_-]/}"
+    _fan_game_note_failed "the fan loop stopped during the game ($res${st:+ $st}); the case fans went back to the BIOS curve"
+  fi
+  if ! _fan_game_restore; then
+    _fan_game_note_failed "could not hand the case fans back to the BIOS curve; they keep their last speed until the next restart"
+    return 1
+  fi
+}
+
 case "$1" in
   run) _fg_run; exit $? ;;
-  restore) _fan_game_restore; exit $? ;;
+  restore) _fg_restore; exit $? ;;
 esac
 exit 2

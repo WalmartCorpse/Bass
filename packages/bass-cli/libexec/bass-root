@@ -442,7 +442,7 @@ do_boost_on() {
 # boost-on, each item by its own record, and the power profile back last
 # (kept at performance if Show Mode is on).
 do_boost_off() {
-  do_fan_game_off
+  do_fan_game_off || true # record kept for a retry; the rest still goes off
   do_net_shape_off
   do_gpu_lock_off
   do_sched_off
@@ -796,6 +796,8 @@ _FAN_LOAD=/etc/modules-load.d/bass-it87.conf
 # still controls the GPU fans and shows CPU temperatures without it.
 do_fan_on() {
   local f
+  # CoolerControl takes over: the game loop (if running) hands back first
+  do_fan_game_off || note "the game fan profile could not hand every fan back"
   f="$(bass_path "$_FAN_LOAD")"
   mkdir -p "${f%/*}" && printf '%s\n' "# Bass fan control (bass fan on); remove with: bass fan off" it87 >"$f" || return 1
   modprobe it87 || note "could not load the it87 driver; motherboard fans stay on BIOS control"
@@ -805,6 +807,8 @@ do_fan_on() {
 # fan-off: idempotent. Stops CoolerControl's daemon (fans go back to the BIOS
 # curves), stops loading it87 at boot and unloads it.
 do_fan_off() {
+  # it87 is unloaded below: the game loop (if running) hands back first
+  do_fan_game_off || note "the game fan profile could not hand every fan back"
   systemctl disable --now coolercontrold.service 2>/dev/null || note "coolercontrold was not running"
   rm -f "$(bass_path "$_FAN_LOAD")"
   modprobe -r it87 2>/dev/null || true
@@ -888,10 +892,8 @@ _fan_lib() {
 # _fan_game_fail <reason>: tell the caller and keep the reason for status.
 # shellcheck disable=SC2153 # _FAN_GAME_DIR/_FAN_GAME_FAILED: lib/fan.sh (_fan_lib)
 _fan_game_fail() {
-  local f
   note "game fan profile: $1; the fans stay on the BIOS curve"
-  f="$(bass_path "$_FAN_GAME_FAILED")"
-  { mkdir -p "${f%/*}" && printf '%s\n' "$1" >"$f"; } 2>/dev/null || true
+  _fan_game_note_failed "$1"
 }
 
 # _fan_game_unload <loaded>: unload it87 if Bass loaded it (1).
@@ -975,16 +977,25 @@ do_fan_game_on() {
 # fan-game-off: only by the record. Stopping the unit runs its ExecStopPost
 # (restore); restore runs here once more in case the loop was never started
 # or ExecStopPost could not finish (it is a no-op once the values are back).
-# it87 is unloaded only if Bass loaded it.
-# shellcheck disable=SC2153 # _FAN_GAME_DIR/_FAN_GAME_FAILED: lib/fan.sh (_fan_lib)
+# The record is removed only when the loop has stopped and every header is
+# handed back; otherwise it stays, so the next fan-game-off (boost-off,
+# fan-on, fan-off) retries, and the exit is 1. it87 is unloaded only if Bass
+# loaded it.
 do_fan_game_off() {
   local d
   _fan_lib || return 0
   d="$(bass_path "$_FAN_GAME_DIR")"
   [[ -d "$d" ]] || return 0
-  systemctl stop bass-fan-game >/dev/null 2>&1 || true
+  systemctl stop bass-fan-game >/dev/null 2>&1
+  if systemctl is-active --quiet bass-fan-game 2>/dev/null; then
+    # restoring now would be undone by the loop's next step
+    _fan_game_fail "the fan loop did not stop; the case fans stay under its control"
+    return 1
+  fi
   if ! _fan_game_restore; then
-    _fan_game_fail "could not hand the case fans back to the BIOS curve; they keep their last speed until the next restart"
+    note "game fan profile: could not hand the case fans back to the BIOS curve"
+    _fan_game_note_failed "could not hand the case fans back to the BIOS curve; they keep their last speed until the next restart"
+    return 1
   fi
   [[ -e "$d/it87-loaded" ]] && _fan_game_unload 1
   rm -rf "$d"
@@ -1047,7 +1058,7 @@ case "$action" in
   fan-off) do_fan_off; exit $? ;;
   fan-link) do_fan_link; exit $? ;;
   fan-game-on) (($#)) && { echo "bass-root: fan-game-on takes no arguments" >&2; exit 2; }; do_fan_game_on; exit $? ;;
-  fan-game-off) (($#)) && { echo "bass-root: fan-game-off takes no arguments" >&2; exit 2; }; do_fan_game_off; exit 0 ;;
+  fan-game-off) (($#)) && { echo "bass-root: fan-game-off takes no arguments" >&2; exit 2; }; do_fan_game_off; exit $? ;;
   hw-memory) do_hw_memory; exit $? ;;
   clean-pkgcache) do_clean_pkgcache; exit $? ;;
   clean-orphans) do_clean_orphans; exit $? ;;

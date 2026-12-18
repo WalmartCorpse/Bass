@@ -136,17 +136,32 @@ _fan_game_headers() {
   echo "${out[*]}"
 }
 
+# _fan_game_note_failed <reason>: keep a one-line reason for status (root).
+_fan_game_note_failed() {
+  local f
+  f="$(bass_path "$_FAN_GAME_FAILED")"
+  { mkdir -p "${f%/*}" && printf '%s\n' "$1" >"$f"; } 2>/dev/null || true
+}
+
 # _fan_game_restore: write each saved pwmN_enable back (the BIOS curve) and
 # drop that saved value, so a second restore never touches the chip again.
 # Only values 2-9 (automatic modes, the only ones fan-game-on takes) are
-# written. Non-zero if anything could not be handed back.
+# written. If the it8688 hwmon is gone (it87 unloaded mid-game, e.g. by
+# `bass fan off`), it87 is loaded again first (and marked it87-loaded when it
+# was not loaded, so fan-game-off unloads it). Non-zero if anything could not
+# be handed back; the saved values that were not written stay for a retry.
 _fan_game_restore() {
-  local d it f n v rc=0
+  local d it f n v rc=0 had=0
   d="$(bass_path "$_FAN_GAME_DIR")"
   [[ -d "$d" ]] || return 0
   set -- "$d"/enable.[0-9]
   [[ -e "$1" ]] || return 0
-  it="$(_fan_it8688)" || return 1
+  if ! it="$(_fan_it8688)"; then
+    [[ -d "$(bass_path /sys/module/it87)" ]] && had=1
+    modprobe it87 2>/dev/null || true
+    it="$(_fan_it8688)" || return 1
+    ((had)) || : >"$d/it87-loaded" 2>/dev/null || true
+  fi
   for f in "$@"; do
     n="${f##*.}"
     ((n == BASS_FAN_CPU_HEADER)) && { rm -f "$f"; continue; }

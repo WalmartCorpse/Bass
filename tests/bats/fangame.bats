@@ -61,6 +61,38 @@ fake_it8688() {
   echo -128000 >"$IT/temp3_input"
 }
 
+# line_of <fixed string>: line number of its first occurrence in the call log
+line_of() {
+  local n
+  n="$(grep -nF -m1 -- "$1" "$BASS_TEST_LOG" | cut -d: -f1)"
+  [ -n "$n" ] || { echo "not in the log: $1" >&2; sed 's/^/  /' "$BASS_TEST_LOG" >&2; return 1; }
+  echo "$n"
+}
+
+# it87 unloaded: the it8688 hwmon disappears; the chip keeps its registers
+unload_chip() {
+  rm -rf "$BASS_ROOT/chip"
+  cp -a "$IT" "$BASS_ROOT/chip"
+  rm -rf "$IT"
+}
+
+# test-local modprobe: logs like the stub; `modprobe it87` brings the hwmon
+# back with the chip's registers as they were (unless CHIP_GONE=1)
+fake_modprobe_reloads() {
+  BIN="$BASS_ROOT/testbin"
+  mkdir -p "$BIN"
+  cat >"$BIN/modprobe" <<SH
+#!/usr/bin/env bash
+printf 'modprobe %s\n' "\$*" >>"$BASS_TEST_LOG"
+if [ "\$*" = it87 ] && [ -z "\${CHIP_GONE:-}" ] && [ -d "$BASS_ROOT/chip" ] && [ ! -d "$IT" ]; then
+  cp -a "$BASS_ROOT/chip" "$IT"
+fi
+exit 0
+SH
+  chmod +x "$BIN/modprobe"
+  export PATH="$BIN:$PATH"
+}
+
 fan_lib() {
   # shellcheck disable=SC1091
   . "$BASS_LIB/common.sh"
@@ -356,6 +388,123 @@ EOF
   [ "$(cat "$IT/pwm2_enable")" = 2 ]
 }
 
+@test "it8688 gone mid-run: the loop exits, restore loads it87 again and hands back; fan-game-off unloads it" {
+  fake_modprobe_reloads
+  fake_k10temp 60000
+  fake_it8688
+  mkdir -p "$BASS_ROOT/sys/module/it87"
+  "$ROOT" fan-game-on
+  [ ! -e "$REC/it87-loaded" ]
+  BASS_FAN_GAME_ONCE=1 "$FG" run
+  [ "$(cat "$IT/pwm2_enable")" = 1 ]
+  # bass fan off (or anything) unloads it87 during the game
+  rmdir "$BASS_ROOT/sys/module/it87"
+  unload_chip
+  BASS_FAN_GAME_ONCE=1 run "$FG" run
+  [ "$status" -ne 0 ]
+  : >"$BASS_TEST_LOG"
+  SERVICE_RESULT=exit-code EXIT_CODE=exited EXIT_STATUS=1 run "$FG" restore
+  [ "$status" -eq 0 ]
+  assert_called "modprobe it87"
+  [ "$(cat "$IT/pwm2_enable")" = 2 ] && [ "$(cat "$IT/pwm4_enable")" = 2 ]
+  # Bass loaded it this time, so the game's end unloads it
+  [ -e "$REC/it87-loaded" ]
+  # the loop died: status says so
+  grep -q 'the fan loop stopped during the game (exit-code 1)' "$FAILED"
+  run "$ROOT" fan-game-off
+  [ "$status" -eq 0 ]
+  assert_called "modprobe -r it87"
+  [ ! -e "$REC" ]
+}
+
+@test "the chip does not come back: restore fails and keeps the saved values; fan-game-off exits 1 and keeps the record for a retry" {
+  fake_modprobe_reloads
+  fake_k10temp 60000
+  fake_it8688
+  "$ROOT" fan-game-on
+  BASS_FAN_GAME_ONCE=1 "$FG" run
+  unload_chip
+  CHIP_GONE=1 run "$FG" restore
+  [ "$status" -ne 0 ]
+  [ -f "$REC/enable.2" ] && [ -f "$REC/enable.4" ]
+  grep -q 'could not hand the case fans back' "$FAILED"
+  CHIP_GONE=1 run "$ROOT" fan-game-off
+  [ "$status" -ne 0 ]
+  [ -f "$REC/headers" ] && [ -f "$REC/enable.2" ]
+  # boost-off still turns the rest off and keeps the fan record
+  CHIP_GONE=1 run "$ROOT" boost-off
+  [ "$status" -eq 0 ]
+  [ -f "$REC/enable.2" ]
+  # a later retry (the chip is back) hands back and cleans up
+  run "$ROOT" fan-game-off
+  [ "$status" -eq 0 ]
+  [ "$(cat "$IT/pwm2_enable")" = 2 ]
+  [ ! -e "$REC" ]
+}
+
+@test "a loop that does not stop: record kept, nothing restored under it, exit 1" {
+  fake_k10temp 60000
+  fake_it8688
+  "$ROOT" fan-game-on
+  BASS_FAN_GAME_ONCE=1 "$FG" run
+  printf '1 stop bass-fan-game\n0 is-active --quiet bass-fan-game\n3 is-active*\n' >"$FX/systemctl.rc"
+  run "$ROOT" fan-game-off
+  [ "$status" -ne 0 ]
+  [ -f "$REC/headers" ] && [ -f "$REC/enable.2" ]
+  grep -q 'did not stop' "$FAILED"
+  ! grep -q '^modprobe -r' "$BASS_TEST_LOG" || false
+  # once it has stopped, the next fan-game-off hands back
+  echo "3 is-active*" >"$FX/systemctl.rc"
+  run "$ROOT" fan-game-off
+  [ "$status" -eq 0 ]
+  [ "$(cat "$IT/pwm2_enable")" = 2 ]
+  [ ! -e "$REC" ]
+}
+
+@test "the loop stops by itself, writing nothing, once the record is gone" {
+  fake_k10temp 60000
+  fake_it8688
+  "$ROOT" fan-game-on
+  # fan-game-off (or anyone) removes the record while the loop sleeps
+  ( sleep 0.3; rm -f "$REC/headers" ) &
+  BASS_FAN_GAME_SLEEP=0.5 run timeout 10 "$FG" run
+  wait
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"record gone"* ]]
+}
+
+@test "ExecStopPost after a clean stop leaves no failed reason" {
+  fake_k10temp 60000
+  fake_it8688
+  "$ROOT" fan-game-on
+  BASS_FAN_GAME_ONCE=1 "$FG" run
+  SERVICE_RESULT=success EXIT_CODE=killed EXIT_STATUS=TERM run "$FG" restore
+  [ "$status" -eq 0 ]
+  [ ! -e "$FAILED" ]
+  [ "$(cat "$IT/pwm2_enable")" = 2 ]
+}
+
+@test "fan on and fan off stop the game loop and hand the fans back first" {
+  fake_k10temp 60000
+  fake_it8688
+  "$ROOT" fan-game-on
+  BASS_FAN_GAME_ONCE=1 "$FG" run
+  : >"$BASS_TEST_LOG"
+  run "$ROOT" fan-off
+  [ "$status" -eq 0 ]
+  [ "$(line_of "systemctl stop bass-fan-game")" -lt "$(line_of "systemctl disable --now coolercontrold.service")" ]
+  [ "$(cat "$IT/pwm2_enable")" = 2 ]
+  [ ! -e "$REC" ]
+  "$ROOT" fan-game-on
+  BASS_FAN_GAME_ONCE=1 "$FG" run
+  : >"$BASS_TEST_LOG"
+  run "$ROOT" fan-on
+  [ "$status" -eq 0 ]
+  [ "$(line_of "systemctl stop bass-fan-game")" -lt "$(line_of "systemctl enable --now coolercontrold.service")" ]
+  [ "$(cat "$IT/pwm2_enable")" = 2 ]
+  [ ! -e "$REC" ]
+}
+
 @test "fan-game-on and fan-game-off take no arguments" {
   run "$ROOT" fan-game-on --now
   [ "$status" -eq 2 ]
@@ -364,20 +513,27 @@ EOF
   [ ! -s "$BASS_TEST_LOG" ]
 }
 
-@test "boost-on --fans drives the fans after shaping; boost-off hands them back first" {
+@test "boost-on --fans drives the fans after shaping; boost-off: fans, shaping, GPU, scheduler, then the profile" {
   fake_k10temp
   fake_it8688
   run "$ROOT" boost-on --fans
   [ "$status" -eq 0 ]
   assert_called "$UNIT"
   [ -f "$REC/headers" ]
+  # the other items' records, as boost-on would have left them
+  printf 'NIC=enp5s0\nUP=95000\nDOWN=\n' >"$BASS_ROOT/run/bass/net-shape"
+  echo 1 >"$BASS_ROOT/run/bass/boost-nvidia"
+  echo bass-scx >"$BASS_ROOT/run/bass/sched"
   : >"$BASS_TEST_LOG"
   run "$ROOT" boost-off
   [ "$status" -eq 0 ]
-  local f p
-  f="$(grep -n -m1 'stop bass-fan-game' "$BASS_TEST_LOG" | cut -d: -f1)"
-  p="$(grep -n -m1 'powerprofilesctl' "$BASS_TEST_LOG" | cut -d: -f1)"
-  [ -n "$f" ] && [ -n "$p" ] && [ "$f" -lt "$p" ]
+  local f t g c p
+  f="$(line_of "systemctl stop bass-fan-game")"
+  t="$(line_of "tc qdisc del dev enp5s0 root")"
+  g="$(line_of "nvidia-smi -rgc")"
+  c="$(line_of "systemctl stop bass-scx")"
+  p="$(line_of "powerprofilesctl")"
+  [ "$f" -lt "$t" ] && [ "$t" -lt "$g" ] && [ "$g" -lt "$c" ] && [ "$c" -lt "$p" ]
   [ ! -e "$REC" ]
   # without --fans nothing is driven
   : >"$BASS_TEST_LOG"
