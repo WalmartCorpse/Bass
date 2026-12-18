@@ -45,7 +45,10 @@ declare -p BASS_TEARDOWN_HOOKS >/dev/null 2>&1 || BASS_TEARDOWN_HOOKS=()
 bass_run_dir() { bass_path "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bass/game-run"; }
 
 # bass_run_record <pid> KEY=value...: append keys to the game's record
-# (creating it). 2 on a bad pid, key or value; 1 if it cannot be written.
+# (creating it). 2 on a bad pid, key or value; 1 if it cannot be written, or
+# if teardown has already claimed the record (<pid>.down exists): a helper
+# writing then must not bring the record back, or the watcher would run every
+# hook again.
 bass_run_record() {
   local pid="$1" kv d
   shift
@@ -54,6 +57,7 @@ bass_run_record() {
     [[ "$kv" =~ ^[A-Z][A-Z0-9_]*= && "$kv" != *$'\n'* ]] || return 2
   done
   d="$(bass_run_dir)"
+  [[ ! -e "$d/$pid.down" ]] || return 1
   mkdir -p "$d" 2>/dev/null || return 1
   printf '%s\n' "$@" >>"$d/$pid" 2>/dev/null || return 1
 }

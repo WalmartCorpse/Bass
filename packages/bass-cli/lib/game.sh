@@ -218,6 +218,38 @@ _game_ntsync_last() {
   printf '%s\n' "$v"
 }
 
+# bass_helper_ntsync <pid>: the ntsync helper (bass_run_helper, 30 s into the
+# game): write NTSYNC=in use|not in use and DATE= to the game's .last file.
+# "in use" when a process of the game's tree holds /dev/ntsync open (reads
+# only /proc/<pid>/fd links, never game memory). Writes nothing when the game
+# has no app id or no process is left. Idempotent: the file is replaced whole
+# by an atomic rename, so a killed earlier run cannot leave half a file.
+bass_helper_ntsync() {
+  local pid="$1" id p fd f tmp state="not in use" seen=0
+  id="$(bass_run_get "$pid" APPID)" || return 0
+  _game_valid_id "$id" && ((10#$id > 0)) || return 0
+  while IFS= read -r p; do
+    [[ "$p" =~ ^[0-9]+$ ]] || continue
+    seen=1
+    for fd in "$(bass_path /proc)/$p/fd"/*; do
+      if [[ "$(readlink "$fd" 2>/dev/null)" == /dev/ntsync ]]; then
+        state="in use"
+        break 2
+      fi
+    done
+  done < <(bass_game_tree_pids "$pid")
+  ((seen)) || return 0
+  f="$(_game_lastfile "$((10#$id))")"
+  tmp="$f.$$.tmp"
+  if mkdir -p "${f%/*}" 2>/dev/null &&
+    printf 'NTSYNC=%s\nDATE=%s\n' "$state" "$(date +%F)" >"$tmp" 2>/dev/null &&
+    mv -f "$tmp" "$f" 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null
+  return 1
+}
+
 # _game_check <KEY> <value>: 0 if allowed.
 _game_check() {
   case "$1" in
@@ -381,6 +413,7 @@ _game_show() {
       v="G_$k"
       printf '  %-14s %s\n' "${k,,}" "${!v:-(none)}"
     done
+    printf '  %-14s %s\n' ntsync_last "$(_game_ntsync_last "$id" | sed 's/^$/(none)/')"
   fi
 }
 

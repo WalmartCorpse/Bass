@@ -50,3 +50,8 @@ recording until killed (30 s at most).
 with `steam.stays`.
 
 `busctl` is the plain logging stub (with `.rc` rules).
+
+`systemd-run` applies its `.rc` rules first. Then, only when `--scope` is among
+its arguments, it runs the command after `--` and exits with that command's
+status (bass-game starts the game this way). Any other call (the watcher and
+helper units) only logs, because running those would never return.

@@ -17,4 +17,21 @@ if [ -f "$fxdir/$name.rc" ]; then
     esac
   done <"$fxdir/$name.rc"
 fi
+# `--scope` runs the command after `--` (as the real one would, in a scope);
+# any other call (watcher, helper units) only logs, because running those
+# would never return.
+if [ "$name" = systemd-run ]; then
+  scope=0
+  for a in "$@"; do
+    case "$a" in
+      --) break ;;
+      --scope) scope=1 ;;
+    esac
+  done
+  if [ "$scope" = 1 ]; then
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done
+    shift
+    [ "$#" -gt 0 ] && exec "$@"
+  fi
+fi
 exit 0

@@ -59,6 +59,8 @@ obs/Bass.json /etc/skel/.config/obs-studio/basic/scenes/Bass.json 644
 modprobe/bass-it87.conf /usr/lib/modprobe.d/bass-it87.conf 644
 systemd-user/bass-clean-reminder.service /usr/lib/systemd/user/bass-clean-reminder.service 644
 systemd-user/bass-clean-reminder.timer /usr/lib/systemd/user/bass-clean-reminder.timer 644
+systemd-user/bass.slice /usr/lib/systemd/user/bass.slice 644
+systemd-user/bass-game.slice /usr/lib/systemd/user/bass-game.slice 644
 games/1422450.conf /usr/share/bass/games/1422450.conf 644
 easyeffects/output/Bass-Game-Focus.json /usr/share/easyeffects/output/Bass-Game-Focus.json 644
 modprobe/bass-nvidia-sleep.conf /usr/lib/modprobe.d/bass-nvidia-sleep.conf 644

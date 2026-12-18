@@ -262,6 +262,118 @@ SH
   ! grep -q '^bass boost' "$BASS_TEST_LOG" || false
 }
 
+@test "bass_run_record refuses to write once teardown has claimed the record" {
+  mkdir -p "$RUN"
+  echo APPID=570 >"$RUN/4242.down"
+  run lib 'bass_run_record 4242 SCOPE=late.scope'
+  [ "$status" -eq 1 ]
+  [ ! -e "$RUN/4242" ]
+  # a helper that writes during teardown therefore cannot bring the record back
+  run lib 'h() { bass_run_record "$1" HELPERS=late; }; BASS_TEARDOWN_HOOKS+=(h)
+    bass_run_record 4243 APPID=1 && bass_game_teardown 4243; [ ! -e "$1/4243" ]' _ "$RUN"
+  [ "$status" -eq 0 ]
+  [ ! -e "$RUN/4243" ] && [ ! -e "$RUN/4243.down" ]
+}
+
+@test "the game runs in bass-game.slice through a scope (probe first), recorded as SCOPE" {
+  SteamAppId=730 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "systemd-run --user --scope --quiet --slice=bass-game.slice -- true"
+  grep -Eq '^systemd-run --user --scope --quiet --slice=bass-game.slice --unit=bass-game-730-[0-9]+ -- fakegame -x$' "$BASS_TEST_LOG"
+  assert_called "fakegame -x"
+  [ "$(grep -n -E '^systemd-run .*-- true$' "$BASS_TEST_LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n -E '^systemd-run .*--unit=bass-game-730-' "$BASS_TEST_LOG" | head -1 | cut -d: -f1)" ]
+  grep -Eqx 'SCOPE=bass-game-730-[0-9]+\.scope' "$BASS_ROOT/record-during"
+  # the game's exit code still comes through the scope
+  SteamAppId=730 FAKEGAME_RC=5 run "$GAME" fakegame
+  [ "$status" -eq 5 ]
+}
+
+@test "PRIORITY=0 runs the game plainly" {
+  "$BASS" game set 730 priority=0
+  SteamAppId=730 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  ! grep -q -- '--scope' "$BASS_TEST_LOG" || false
+  ! grep -q '^SCOPE=' "$BASS_ROOT/record-during" || false
+}
+
+@test "a failing scope probe starts the game plainly with a note" {
+  echo '1 *--scope*true' >"$FX/systemd-run.rc"
+  SteamAppId=730 FAKEGAME_RC=4 run "$GAME" fakegame -x
+  [ "$status" -eq 4 ]
+  assert_called "fakegame -x"
+  [[ "$output" == *"bass-game: could not start the game in its priority group; starting without it"* ]]
+  ! grep -q -- '--unit=bass-game-730' "$BASS_TEST_LOG" || false
+  ! grep -q '^SCOPE=' "$BASS_ROOT/record-during" || false
+}
+
+@test "slices ship with CPUWeight=1000, are in files.manifest, and nothing enables them" {
+  local s d="$BASS_REPO_DIR/packages/bass-settings"
+  for s in bass.slice bass-game.slice; do
+    grep -qx 'CPUWeight=1000' "$d/systemd-user/$s"
+    grep -qx '\[Slice\]' "$d/systemd-user/$s"
+    ! grep -q 'Install\|WantedBy' "$d/systemd-user/$s" || false
+    grep -qx "systemd-user/$s /usr/lib/systemd/user/$s 644" "$d/files.manifest"
+    ! grep -q "$s" "$d/systemd/81-bass-settings-user.preset" || false
+    ! grep -q "$s" "$d/bass-settings.install" || false
+  done
+}
+
+# ntsync_tree <pid>: a fake game tree 100 -> 101 -> 102 under BASS_ROOT/proc
+ntsync_tree() {
+  local p
+  for p in 100 101 102; do mkdir -p "$BASS_ROOT/proc/$p/fd"; done
+  echo '100 (bass-game) S 1 100' >"$BASS_ROOT/proc/100/stat"
+  echo '101 (wine) S 100 100' >"$BASS_ROOT/proc/101/stat"
+  echo '102 (game.exe) S 101 100' >"$BASS_ROOT/proc/102/stat"
+  mkdir -p "$RUN"
+  echo APPID=730 >"$RUN/100"
+}
+
+@test "ntsync helper: a process in the tree with /dev/ntsync open -> in use" {
+  ntsync_tree
+  ln -s /dev/null "$BASS_ROOT/proc/101/fd/3"
+  ln -s /dev/ntsync "$BASS_ROOT/proc/102/fd/7"
+  run "$GAME" --helper ntsync 100 0
+  [ "$status" -eq 0 ]
+  local f="$BASS_ROOT/home/tester/.local/state/bass/games/730.last"
+  [ "$(sed -n 1p "$f")" = "NTSYNC=in use" ]
+  [[ "$(sed -n 2p "$f")" =~ ^DATE=[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+  [ "$(wc -l <"$f")" -eq 2 ]
+  # run again (an idempotent helper): same file
+  run "$GAME" --helper ntsync 100 0
+  [ "$(grep -c '^NTSYNC=' "$f")" -eq 1 ]
+  run "$BASS" game show 730
+  [[ "$output" == *"ntsync_last"*"in use"* ]]
+}
+
+@test "ntsync helper: no /dev/ntsync fd -> not in use" {
+  ntsync_tree
+  ln -s /dev/null "$BASS_ROOT/proc/101/fd/3"
+  ln -s /dev/ntsync-not "$BASS_ROOT/proc/102/fd/4"
+  run "$GAME" --helper ntsync 100 0
+  [ "$status" -eq 0 ]
+  grep -qx 'NTSYNC=not in use' "$BASS_ROOT/home/tester/.local/state/bass/games/730.last"
+}
+
+@test "ntsync helper: no game tree or no app id writes nothing" {
+  ntsync_tree
+  rm -rf "$BASS_ROOT/proc/101" "$BASS_ROOT/proc/102"
+  run "$GAME" --helper ntsync 100 0
+  [ "$status" -eq 0 ]
+  [ ! -e "$BASS_ROOT/home/tester/.local/state/bass/games/730.last" ]
+  ntsync_tree
+  echo APPID=0 >"$RUN/100"
+  ln -s /dev/ntsync "$BASS_ROOT/proc/102/fd/7"
+  run "$GAME" --helper ntsync 100 0
+  [ -z "$(ls -A "$BASS_ROOT/home/tester/.local/state/bass/games" 2>/dev/null)" ]
+}
+
+@test "bass-game starts the ntsync helper 30 s after the game starts" {
+  SteamAppId=730 run "$GAME" fakegame
+  assert_called "systemd-run --user --quiet --collect --unit=bass-game-helper-$(grep -o 'bass-game-helper-[0-9]*-ntsync' "$BASS_TEST_LOG" | head -1 | sed 's/bass-game-helper-\([0-9]*\)-ntsync/\1/')-ntsync -- /usr/bin/bass-game --helper ntsync $(grep -o 'bass-game-helper-[0-9]*-ntsync' "$BASS_TEST_LOG" | head -1 | sed 's/bass-game-helper-\([0-9]*\)-ntsync/\1/') 30"
+}
+
 @test "bass-game: a Boost game also tears down at exit, then Boost goes off" {
   use_test_hook
   SteamAppId=570 run "$GAME" fakegame
