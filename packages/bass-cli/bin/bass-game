@@ -27,18 +27,33 @@ BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
 # Per-game Bass Boost bookkeeping (see the end of this file):
 #   $XDG_RUNTIME_DIR/bass/game-boost/<pid>  one marker per running game that wants Boost
 #   $XDG_RUNTIME_DIR/bass/game-boost.owned  Boost was turned on by a game (not by hand)
+#   $XDG_RUNTIME_DIR/bass/game-fastest/<pid>  same, for Fastest mode's tearing switch
 _gb_dir() { bass_path "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bass/game-boost"; }
+_gf_dir() { bass_path "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bass/game-fastest"; }
+# Fastest mode changed the desktop, so something has to change it back.
+_gf_changed() { [[ -f "$(bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/fastest-tearing-prev")" ]]; }
 
-# _gb_release <pid>: drop that game's marker (and markers of games that are
-# gone); when no game wants Boost any more and a game turned it on, turn it off.
-_gb_release() {
-  local d m
-  d="$(_gb_dir)"
-  rm -f "$d/$1"
-  for m in "$d"/*; do
+# _g_drop <dir> <pid>: drop that game's marker and those of games that are gone.
+_g_drop() {
+  local m
+  rm -f "$1/$2"
+  for m in "$1"/*; do
     [[ -e "$m" ]] || continue
     kill -0 "${m##*/}" 2>/dev/null || rm -f "$m"
   done
+}
+
+# _gb_release <pid>: drop that game's markers; when no game wants Boost any more
+# and a game turned it on, turn it off; the same for Fastest mode's switch.
+_gb_release() {
+  local d f
+  d="$(_gb_dir)"
+  f="$(_gf_dir)"
+  _g_drop "$d" "$1"
+  _g_drop "$f" "$1"
+  if [[ -z "$(ls -A "$f" 2>/dev/null)" ]] && _gf_changed; then
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 10 bass fastest off >/dev/null 2>&1
+  fi
   if [[ -z "$(ls -A "$d" 2>/dev/null)" && -f "$d.owned" ]]; then
     rm -f "$d.owned"
     BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost off >/dev/null 2>&1
@@ -122,6 +137,28 @@ done <<<"$gs_lines"
 
 # NVAPI: Proton's NVIDIA layer, needed for DLSS and Reflex (not an injection).
 export PROTON_ENABLE_NVAPI=1
+
+# Fastest mode (shooters by default; FASTEST in the profile): lowest input lag.
+#  - the screen's highest refresh rate and tearing allowed (lib/fastest.sh),
+#    before the FPS cap below reads the refresh rate
+#  - V-Sync off and at most one queued frame, through the settings DXVK
+#    (D3D8-11) and VKD3D-Proton (D3D12) read from the environment. Nothing is
+#    injected. Values the launch option already sets win.
+#  - no frame generation: its frames look smooth but add lag
+# The marker comes first, so another game that ends right now cannot undo it.
+if bass_game_fastest "${appid:-0}"; then
+  if [[ "$G_FRAMEGEN" == 1 ]]; then
+    echo "bass-game: Fastest mode is on for this game, so frame generation stays off" >&2
+    G_FRAMEGEN=0
+  fi
+  if mkdir -p "$(_gf_dir)" && : >"$(_gf_dir)/$$"; then
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 10 bass fastest on </dev/null >/dev/null 2>&1 3>&- ||
+      echo "bass-game: could not set up the screen for Fastest mode; starting the game anyway" >&2
+    _gf_changed || rm -f "$(_gf_dir)/$$"
+  fi
+  DXVK_CONFIG="dxgi.syncInterval = 0; d3d9.presentInterval = 0; dxgi.maxFrameLatency = 1; d3d9.maxFrameLatency = 1${DXVK_CONFIG:+; $DXVK_CONFIG}"
+  export DXVK_CONFIG VKD3D_SWAPCHAIN_PRESENT_MODE="${VKD3D_SWAPCHAIN_PRESENT_MODE:-IMMEDIATE}"
+fi
 
 # Frame generation (lsfg-vk): only for a game whose profile turns it on.
 if [[ "$G_FRAMEGEN" == 1 ]]; then
@@ -241,7 +278,10 @@ bass_sound_play bass-game-start
 # Boost wanted by this game? Not if it is off in the profile, or if Boost was
 # turned on by hand (then it stays as the owner left it).
 d="$(_gb_dir)"
-if [[ "$G_BOOST" != 1 ]] || { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; then
+want_boost=1
+if [[ "$G_BOOST" != 1 ]] || { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; then want_boost=0; fi
+# Nothing to switch back when the game ends: no need to stay around.
+if ((!want_boost)) && [[ ! -e "$(_gf_dir)/$$" ]]; then
   exec "${cmd[@]}"
 fi
 
@@ -249,9 +289,11 @@ fi
 # a marker; the last one to exit turns Boost off (two Boost games at once do
 # not switch it off under each other). A watcher outside Steam's process tree
 # does the same if this wrapper is killed. Boost also resets at reboot.
-mkdir -p "$d"
-: >"$d/$$"
-if ! bass_boost_is_on; then
+if ((want_boost)); then
+  mkdir -p "$d"
+  : >"$d/$$"
+fi
+if ((want_boost)) && ! bass_boost_is_on; then
   if BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost on >/dev/null 2>&1; then
     : >"$d.owned"
   else

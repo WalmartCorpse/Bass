@@ -17,6 +17,12 @@
 #   BOOST       0|1   Bass Boost while the game runs (back off when it exits,
 #                     unless Boost was already on before). Default 1 (1.3):
 #                     every game that starts through Bass gets Boost
+#   FASTEST     auto | 0 | 1  Fastest mode: lowest input lag. Highest refresh
+#               rate, tearing allowed (lib/fastest.sh), no V-Sync and at most
+#               one queued frame (DXVK / VKD3D-Proton settings), no frame
+#               generation. Default auto: on for the games in
+#               /usr/share/bass/games/shooters.list, unless the profile turns
+#               frame generation on
 #   SURROUND    0|1   the Bass 7.1 (hear-better's virtual surround). Default 1
 #   SOUND       auto | competitive | full. Default auto: competitive tuning
 #               (footsteps and callouts clearer) for a game on the competitive
@@ -37,7 +43,7 @@
 # for a game whose profile turns them on; bass-game sets DISABLE_LSFGVK=1
 # otherwise. Nothing here touches game files or memory.
 
-BASS_GAME_KEYS=(NAME ARGS ULTRAWIDE MANGOHUD BOOST SURROUND SOUND FRAMEGEN FRAMEGEN_MULT DLSS FPS_CAP PROTON)
+BASS_GAME_KEYS=(NAME ARGS ULTRAWIDE MANGOHUD BOOST FASTEST SURROUND SOUND FRAMEGEN FRAMEGEN_MULT DLSS FPS_CAP PROTON)
 
 _game_dir() { bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/bass/games"; }
 _game_sysdir() { bass_path /usr/share/bass/games; }
@@ -99,7 +105,7 @@ bass_game_migrate() {
 # shellcheck disable=SC2034  # G_* are read by bin/bass-game and _game_show
 bass_game_load() {
   local f k v line
-  G_NAME="" G_ARGS="" G_ULTRAWIDE=off G_MANGOHUD=0 G_BOOST=1 G_SURROUND=1 G_SOUND=auto
+  G_NAME="" G_ARGS="" G_ULTRAWIDE=off G_MANGOHUD=0 G_BOOST=1 G_FASTEST=auto G_SURROUND=1 G_SOUND=auto
   G_FRAMEGEN=0 G_FRAMEGEN_MULT=2 G_DLSS=0 G_FPS_CAP=off G_PROTON=""
   f="$(_game_profile_file "$1")"
   [[ -n "$f" ]] || return 0
@@ -119,6 +125,7 @@ _game_check() {
     ARGS) [[ ${#2} -le 300 && "$2" =~ ^[A-Za-z0-9\ _.,:=+/-]*$ ]] ;;
     ULTRAWIDE) [[ "$2" =~ ^(off|center|stretch|native)$ ]] ;;
     MANGOHUD | BOOST | SURROUND | FRAMEGEN | DLSS) [[ "$2" =~ ^[01]$ ]] ;;
+    FASTEST) [[ "$2" =~ ^(auto|0|1)$ ]] ;;
     SOUND) [[ "$2" =~ ^(auto|competitive|full)$ ]] ;;
     FRAMEGEN_MULT) [[ "$2" =~ ^[234]$ ]] ;;
     FPS_CAP) [[ "$2" =~ ^(off|auto)$ ]] || { [[ "$2" =~ ^[1-9][0-9]{1,3}$ ]] && (($2 >= 30 && $2 <= 1000)); } ;;
@@ -148,10 +155,26 @@ _game_is_tool() {
 
 # bass_game_is_competitive <appid>: 0 if the appid is on Bass's competitive
 # list (one appid per line, "# name" comments).
-bass_game_is_competitive() {
+bass_game_is_competitive() { _game_in_list "$1" competitive.list; }
+
+# bass_game_is_shooter <appid>: 0 if on Bass's shooters list (FASTEST=auto).
+bass_game_is_shooter() { _game_in_list "$1" shooters.list; }
+
+# bass_game_fastest <appid>: 0 if Fastest mode is on for the loaded profile
+# (call bass_game_load first). Frame generation adds lag, so a profile that
+# turns it on keeps auto off; FASTEST=1 wins over it.
+bass_game_fastest() {
+  case "$G_FASTEST" in
+    1) return 0 ;;
+    0) return 1 ;;
+    *) [[ "$G_FRAMEGEN" != 1 ]] && bass_game_is_shooter "$1" ;;
+  esac
+}
+
+_game_in_list() {
   local f id rest
   _game_valid_id "$1" || return 1
-  f="$(_game_sysdir)/competitive.list"
+  f="$(_game_sysdir)/$2"
   [[ -f "$f" ]] || return 1
   while read -r id rest || [[ -n "$id" ]]; do
     [[ "$id" == "$1" ]] && return 0
@@ -262,6 +285,8 @@ _game_show() {
     # competitive: on Bass's competitive list (what SOUND=auto follows; the
     # game-start window never offers frame generation for such a game)
     if bass_game_is_competitive "$id"; then out+=',"competitive":true'; else out+=',"competitive":false'; fi
+    # shooter: on Bass's shooters list (what FASTEST=auto follows)
+    if bass_game_is_shooter "$id"; then out+=',"shooter":true'; else out+=',"shooter":false'; fi
     printf '{"appid":"%s",%s}\n' "$id" "$out"
   else
     echo "Game $id ${G_NAME:+($G_NAME)}"
@@ -501,7 +526,7 @@ bass_game_main() {
       cat >&2 <<'USAGE'
 Usage: bass game list [--json]
        bass game show <appid> [--json]
-       bass game set <appid> key=value ...   (args ultrawide mangohud boost surround sound framegen framegen_mult dlss fps_cap proton)
+       bass game set <appid> key=value ...   (args ultrawide mangohud boost fastest surround sound framegen framegen_mult dlss fps_cap proton)
        bass game reset <appid>
        bass game add|remove <appid>          (the Steam launch option; Steam must be closed)
        bass game add --all                   (every installed game not yet through Bass; Steam must be closed)

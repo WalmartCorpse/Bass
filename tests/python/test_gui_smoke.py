@@ -550,3 +550,24 @@ def test_sidebar_rows_line_up_without_a_theme_icon(qapp):
         ic = w.nav.item(i).icon()
         assert not ic.isNull(), w.nav.item(i).text()
         assert ic.actualSize(QSize(22, 22)) == QSize(22, 22)
+
+
+def test_games_page_fastest_mode(qapp):
+    from bass_cc.pages.games import GamesPage
+
+    class Shooters(FakeClient):
+        def game(self, appid):
+            return GameProfile(appid, shooter=appid == "1422450", fastest="auto" if appid == "1422450" else "1")
+    _w, page = _page(qapp, Shooters(), GamesPage)
+    _wait(qapp, lambda: page.list.count() == 2)
+    seen = {}
+    for row in (0, 1):
+        page.list.setCurrentRow(row)
+        _wait(qapp, lambda: page.save_btn.isEnabled())
+        seen[page.current] = (page.fastest.itemText(0), page.values()["fastest"])
+    text, value = seen.pop("1422450")
+    assert "shooter" in text and value == "auto"
+    (text, value), = seen.values()
+    assert "off" in text and value == "1"
+    page._reset_form()
+    assert page.values()["fastest"] == "auto"

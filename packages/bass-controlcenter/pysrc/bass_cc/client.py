@@ -145,7 +145,7 @@ class CleanReport:
 
 STARTUP_APPS = ("steam", "vesktop", "easyeffects", "goxlr")
 
-GAME_KEYS = ("args", "ultrawide", "mangohud", "boost", "surround", "sound", "framegen", "framegen_mult", "dlss",
+GAME_KEYS = ("args", "ultrawide", "mangohud", "boost", "fastest", "surround", "sound", "framegen", "framegen_mult", "dlss",
              "fps_cap", "proton")
 
 
@@ -173,6 +173,8 @@ class GameProfile:
     surround: bool = True     # the Bass 7.1 (SURROUND=1)
     sound: str = "auto"       # auto | competitive | full
     competitive: bool = False  # on Bass's competitive list (what auto follows)
+    fastest: str = "auto"     # auto | 1 | 0 (Fastest mode: lowest input lag)
+    shooter: bool = False     # on Bass's shooters list (what fastest=auto follows)
 
 
 @dataclass
@@ -436,7 +438,8 @@ class BassClient:
                            on("mangohud"), on("boost"), on("framegen"), int(d.get("framegen_mult") or 2),
                            on("dlss"), str(d.get("proton", "")), fps_cap=str(d.get("fps_cap") or "off"),
                            surround=str(d.get("surround", "1")) != "0", sound=str(d.get("sound") or "auto"),
-                           competitive=d.get("competitive") is True)
+                           competitive=d.get("competitive") is True,
+                           fastest=str(d.get("fastest") or "auto"), shooter=d.get("shooter") is True)
 
     def set_game(self, appid: str, **values) -> None:
         if not str(appid).isdigit():

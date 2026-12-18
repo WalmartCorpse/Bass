@@ -66,4 +66,5 @@ initcpio/install/bass-report /usr/lib/initcpio/install/bass-report 644
 initcpio/bass-report.conf /usr/share/bass/initcpio/bass-report.conf 644
 mkinitcpio/90-bass-report.conf /etc/mkinitcpio.conf.d/90-bass-report.conf 644
 games/competitive.list /usr/share/bass/games/competitive.list 644
+games/shooters.list /usr/share/bass/games/shooters.list 644
 kwin/kwinrulesrc /etc/xdg/kwinrulesrc 644

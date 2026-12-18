@@ -337,3 +337,12 @@ def test_game_add_all_errors_say_what_happened():
         with pytest.raises(BassError) as e:
             BassClient.parse_game_add_all(rc, "")
         assert not isinstance(e.value, (SteamOpen, SteamNotSetUp))
+
+
+def test_fastest_mode_in_profiles():
+    run = fake({("bass", "game", "show", "730", "--json"): (0, J({"appid": "730", "fastest": "0", "shooter": True}))})
+    c = BassClient(run)
+    p = c.game("730")
+    assert p.fastest == "0" and p.shooter is True
+    c.set_game("730", fastest="auto")
+    assert ["bass", "game", "set", "730", "fastest=auto"] in run.calls

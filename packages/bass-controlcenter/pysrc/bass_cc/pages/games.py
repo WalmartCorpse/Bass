@@ -19,6 +19,12 @@ AUTO_COMP = "Automatic (competitive: this game is on Bass's list)"
 AUTO_FULL = "Automatic (full sound)"
 
 
+# FASTEST: auto follows Bass's shooters list (item 0 says what it means here).
+FASTEST = [("Automatic", "auto"), ("On: lowest input lag, may show tearing", "1"), ("Off", "0")]
+FAST_SHOOTER = "Automatic (on: this game is a shooter on Bass's list)"
+FAST_OTHER = "Automatic (off for this game)"
+
+
 FPS_CAP = [("Off", "off"), ("Auto: refresh rate - 3 (smoothest with adaptive sync)", "auto"),
            ("60", "60"), ("120", "120"), ("141", "141"), ("165", "165")]
 
@@ -50,6 +56,9 @@ class GamesPage(Page):
             self.sound.addItem(label, v)
         self.surround.toggled.connect(self.sound.setEnabled)
         self.boost = QCheckBox("Bass Boost while this game runs")
+        self.fastest = QComboBox()
+        for label, v in FASTEST:
+            self.fastest.addItem(label, v)
         self.mangohud = QCheckBox("FPS overlay (MangoHud; Shift+F2 logs for the stutter report)")
         self.framegen = QCheckBox("Frame generation (needs Lossless Scaling; single-player only)")
         self.mult = QComboBox()
@@ -66,6 +75,7 @@ class GamesPage(Page):
         form.addRow(self.surround)
         form.addRow("Sound", self.sound)
         form.addRow(self.boost)
+        form.addRow("Fastest mode", self.fastest)
         form.addRow(self.mangohud)
         form.addRow(self.framegen)
         form.addRow("Frame multiplier", self.mult)
@@ -166,6 +176,8 @@ class GamesPage(Page):
         for box in (self.mangohud, self.framegen, self.dlss):
             box.setChecked(False)
         self.boost.setChecked(True)
+        self.fastest.setItemText(0, FASTEST[0][0])
+        self.fastest.setCurrentIndex(0)
         self.mult.setCurrentIndex(0)
         self.fps_cap.setCurrentIndex(0)
         self.proton.clear()
@@ -197,6 +209,8 @@ class GamesPage(Page):
             self.sound.setItemText(0, AUTO_COMP if p.competitive else AUTO_FULL)
             self.sound.setCurrentIndex(max(self.sound.findData(p.sound), 0))
             self.boost.setChecked(p.boost)
+            self.fastest.setItemText(0, FAST_SHOOTER if p.shooter and not p.framegen else FAST_OTHER)
+            self.fastest.setCurrentIndex(max(self.fastest.findData(p.fastest), 0))
             self.mangohud.setChecked(p.mangohud)
             self.framegen.setChecked(p.framegen)
             self.mult.setCurrentIndex(max(self.mult.findData(p.framegen_mult), 0))
@@ -215,7 +229,7 @@ class GamesPage(Page):
     def values(self) -> dict:
         return dict(args=self.args.text().strip(), ultrawide=self.ultrawide.currentData(),
                     surround=self.surround.isChecked(), sound=self.sound.currentData(),
-                    boost=self.boost.isChecked(), mangohud=self.mangohud.isChecked(),
+                    boost=self.boost.isChecked(), fastest=self.fastest.currentData(), mangohud=self.mangohud.isChecked(),
                     framegen=self.framegen.isChecked(), framegen_mult=self.mult.currentData(),
                     dlss=self.dlss.isChecked(), fps_cap=self.fps_cap.currentData(),
                     proton=self.proton.text().strip())

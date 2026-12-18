@@ -297,6 +297,7 @@ Do this once the backup drive arrives.
 ### D12. Ultrawide
 
 - [ ] **D12a. Screens at their best.** `bass display status`. Pass: the MSI says 2560x1080 @ 200 Hz, adaptive sync automatic, primary, and "All screens are at their best settings" (else `bass display best`, then check again).
+- [ ] **D12c. Fastest mode.** Start a Proton shooter through Bass with V-Sync on in its menu and MangoHud on: FPS goes above 200 (V-Sync is really off). Set the screen to 60 Hz first: it is at 200 Hz once the game runs. Switch "Allow tearing" off in System Settings > Display: `bass fastest status` says allowed while the game runs and off after it ends.
 - [ ] **D12b. Adaptive sync works.** Monitor menu: FreeSync on. In a game with MangoHud on and no FPS cap, FPS between 60 and 190 shows no tearing; the monitor's refresh counter (OSD info) follows the FPS.
 - [ ] **D12c. FPS cap.** Deadlock (FPS_CAP=auto) with MangoHud on: FPS stays at 197 or below and never tears.
 

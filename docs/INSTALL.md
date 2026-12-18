@@ -193,6 +193,12 @@ For the MSI MAG301CR2 (2560×1080, 200 Hz, FreeSync Premium 48–200 Hz).
 - **Use best screen settings** (or `bass display best`): native resolution at the highest refresh rate, adaptive sync on, ultrawide primary. A new install does this once at first login.
 - **FPS cap:** Control Center, Games, *FPS cap* (or `bass game set <id> fps_cap=auto`). *Auto* caps 3 FPS under the refresh rate (197 on 200 Hz). With adaptive sync that is the smoothest, lowest-lag setup: no tearing and no V-Sync delay. Deadlock has it on by default. It uses MangoHud's limiter, so the overlay stays hidden unless you turn it on.
 
+**Fastest mode (lowest input lag, for shooters):**
+- On by itself for the shooters on Bass's list (Counter-Strike 2, Deadlock, Marvel Rivals, Overwatch, THE FINALS, Team Fortress 2, Hunt, Rust and more). Any other game: Control Center, Games, *Fastest mode* (or `bass game set <id> fastest=1`; `fastest=0` turns it off).
+- When the game starts: highest refresh rate, tearing allowed, V-Sync forced off and at most one frame waiting in the queue (Windows games through Proton). Frame generation stays off. A tearing switch you had turned off goes back off when the last game ends.
+- You may see a tear line now and then above 200 FPS. Prefer none? Keep Fastest mode and set the FPS cap to *Auto*.
+- The game has to start through Bass and run in **Fullscreen**. *Ultrawide* settings other than Off add a little lag. Games that run natively on Linux (Counter-Strike 2, Team Fortress 2) need V-Sync switched off in their own menu.
+
 **In each game:**
 - Display mode **Fullscreen** or **Borderless**, resolution **2560×1080**.
 - **V-Sync off** in the game (adaptive sync plus the Bass FPS cap do its job without the lag). Turn **NVIDIA Reflex On** where offered.
