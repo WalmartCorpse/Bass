@@ -33,11 +33,27 @@
 #               that keeps games inside the VRR range, no V-Sync lag, no tearing
 #   PROTON      Steam compatibility tool name (applied by `bass game add` and
 #               `bass game proton`, while Steam is closed)
+#   SCHED       auto | on | off   game scheduler (auto = on)
+#   GPU_LOCK    auto | on | off   GPU clock lock (auto = on for a game on the
+#   TEARING     auto | on | off   tearing rule     competitive list, else off)
+#   NTSYNC      0|1   Wine's NTSync for the game. Default 1
+#   PRIORITY    0|1   game priority while it runs. Default 1
+# Bass writes two more keys itself, to ~/.local/state/bass/games/<appid>.auto
+# and never to the profile (a profile file would close the game-start window,
+# which opens only for a game without one): PROTON_RUN (the Proton tool that
+# worked, a tool directory name) and WINCLASS (the game's window class).
+# `bass game set <id> proton_run=...` writes there too. `bass game reset`
+# removes PROTON_RUN and keeps WINCLASS. NTSync's last result is in
+# ~/.local/state/bass/games/<appid>.last, one KEY=value per line:
+#   NTSYNC=in use|not in use
+#   DATE=YYYY-MM-DD
 # Ban safety: FRAMEGEN and DLSS hook into the game, so they are only ever on
 # for a game whose profile turns them on; bass-game sets DISABLE_LSFGVK=1
 # otherwise. Nothing here touches game files or memory.
 
-BASS_GAME_KEYS=(NAME ARGS ULTRAWIDE MANGOHUD BOOST SURROUND SOUND FRAMEGEN FRAMEGEN_MULT DLSS FPS_CAP PROTON)
+BASS_GAME_KEYS=(NAME ARGS ULTRAWIDE MANGOHUD BOOST SURROUND SOUND FRAMEGEN FRAMEGEN_MULT DLSS FPS_CAP PROTON
+  SCHED GPU_LOCK TEARING NTSYNC PRIORITY)
+BASS_GAME_AUTO_KEYS=(PROTON_RUN WINCLASS)
 
 _game_dir() { bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/bass/games"; }
 _game_sysdir() { bass_path /usr/share/bass/games; }
@@ -62,6 +78,12 @@ _game_libraries() {
     [[ "$p" == "$root" || ! -d "$(bass_path "$p")/steamapps" ]] || printf '%s\n' "$(bass_path "$p")/steamapps"
   done
 }
+
+_game_statedir() { bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/games"; }
+_game_autofile() { printf '%s/%s.auto\n' "$(_game_statedir)" "$1"; }
+
+# _game_lastfile <appid>: where a game run leaves its NTSync result.
+_game_lastfile() { printf '%s/%s.last\n' "$(_game_statedir)" "$1"; }
 
 _game_valid_id() { [[ "$1" =~ ^[0-9]{1,10}$ ]]; }
 
@@ -101,15 +123,99 @@ bass_game_load() {
   local f k v line
   G_NAME="" G_ARGS="" G_ULTRAWIDE=off G_MANGOHUD=0 G_BOOST=1 G_SURROUND=1 G_SOUND=auto
   G_FRAMEGEN=0 G_FRAMEGEN_MULT=2 G_DLSS=0 G_FPS_CAP=off G_PROTON=""
+  G_SCHED=auto G_GPU_LOCK=auto G_TEARING=auto G_NTSYNC=1 G_PRIORITY=1
+  G_PROTON_RUN="" G_WINCLASS=""
   f="$(_game_profile_file "$1")"
-  [[ -n "$f" ]] || return 0
+  if [[ -n "$f" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" =~ ^([A-Z_]+)=(.*)$ ]] || continue
+      k="${BASH_REMATCH[1]}"
+      v="${BASH_REMATCH[2]}"
+      _game_is_auto_key "$k" && continue
+      _game_check "$k" "$v" 2>/dev/null || continue
+      printf -v "G_$k" '%s' "$v"
+    done <"$f"
+  fi
+  # Bass's own keys, after the profile (never in it)
+  f="$(_game_autofile "$1")"
+  [[ -f "$f" ]] || return 0
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ ^([A-Z_]+)=(.*)$ ]] || continue
     k="${BASH_REMATCH[1]}"
     v="${BASH_REMATCH[2]}"
+    _game_is_auto_key "$k" || continue
     _game_check "$k" "$v" 2>/dev/null || continue
     printf -v "G_$k" '%s' "$v"
   done <"$f"
+}
+
+_game_bool() { if [[ "$1" == 1 ]]; then echo true; else echo false; fi; }
+
+_game_is_auto_key() {
+  local k
+  for k in "${BASS_GAME_AUTO_KEYS[@]}"; do
+    [[ "$k" == "$1" ]] && return 0
+  done
+  return 1
+}
+
+# bass_game_auto_set <appid> <KEY> <value>: write one of Bass's own keys
+# (PROTON_RUN, WINCLASS) to the .auto file, atomically. An empty value removes
+# the key; the file goes when it is empty.
+bass_game_auto_set() {
+  local id="$1" key="$2" val="$3" f tmp k line v
+  local -A cur=()
+  _game_valid_id "$id" || return 2
+  _game_is_auto_key "$key" || { echo "bass game: not a Bass-written key: $key" >&2; return 2; }
+  [[ -z "$val" ]] || _game_check "$key" "$val" || return 2
+  f="$(_game_autofile "$id")"
+  if [[ -f "$f" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" =~ ^([A-Z_]+)=(.*)$ ]] || continue
+      k="${BASH_REMATCH[1]}"
+      v="${BASH_REMATCH[2]}"
+      _game_is_auto_key "$k" || continue
+      _game_check "$k" "$v" 2>/dev/null || continue
+      cur[$k]="$v"
+    done <"$f"
+  fi
+  if [[ -n "$val" ]]; then cur[$key]="$val"; else unset "cur[$key]"; fi
+  if ((${#cur[@]} == 0)); then
+    rm -f "$f"
+    return 0
+  fi
+  mkdir -p "${f%/*}" || return 1
+  tmp="$f.tmp.$$"
+  {
+    for k in "${BASS_GAME_AUTO_KEYS[@]}"; do
+      v="${cur[$k]:-}"
+      [[ -z "$v" ]] || printf '%s=%s\n' "$k" "$v"
+    done
+  } >"$tmp" || { rm -f "$tmp"; return 1; }
+  mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
+}
+
+# bass_game_resolve <appid>: after bass_game_load, set GE_SCHED, GE_GPU_LOCK
+# and GE_TEARING to 1|0. on = 1, off = 0. auto: the scheduler is on; GPU lock
+# and tearing are on only for a game on the competitive list.
+# shellcheck disable=SC2034  # GE_* are read by bin/bass-game and `bass boost`
+bass_game_resolve() {
+  local comp=0
+  bass_game_is_competitive "$1" && comp=1
+  case "$G_SCHED" in on | auto) GE_SCHED=1 ;; *) GE_SCHED=0 ;; esac
+  case "$G_GPU_LOCK" in on) GE_GPU_LOCK=1 ;; off) GE_GPU_LOCK=0 ;; *) GE_GPU_LOCK=$comp ;; esac
+  case "$G_TEARING" in on) GE_TEARING=1 ;; off) GE_TEARING=0 ;; *) GE_TEARING=$comp ;; esac
+}
+
+# _game_ntsync_last <appid>: "in use" | "not in use" | "" from the .last file.
+_game_ntsync_last() {
+  local f line v=""
+  f="$(_game_lastfile "$1")"
+  [[ -f "$f" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^NTSYNC=(in\ use|not\ in\ use)$ ]] && v="${BASH_REMATCH[1]}"
+  done <"$f"
+  printf '%s\n' "$v"
 }
 
 # _game_check <KEY> <value>: 0 if allowed.
@@ -122,7 +228,10 @@ _game_check() {
     SOUND) [[ "$2" =~ ^(auto|competitive|full)$ ]] ;;
     FRAMEGEN_MULT) [[ "$2" =~ ^[234]$ ]] ;;
     FPS_CAP) [[ "$2" =~ ^(off|auto)$ ]] || { [[ "$2" =~ ^[1-9][0-9]{1,3}$ ]] && (($2 >= 30 && $2 <= 1000)); } ;;
-    PROTON) [[ -z "$2" || "$2" =~ ^[A-Za-z0-9._\ +-]{1,64}$ ]] ;;
+    PROTON | PROTON_RUN) [[ -z "$2" || "$2" =~ ^[A-Za-z0-9._\ +-]{1,64}$ ]] ;;
+    SCHED | GPU_LOCK | TEARING) [[ "$2" =~ ^(auto|on|off)$ ]] ;;
+    NTSYNC | PRIORITY) [[ "$2" =~ ^[01]$ ]] ;;
+    WINCLASS) [[ "$2" =~ ^[A-Za-z0-9._-]{1,128}$ ]] ;;
     *) return 1 ;;
   esac || { echo "bass game: bad value for $1: $2" >&2; return 1; }
 }
@@ -255,10 +364,13 @@ _game_show() {
   bass_game_load "$id"
   [[ -n "$G_NAME" ]] || G_NAME="$(_game_name "$id")"
   if ((json)); then
-    for k in "${BASS_GAME_KEYS[@]}"; do
+    for k in "${BASS_GAME_KEYS[@]}" "${BASS_GAME_AUTO_KEYS[@]}"; do
       v="G_$k"
       out+="${out:+,}\"${k,,}\":$(jq -Rn --arg v "${!v}" '$v')"
     done
+    bass_game_resolve "$id"
+    out+=",\"ntsync_last\":$(jq -Rn --arg v "$(_game_ntsync_last "$id")" '$v')"
+    out+=",\"effective\":{\"sched\":$(_game_bool "$GE_SCHED"),\"gpu_lock\":$(_game_bool "$GE_GPU_LOCK"),\"tearing\":$(_game_bool "$GE_TEARING")}"
     # competitive: on Bass's competitive list (what SOUND=auto follows; the
     # game-start window never offers frame generation for such a game)
     if bass_game_is_competitive "$id"; then out+=',"competitive":true'; else out+=',"competitive":false'; fi
@@ -273,7 +385,8 @@ _game_show() {
 }
 
 _game_set() {
-  local id="$1" kv k v f tmp line
+  local id="$1" kv k v f tmp line oldproton proton_run_given=0 profile_given=0
+  local -a autos=()
   shift
   _game_valid_id "$id" || { echo "bass game: bad app id: $id" >&2; return 2; }
   (($#)) || { echo "Usage: bass game set <appid> key=value ..." >&2; return 2; }
@@ -282,26 +395,48 @@ _game_set() {
     k="${kv%%=*}"
     k="${k^^}"
     v="${kv#*=}"
+    if _game_is_auto_key "$k"; then
+      # an empty value would remove the key; `set` only sets
+      [[ -n "$v" ]] || { echo "bass game: bad value for $k: (empty)" >&2; return 2; }
+    fi
     _game_check "$k" "$v" || return 2
   done
   bass_game_load "$id"
   [[ -n "$G_NAME" ]] || G_NAME="$(_game_name "$id")"
+  oldproton="$G_PROTON"
   for kv in "$@"; do
     k="${kv%%=*}"
     k="${k^^}"
-    printf -v "G_$k" '%s' "${kv#*=}"
+    v="${kv#*=}"
+    if _game_is_auto_key "$k"; then
+      autos+=("$k=$v")
+      [[ "$k" != PROTON_RUN ]] || proton_run_given=1
+    else
+      profile_given=1
+      printf -v "G_$k" '%s' "$v"
+    fi
   done
-  f="$(_game_dir)/$id.conf"
-  mkdir -p "${f%/*}" || bass_die 1 "cannot create ${f%/*}"
-  tmp="$f.tmp.$$"
-  {
-    echo "# Bass game profile (bass game set $id key=value; bass game reset $id)"
-    for k in "${BASS_GAME_KEYS[@]}"; do
-      line="G_$k"
-      printf '%s=%s\n' "$k" "${!line}"
-    done
-  } >"$tmp" || bass_die 1 "could not write $f"
-  mv -f "$tmp" "$f" || bass_die 1 "could not write $f"
+  # a new PROTON makes the old PROTON_RUN stale (it was picked for the old one)
+  if ((profile_given && !proton_run_given)) && [[ "$G_PROTON" != "$oldproton" ]]; then
+    autos+=("PROTON_RUN=")
+  fi
+  for kv in "${autos[@]}"; do
+    bass_game_auto_set "$id" "${kv%%=*}" "${kv#*=}" || bass_die 1 "could not write Bass's state for game $id"
+    printf -v "G_${kv%%=*}" '%s' "${kv#*=}"
+  done
+  if ((profile_given)); then
+    f="$(_game_dir)/$id.conf"
+    mkdir -p "${f%/*}" || bass_die 1 "cannot create ${f%/*}"
+    tmp="$f.tmp.$$"
+    {
+      echo "# Bass game profile (bass game set $id key=value; bass game reset $id)"
+      for k in "${BASS_GAME_KEYS[@]}"; do
+        line="G_$k"
+        printf '%s=%s\n' "$k" "${!line}"
+      done
+    } >"$tmp" || bass_die 1 "could not write $f"
+    mv -f "$tmp" "$f" || bass_die 1 "could not write $f"
+  fi
   if [[ "$G_FRAMEGEN" == 1 || "$G_DLSS" == 1 ]]; then
     echo "Note: frame generation and the DLSS override hook into the game. Use them only in games without online anti-cheat." >&2
   fi
@@ -312,6 +447,9 @@ _game_reset() {
   local id="$1"
   _game_valid_id "$id" || { echo "bass game: bad app id: $id" >&2; return 2; }
   rm -f "$(_game_dir)/$id.conf"
+  # Bass's own PROTON_RUN goes with the profile; WINCLASS is kept (it is a fact
+  # about the game, not a choice)
+  bass_game_auto_set "$id" PROTON_RUN "" || true
   echo "Game $id: back to the Bass defaults."
 }
 
@@ -501,7 +639,8 @@ bass_game_main() {
       cat >&2 <<'USAGE'
 Usage: bass game list [--json]
        bass game show <appid> [--json]
-       bass game set <appid> key=value ...   (args ultrawide mangohud boost surround sound framegen framegen_mult dlss fps_cap proton)
+       bass game set <appid> key=value ...   (args ultrawide mangohud boost surround sound framegen framegen_mult dlss fps_cap proton
+                                           sched gpu_lock tearing ntsync priority proton_run winclass)
        bass game reset <appid>
        bass game add|remove <appid>          (the Steam launch option; Steam must be closed)
        bass game add --all                   (every installed game not yet through Bass; Steam must be closed)

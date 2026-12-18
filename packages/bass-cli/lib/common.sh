@@ -135,6 +135,19 @@ bass_conf_get() {
   return 0
 }
 
+# bass_conf_choice <KEY> <default> <allowed>...: the last value of KEY in
+# bass.conf that is one of the allowed ones; the default if there is none.
+bass_conf_choice() {
+  local key="$1" v a out="$2"
+  shift 2
+  while IFS= read -r v; do
+    for a in "$@"; do
+      [[ "$v" == "$a" ]] && { out="$v"; break; }
+    done
+  done < <(bass_conf_get "$key")
+  printf '%s\n' "$out"
+}
+
 # bass_conf_set <key> <value>: set KEY=value in bass.conf, replacing any
 # existing KEY lines and keeping all other lines.
 bass_conf_set() {

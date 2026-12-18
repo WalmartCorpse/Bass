@@ -146,7 +146,7 @@ class CleanReport:
 STARTUP_APPS = ("steam", "vesktop", "easyeffects", "goxlr")
 
 GAME_KEYS = ("args", "ultrawide", "mangohud", "boost", "surround", "sound", "framegen", "framegen_mult", "dlss",
-             "fps_cap", "proton")
+             "fps_cap", "proton", "sched", "gpu_lock", "tearing", "ntsync", "priority", "proton_run")
 
 
 @dataclass
@@ -173,6 +173,15 @@ class GameProfile:
     surround: bool = True     # the Bass 7.1 (SURROUND=1)
     sound: str = "auto"       # auto | competitive | full
     competitive: bool = False  # on Bass's competitive list (what auto follows)
+    sched: str = "auto"       # auto | on | off (1.4)
+    gpu_lock: str = "auto"
+    tearing: str = "auto"
+    ntsync: bool = True
+    priority: bool = True
+    proton_run: str = ""      # the Proton tool Bass found working (written by Bass)
+    winclass: str = ""        # the game's window class (written by Bass)
+    ntsync_last: str = ""     # "in use" | "not in use" | "" (last run)
+    effective: dict = field(default_factory=dict)  # what auto resolves to: sched, gpu_lock, tearing (bool)
 
 
 @dataclass
@@ -436,7 +445,12 @@ class BassClient:
                            on("mangohud"), on("boost"), on("framegen"), int(d.get("framegen_mult") or 2),
                            on("dlss"), str(d.get("proton", "")), fps_cap=str(d.get("fps_cap") or "off"),
                            surround=str(d.get("surround", "1")) != "0", sound=str(d.get("sound") or "auto"),
-                           competitive=d.get("competitive") is True)
+                           competitive=d.get("competitive") is True,
+                           sched=str(d.get("sched") or "auto"), gpu_lock=str(d.get("gpu_lock") or "auto"),
+                           tearing=str(d.get("tearing") or "auto"), ntsync=str(d.get("ntsync", "1")) != "0",
+                           priority=str(d.get("priority", "1")) != "0", proton_run=str(d.get("proton_run") or ""),
+                           winclass=str(d.get("winclass") or ""), ntsync_last=str(d.get("ntsync_last") or ""),
+                           effective=dict(d.get("effective") or {}))
 
     def set_game(self, appid: str, **values) -> None:
         if not str(appid).isdigit():

@@ -337,3 +337,30 @@ def test_game_add_all_errors_say_what_happened():
         with pytest.raises(BassError) as e:
             BassClient.parse_game_add_all(rc, "")
         assert not isinstance(e.value, (SteamOpen, SteamNotSetUp))
+
+
+def test_game_profile_reads_1_4_keys():
+    run = fake({("bass", "game", "show", "730", "--json"): (0, J({
+        "appid": "730", "name": "Counter-Strike 2", "sched": "auto", "gpu_lock": "off", "tearing": "on",
+        "ntsync": "0", "priority": "1", "proton_run": "GE-Proton11-18", "winclass": "cs2",
+        "ntsync_last": "in use", "effective": {"sched": True, "gpu_lock": False, "tearing": True}}))})
+    p = BassClient(run).game("730")
+    assert (p.sched, p.gpu_lock, p.tearing) == ("auto", "off", "on")
+    assert p.ntsync is False and p.priority is True
+    assert (p.proton_run, p.winclass, p.ntsync_last) == ("GE-Proton11-18", "cs2", "in use")
+    assert p.effective == {"sched": True, "gpu_lock": False, "tearing": True}
+
+
+def test_game_profile_1_4_defaults_when_keys_are_missing():
+    run = fake({("bass", "game", "show", "730", "--json"): (0, J({"appid": "730"}))})
+    p = BassClient(run).game("730")
+    assert (p.sched, p.gpu_lock, p.tearing) == ("auto", "auto", "auto")
+    assert p.ntsync is True and p.priority is True and p.effective == {}
+
+
+def test_set_game_accepts_1_4_keys():
+    run = fake({})
+    c = BassClient(run)
+    c.set_game("730", sched="off", gpu_lock="on", tearing="auto", ntsync=False, priority=True, proton_run="GE-Proton11-18")
+    assert ["bass", "game", "set", "730", "sched=off", "gpu_lock=on", "tearing=auto", "ntsync=0", "priority=1",
+            "proton_run=GE-Proton11-18"] in run.calls

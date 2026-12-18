@@ -978,3 +978,130 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   grep -q '^bass-game-start\.' "$BASS_TEST_LOG"
   [ -z "$(ls "$XDG_RUNTIME_DIR" | grep '^bass-game-start' || true)" ]
 }
+
+# ---- 1.4: per-game speed keys, Bass-written keys, bass.conf choices -----------
+
+@test "1.4 profile keys default to auto/auto/auto/1/1" {
+  run "$BASS" game show 292030 --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.sched == "auto" and .gpu_lock == "auto" and .tearing == "auto" and .ntsync == "1" and .priority == "1"'
+  echo "$output" | jq -e '.proton_run == "" and .winclass == "" and .ntsync_last == ""'
+  echo "$output" | jq -e '.effective == {"sched":true,"gpu_lock":false,"tearing":false}'
+}
+
+@test "1.4 key values are checked" {
+  local long
+  long="$(printf 'x%.0s' $(seq 1 65))"
+  for kv in sched=yes gpu_lock=1 tearing=Auto ntsync=2 priority=on ntsync= winclass="a b" winclass= proton_run="$long"; do
+    run "$BASS" game set 570 "$kv"
+    [ "$status" -eq 2 ]
+  done
+  for kv in sched=on sched=off sched=auto gpu_lock=off tearing=on ntsync=0 priority=0 winclass=Overwatch.exe proton_run=GE-Proton11-18; do
+    run "$BASS" game set 570 "$kv"
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "auto follows the competitive list" {
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; source "$1/packages/bass-cli/lib/game.sh"
+    bass_game_load 730; bass_game_resolve 730; echo "$GE_SCHED $GE_GPU_LOCK $GE_TEARING"
+    bass_game_load 1245620; bass_game_resolve 1245620; echo "$GE_SCHED $GE_GPU_LOCK $GE_TEARING"' _ "$BASS_REPO_DIR"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "1 1 1" ]
+  [ "${lines[1]}" = "1 0 0" ]
+  "$BASS" game set 730 gpu_lock=off sched=on
+  "$BASS" game set 1245620 tearing=on
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; source "$1/packages/bass-cli/lib/game.sh"
+    bass_game_load 730; bass_game_resolve 730; echo "$GE_SCHED $GE_GPU_LOCK $GE_TEARING"
+    bass_game_load 1245620; bass_game_resolve 1245620; echo "$GE_SCHED $GE_GPU_LOCK $GE_TEARING"' _ "$BASS_REPO_DIR"
+  [ "${lines[0]}" = "1 0 1" ]
+  [ "${lines[1]}" = "1 0 1" ]
+}
+
+@test "show --json says what auto resolves to" {
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.effective == {"sched":true,"gpu_lock":true,"tearing":true}'
+  "$BASS" game set 730 gpu_lock=off
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.effective == {"sched":true,"gpu_lock":false,"tearing":true}'
+}
+
+@test "PROTON_RUN and WINCLASS go to the state file, not the profile" {
+  run "$BASS" game set 730 proton_run=GE-Proton11-18 winclass=cs2
+  [ "$status" -eq 0 ]
+  [ ! -e "$BASS_ROOT/home/tester/.config/bass/games/730.conf" ]
+  grep -qx 'PROTON_RUN=GE-Proton11-18' "$BASS_ROOT/home/tester/.local/state/bass/games/730.auto"
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.proton_run == "GE-Proton11-18" and .winclass == "cs2"'
+}
+
+@test "game-start window still opens after Bass wrote PROTON_RUN" {
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; source "$1/packages/bass-cli/lib/game.sh"
+    bass_game_auto_set 292030 PROTON_RUN GE-Proton11-18 && [[ -z "$(_game_profile_file 292030)" ]] &&
+    bass_game_load 292030 && [[ "$G_PROTON_RUN" == GE-Proton11-18 ]]' _ "$BASS_REPO_DIR"
+  [ "$status" -eq 0 ]
+}
+
+@test "bass_game_auto_set removes a key on an empty value" {
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; source "$1/packages/bass-cli/lib/game.sh"
+    bass_game_auto_set 292030 PROTON_RUN GE-Proton11-18 && bass_game_auto_set 292030 WINCLASS cs2 &&
+    bass_game_auto_set 292030 PROTON_RUN "" && bass_game_load 292030 &&
+    [[ -z "$G_PROTON_RUN" && "$G_WINCLASS" == cs2 ]] &&
+    bass_game_auto_set 292030 WINCLASS "" && [[ ! -e "$(bass_path "$HOME/.local/state/bass/games/292030.auto")" ]]' _ "$BASS_REPO_DIR"
+  [ "$status" -eq 0 ]
+}
+
+@test "changing PROTON clears PROTON_RUN; saving the same PROTON keeps it" {
+  "$BASS" game set 730 proton="GE-Proton9-1" proton_run=GE-Proton11-18
+  "$BASS" game set 730 proton="GE-Proton9-1" args=-novid
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.proton_run == "GE-Proton11-18"'
+  "$BASS" game set 730 proton="Proton-Experimental"
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.proton_run == "" and .proton == "Proton-Experimental"'
+  # given together with a new PROTON, PROTON_RUN is kept
+  "$BASS" game set 730 proton="GE-Proton9-2" proton_run=GE-Proton11-18
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.proton_run == "GE-Proton11-18"'
+}
+
+@test "reset drops PROTON_RUN, keeps WINCLASS" {
+  "$BASS" game set 730 sched=off proton_run=GE-Proton11-18 winclass=cs2
+  run "$BASS" game reset 730
+  [ "$status" -eq 0 ]
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.proton_run == "" and .winclass == "cs2" and .sched == "auto"'
+}
+
+@test "ntsync_last reads the .last file the game run writes" {
+  local d="$BASS_ROOT/home/tester/.local/state/bass/games"
+  mkdir -p "$d"
+  printf 'NTSYNC=in use\nDATE=2026-12-18\n' >"$d/730.last"
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.ntsync_last == "in use"'
+  printf 'DATE=2026-12-18\nNTSYNC=not in use\n' >"$d/730.last"
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.ntsync_last == "not in use"'
+  printf 'NTSYNC=maybe\n' >"$d/730.last"
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.ntsync_last == ""'
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; source "$1/packages/bass-cli/lib/game.sh"; _game_lastfile 730' _ "$BASS_REPO_DIR"
+  [[ "$output" == */home/tester/.local/state/bass/games/730.last ]]
+}
+
+@test "bass_conf_choice falls back on bad values" {
+  local c="$BASS_ROOT/home/tester/.config/bass"
+  mkdir -p "$c"
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"
+    bass_conf_choice NET_SHAPE auto auto on off' _ "$BASS_REPO_DIR"
+  [ "$output" = auto ]
+  printf 'NET_SHAPE=on\n' >"$c/bass.conf"
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; bass_conf_choice NET_SHAPE auto auto on off' _ "$BASS_REPO_DIR"
+  [ "$output" = on ]
+  printf 'NET_SHAPE=on\nNET_SHAPE=bogus\n' >"$c/bass.conf"
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; bass_conf_choice NET_SHAPE auto auto on off' _ "$BASS_REPO_DIR"
+  [ "$output" = on ]
+  printf 'NET_SHAPE=bogus\n' >"$c/bass.conf"
+  run bash -c 'source "$1/packages/bass-cli/lib/common.sh"; bass_conf_choice NET_SHAPE auto auto on off' _ "$BASS_REPO_DIR"
+  [ "$output" = auto ]
+}
