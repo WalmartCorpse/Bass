@@ -2,3 +2,4 @@ enable bass-update-reminder.timer
 enable bass-steam-compat.service
 enable bass-backup.timer
 enable bass-clean-reminder.timer
+enable bass-net-measure.timer

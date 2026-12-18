@@ -177,5 +177,6 @@ teardown() {
   ! grep -q 'bass-clean-reminder' "$BASS_TEST_LOG" || false
   : >"$BASS_TEST_LOG"
   post_upgrade 1.3-1 1.2-1
-  ! grep -q preset "$BASS_TEST_LOG"
+  # (1.4 adds its own once-only preset, bass-net-measure.timer: shape.bats)
+  ! grep -q 'bass-clean-reminder\|nvidia' "$BASS_TEST_LOG" || false
 }

@@ -35,6 +35,8 @@ BASS_ROOT_ACTIONS=(
   gpu-lock-off
   timers-pause
   timers-resume
+  net-shape-on
+  net-shape-off
   show-on
   show-off
   snapshot-create
@@ -240,17 +242,171 @@ do_gpu_lock_off() {
   rm -f "$(bass_path /run/bass)/boost-nvidia"
 }
 
-# boost-on [--sched] [--gpu-lock]: system-wide half of Bass Boost (see
-# lib/boost.sh). The user half chooses the flags. Order: power profile,
-# system timers, scheduler, GPU lock. (1.4 Tasks 5 and 6 add --shape-up
-# <kbit> --shape-down <kbit> and --fans after these.) An unknown flag exits 2
-# before anything changes.
+# --- ping stabiliser (lib/net.sh) -----------------------------------------------
+# CAKE just under the measured line rate keeps the router's buffer empty while
+# a game runs. Upload: CAKE as the NIC's root qdisc. Download: the NIC's
+# ingress traffic is redirected to the IFB device ifb-bass, which gets CAKE in
+# ingress mode. Record /run/bass/net-shape (NIC=, UP=, DOWN=; a direction is
+# set only when it was shaped). Off is `tc qdisc del dev <nic> root`, which
+# brings back the kernel default (91-bass-net.conf: fq, or mq with fq
+# children), plus deleting the ingress qdisc and ifb-bass. A root qdisc other
+# than fq/mq/noqueue, or an ingress qdisc, is the owner's own setup: left
+# alone with a note, never recorded, so never undone.
+
+_NET_IFB=ifb-bass
+
+# _kbit_ok <value>: a plain integer in 1000..10000000.
+_kbit_ok() {
+  [[ "${1:-}" =~ ^[1-9][0-9]{3,7}$ ]] && (($1 >= 1000 && $1 <= 10000000))
+}
+
+# _nic_ok <name>: a plausible interface name (IFNAMSIZ 16 with the NUL).
+_nic_ok() {
+  [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$ ]]
+}
+
+# _net_lib: lib/net.sh for _net_wired_iface (as do_boot_ok sources report.sh).
+_net_lib() {
+  # shellcheck disable=SC1091
+  if [[ -n "${BASS_ROOT:-}" ]]; then
+    . "${BASS_LIB:?}/net.sh"
+  else
+    . /usr/lib/bass/net.sh
+  fi
+}
+
+# _shape_record <nic> <up> <down>: write the record (nothing done: remove it).
+_shape_record() {
+  local d
+  d="$(bass_path /run/bass)"
+  if [[ -z "$2" && -z "$3" ]]; then
+    rm -f "$d/net-shape"
+    return 0
+  fi
+  mkdir -p "$d" && printf 'NIC=%s\nUP=%s\nDOWN=%s\n' "$1" "$2" "$3" >"$d/net-shape"
+}
+
+# _shape_ingress <nic> <kbit>: the download side; rolled back on any failure.
+_shape_ingress() {
+  local nic="$1"
+  # a leftover ifb-bass (no record) can only be ours from before a crash
+  [[ -e "$(bass_path /sys/class/net)/$_NET_IFB" ]] && ip link del "$_NET_IFB" 2>/dev/null
+  ip link add "$_NET_IFB" type ifb || return 1
+  if ip link set "$_NET_IFB" up && tc qdisc add dev "$nic" handle ffff: ingress; then
+    if tc filter add dev "$nic" parent ffff: matchall action mirred egress redirect dev "$_NET_IFB" &&
+      tc qdisc replace dev "$_NET_IFB" root cake bandwidth "${2}kbit" ingress; then
+      return 0
+    fi
+    tc qdisc del dev "$nic" ingress 2>/dev/null
+  fi
+  ip link del "$_NET_IFB" 2>/dev/null
+  return 1
+}
+
+# _shape_on <up kbit|""> <down kbit|"">: arguments already validated.
+_shape_on() {
+  local up="$1" down="$2" nic kind did_up="" did_down=""
+  [[ -n "$up" || -n "$down" ]] || return 0
+  # already shaping (ours): nothing to do
+  [[ -f "$(bass_path /run/bass)/net-shape" ]] && return 0
+  if ! command -v tc >/dev/null 2>&1 || ! command -v ip >/dev/null 2>&1; then
+    note "tc or ip not found (iproute2), skipping the ping stabiliser"
+    return 0
+  fi
+  _net_lib || { note "lib/net.sh missing, skipping the ping stabiliser"; return 0; }
+  if ! nic="$(_net_wired_iface)"; then
+    note "no wired network link, skipping the ping stabiliser"
+    return 0
+  fi
+  _nic_ok "$nic" || { note "unexpected network interface name, skipping the ping stabiliser"; return 0; }
+  kind="$(tc qdisc show dev "$nic" root 2>/dev/null | awk '$1 == "qdisc" { print $2; exit }')"
+  case "$kind" in
+    fq | mq | noqueue) ;;
+    "")
+      note "could not read the queue setup of $nic, skipping the ping stabiliser"
+      return 0
+      ;;
+    *)
+      note "$nic already has its own queue setup ($kind), leaving it alone"
+      return 0
+      ;;
+  esac
+  if [[ -n "$up" ]]; then
+    if tc qdisc replace dev "$nic" root cake bandwidth "${up}kbit"; then
+      did_up="$up"
+      _shape_record "$nic" "$did_up" "$did_down"
+    else
+      note "could not shape the upload, skipping it"
+    fi
+  fi
+  if [[ -n "$down" ]]; then
+    if tc qdisc show dev "$nic" ingress 2>/dev/null | grep -q '^qdisc ingress'; then
+      note "$nic already has its own ingress setup, leaving the download alone"
+    elif _shape_ingress "$nic" "$down"; then
+      did_down="$down"
+      _shape_record "$nic" "$did_up" "$did_down"
+    else
+      note "could not shape the download, skipping it"
+    fi
+  fi
+  return 0
+}
+
+# net-shape-on [--up <kbit>] [--down <kbit>]
+do_net_shape_on() {
+  local up="" down=""
+  while (($#)); do
+    case "$1" in
+      --up | --down)
+        _kbit_ok "${2:-}" || { echo "bass-root: net-shape-on: bad rate: ${2:-none}" >&2; exit 2; }
+        if [[ "$1" == --up ]]; then up="$2"; else down="$2"; fi
+        shift 2
+        ;;
+      *) echo "bass-root: net-shape-on: unknown argument: $1" >&2; exit 2 ;;
+    esac
+  done
+  _shape_on "$up" "$down"
+}
+
+# net-shape-off: undo exactly what the record says, then drop it.
+do_net_shape_off() {
+  local rec line nic="" up="" down=""
+  rec="$(bass_path /run/bass)/net-shape"
+  [[ -f "$rec" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      NIC=*) nic="${line#NIC=}" ;;
+      UP=*) up="${line#UP=}" ;;
+      DOWN=*) down="${line#DOWN=}" ;;
+    esac
+  done <"$rec"
+  if _nic_ok "$nic"; then
+    [[ -z "$up" ]] || tc qdisc del dev "$nic" root || note "could not remove the upload shaping from $nic"
+    [[ -z "$down" ]] || tc qdisc del dev "$nic" ingress || note "could not remove the download shaping from $nic"
+  else
+    note "the ping stabiliser record names no valid interface"
+  fi
+  [[ -z "$down" ]] || ip link del "$_NET_IFB" || note "could not remove $_NET_IFB"
+  rm -f "$rec"
+  return 0
+}
+
+# boost-on [--sched] [--gpu-lock] [--shape-up <kbit>] [--shape-down <kbit>]:
+# system-wide half of Bass Boost (see lib/boost.sh). The user half chooses
+# the flags. Order: power profile, system timers, scheduler, GPU lock,
+# shaping. (1.4 Task 6 adds --fans after these.) An unknown flag or a bad
+# rate exits 2 before anything changes.
 do_boost_on() {
-  local sched=0 gpu=0
+  local sched=0 gpu=0 up="" down=""
   while (($#)); do
     case "$1" in
       --sched) sched=1 ;;
       --gpu-lock) gpu=1 ;;
+      --shape-up | --shape-down)
+        _kbit_ok "${2:-}" || { echo "bass-root: boost-on: bad rate for $1: ${2:-none}" >&2; exit 2; }
+        if [[ "$1" == --shape-up ]]; then up="$2"; else down="$2"; fi
+        shift
+        ;;
       *) echo "bass-root: boost-on: unknown flag: $1" >&2; exit 2 ;;
     esac
     shift
@@ -259,6 +415,7 @@ do_boost_on() {
   do_timers_pause
   ((sched)) && do_sched_on
   ((gpu)) && do_gpu_lock_on
+  _shape_on "$up" "$down"
   bass_state_set boost on
 }
 
@@ -266,6 +423,7 @@ do_boost_on() {
 # boost-on, each item by its own record, and the power profile back last
 # (kept at performance if Show Mode is on).
 do_boost_off() {
+  do_net_shape_off
   do_gpu_lock_off
   do_sched_off
   do_timers_resume
@@ -728,6 +886,8 @@ case "$action" in
   gpu-lock-off) do_gpu_lock_off; exit 0 ;;
   timers-pause) do_timers_pause; exit $? ;;
   timers-resume) do_timers_resume; exit 0 ;;
+  net-shape-on) do_net_shape_on "$@"; exit 0 ;;
+  net-shape-off) (($#)) && { echo "bass-root: net-shape-off takes no arguments" >&2; exit 2; }; do_net_shape_off; exit 0 ;;
   show-on) do_show_on "$@"; exit 0 ;;
   show-off) do_show_off; exit 0 ;;
   snapshot-create) do_snapshot_create "$@"; exit $? ;;

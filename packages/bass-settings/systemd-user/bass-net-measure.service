@@ -1,0 +1,6 @@
+[Unit]
+Description=Bass: measure the internet line once for the ping stabiliser (skips a recent measurement)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bass net measure --auto

@@ -17,12 +17,15 @@
 #     scheduler someone else runs.
 #   - --gpu-lock: the GPU graphics clock locked to its highest supported value
 #     with `nvidia-smi -lgc <max>,<max>` (record /run/bass/boost-nvidia).
+#   - --shape-up/--shape-down <kbit>: the ping stabiliser, CAKE on the wired
+#     NIC (record /run/bass/net-shape; lib/net.sh says what and why).
 #   - State: /run/bass/boost (tmpfs, so a reboot or crash comes back "off").
 #  Who chooses the flags: `bass boost on --game [--sched] [--gpu-lock]` comes
 #  from bin/bass-game with the game's own wishes (bass_game_boost_flags in
 #  game.sh); Boost by hand (`bass boost on` or `toggle` without --game) means
-#  --sched --gpu-lock. _boost_root_args prints the flag list (1.4 Tasks 5 and
-#  6 add shaping and fans there).
+#  --sched --gpu-lock. _boost_root_args prints the flag list; both ways add
+#  the shaping flags from the line measurement (bass_net_shape_args in
+#  net.sh). (1.4 Task 6 adds fans there.)
 #  `on` and `off` take one shared blocking lock ($XDG_RUNTIME_DIR/bass/
 #  boost.lock), so an `off` waits for an `on` that is still running: after
 #  bass-game is killed, an orphaned `boost on` cannot finish after the
@@ -59,6 +62,9 @@
 # Bass event sounds (bass_sound_play; a missing sound.sh only means no sound).
 # shellcheck source=packages/bass-cli/lib/sound.sh
 . "${BASS_LIB:-/usr/lib/bass}/sound.sh" 2>/dev/null || bass_sound_play() { :; }
+# The ping stabiliser's flags (bass_net_shape_args; without net.sh: none).
+# shellcheck source=packages/bass-cli/lib/net.sh
+. "${BASS_LIB:-/usr/lib/bass}/net.sh" 2>/dev/null || bass_net_shape_args() { :; }
 
 # bass_boost_is_on: exit 0 if Bass Boost is on, 1 otherwise.
 bass_boost_is_on() {
@@ -212,6 +218,7 @@ _BOOST_GPU_LOCK=1
 _boost_root_args() {
   ((_BOOST_SCHED)) && echo --sched
   ((_BOOST_GPU_LOCK)) && echo --gpu-lock
+  bass_net_shape_args
   return 0
 }
 

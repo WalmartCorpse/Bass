@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Test stub: logs "curl <args>". Picks its stdout fixture by the URL's path:
+# the last path segment without leading underscores, so .../__down?bytes=1
+# prints "curl.down" and .../__up prints "curl.up" (else "curl").
+# Exit codes: "curl.rc" rules as in README.md. Never reads stdin.
+args="${*}"
+printf '%s\n' "curl${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+f="$fxdir/curl"
+for a in "$@"; do
+  case "$a" in
+    *://*)
+      p="${a#*://}"
+      p="${p%%\?*}"
+      [[ "$p" == */* ]] || continue
+      p="${p##*/}"
+      while [[ "$p" == _* ]]; do p="${p#_}"; done
+      [ -n "$p" ] && [ -f "$fxdir/curl.$p" ] && f="$fxdir/curl.$p"
+      ;;
+  esac
+done
+[ -f "$f" ] && cat "$f"
+if [ -f "$fxdir/curl.rc" ]; then
+  while read -r rc glob; do
+    [ -z "$rc" ] && continue
+    # shellcheck disable=SC2254
+    case "$args" in $glob) exit "$rc" ;; esac
+  done <"$fxdir/curl.rc"
+fi
+exit 0

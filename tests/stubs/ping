@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Test stub: logs "ping <args>". Counts its calls in ping.count next to
+# $BASS_TEST_LOG and prints fixture "ping.<n>" for the n-th call (1, 2, ...),
+# else "ping". Exit codes: "ping.rc" rules as in README.md.
+args="${*}"
+printf '%s\n' "ping${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
+n=1
+if [ -n "${BASS_TEST_LOG:-}" ]; then
+  cnt="$(dirname "$BASS_TEST_LOG")/ping.count"
+  [ -f "$cnt" ] && n=$(($(cat "$cnt") + 1))
+  echo "$n" >"$cnt"
+fi
+f="$fxdir/ping"
+[ -f "$fxdir/ping.$n" ] && f="$fxdir/ping.$n"
+[ -f "$f" ] && cat "$f"
+if [ -f "$fxdir/ping.rc" ]; then
+  while read -r rc glob; do
+    [ -z "$rc" ] && continue
+    # shellcheck disable=SC2254
+    case "$args" in $glob) exit "$rc" ;; esac
+  done <"$fxdir/ping.rc"
+fi
+exit 0

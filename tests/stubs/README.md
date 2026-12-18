@@ -55,3 +55,20 @@ with `steam.stays`.
 its arguments, it runs the command after `--` and exits with that command's
 status (bass-game starts the game this way). Any other call (the watcher and
 helper units) only logs, because running those would never return.
+
+`tc` and `ip` are plain logging stubs (with `.rc` rules); `tc` prints the `tc`
+fixture for every call (shape.bats puts the NIC's `qdisc show` line there).
+
+`curl` picks its stdout fixture by the URL's path: the last path segment
+without leading underscores, so `https://speed.cloudflare.com/__down?bytes=…`
+prints `curl.down` and `…/__up` prints `curl.up` (else `curl`). It never reads
+stdin. `curl.rc` rules match the joined arguments as usual, e.g. `6 *__down*`.
+
+`ping` counts its calls in `ping.count` next to `$BASS_TEST_LOG` and prints
+`ping.<n>` for the n-th call of the test (1, 2, …), else the `ping` fixture.
+`bass net measure` pings three times: idle, during the download, during the
+upload.
+
+Time and waits in `bass net`: `BASS_NOW` (unix seconds) stands in for the
+clock (the measurement's `DATE` and its age), and `BASS_NET_SLEEP` replaces
+every wait's length (shape.bats sets it to 0).
