@@ -279,7 +279,7 @@ SH
   SteamAppId=730 run "$GAME" fakegame -x
   [ "$status" -eq 0 ]
   assert_called "systemd-run --user --scope --quiet --slice=bass-game.slice -- true"
-  grep -Eq '^systemd-run --user --scope --quiet --slice=bass-game.slice --unit=bass-game-730-[0-9]+ -- fakegame -x$' "$BASS_TEST_LOG"
+  grep -Eq '^systemd-run --user --scope --quiet --slice=bass-game.slice --unit=bass-game-730-[0-9]+ -- bash -c .* bass-game-scope [^ ]*/[0-9]+\.started fakegame -x$' "$BASS_TEST_LOG"
   assert_called "fakegame -x"
   [ "$(grep -n -E '^systemd-run .*-- true$' "$BASS_TEST_LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n -E '^systemd-run .*--unit=bass-game-730-' "$BASS_TEST_LOG" | head -1 | cut -d: -f1)" ]
   grep -Eqx 'SCOPE=bass-game-730-[0-9]+\.scope' "$BASS_ROOT/record-during"
@@ -369,9 +369,39 @@ ntsync_tree() {
   [ -z "$(ls -A "$BASS_ROOT/home/tester/.local/state/bass/games" 2>/dev/null)" ]
 }
 
-@test "bass-game starts the ntsync helper 30 s after the game starts" {
+@test "bass-game starts the ntsync helper 30 s after the game starts, for a game with an app id" {
+  # bass-game's own pid comes from its watcher unit name (--unit=bass-game-boost-$$)
   SteamAppId=730 run "$GAME" fakegame
-  assert_called "systemd-run --user --quiet --collect --unit=bass-game-helper-$(grep -o 'bass-game-helper-[0-9]*-ntsync' "$BASS_TEST_LOG" | head -1 | sed 's/bass-game-helper-\([0-9]*\)-ntsync/\1/')-ntsync -- /usr/bin/bass-game --helper ntsync $(grep -o 'bass-game-helper-[0-9]*-ntsync' "$BASS_TEST_LOG" | head -1 | sed 's/bass-game-helper-\([0-9]*\)-ntsync/\1/') 30"
+  local pid
+  pid="$(grep -o 'bass-game-boost-[0-9]*' "$BASS_TEST_LOG" | head -1 | sed 's/.*-//')"
+  [[ "$pid" =~ ^[0-9]+$ ]]
+  grep -qx "systemd-run --user --quiet --collect --unit=bass-game-helper-$pid-ntsync -- /usr/bin/bass-game --helper ntsync $pid 30" "$BASS_TEST_LOG"
+  # no app id (or 0): no helper
+  : >"$BASS_TEST_LOG"
+  run "$GAME" fakegame
+  ! grep -q 'bass-game-helper' "$BASS_TEST_LOG" || false
+  SteamAppId=0 run "$GAME" fakegame
+  ! grep -q 'bass-game-helper' "$BASS_TEST_LOG" || false
+}
+
+@test "the scope launch failing after a good probe starts the game plainly with a note" {
+  echo '1 *--unit=*' >"$FX/systemd-run.rc"
+  SteamAppId=730 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bass-game: game priority; starting without it"* ]]
+  [ "$(grep -c '^fakegame -x$' "$BASS_TEST_LOG")" -eq 1 ]
+  [ -z "$(ls "$RUN" 2>/dev/null | grep started)" ]
+  # a game that fails still gives its exit code
+  SteamAppId=730 FAKEGAME_RC=6 run "$GAME" fakegame
+  [ "$status" -eq 6 ]
+}
+
+@test "a game that exits non-zero inside the scope is not started a second time" {
+  SteamAppId=730 FAKEGAME_RC=3 run "$GAME" fakegame -x
+  [ "$status" -eq 3 ]
+  [ "$(grep -c '^fakegame -x$' "$BASS_TEST_LOG")" -eq 1 ]
+  [[ "$output" != *"starting without it"* ]]
+  [ -z "$(ls "$RUN" 2>/dev/null | grep started)" ]
 }
 
 @test "bass-game: a Boost game also tears down at exit, then Boost goes off" {

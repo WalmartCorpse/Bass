@@ -338,11 +338,22 @@ trap forward TERM INT HUP
 # The game's priority: in bass-game.slice (CPUWeight 1000, above the desktop's
 # app.slice) through a transient scope, when a probe shows the user manager
 # can make one. Without PRIORITY, or if the probe fails, the game starts plainly.
+# The scope runs a tiny wrapper that touches a marker just before it execs the
+# game: if systemd-run fails and the marker is absent, the game never started,
+# so it starts plainly below (a game that ran and exited non-zero leaves the
+# marker, so it never starts twice).
+plain=("${cmd[@]}")
+marker=""
 if [[ "$G_PRIORITY" == 1 ]]; then
-  if env -u LD_PRELOAD -u LD_LIBRARY_PATH systemd-run --user --scope --quiet --slice=bass-game.slice -- true </dev/null >/dev/null 2>&1; then
+  mk="$(bass_run_dir)"
+  if mkdir -p "$mk" 2>/dev/null && env -u LD_PRELOAD -u LD_LIBRARY_PATH systemd-run --user --scope --quiet --slice=bass-game.slice -- true </dev/null >/dev/null 2>&1; then
     scope="bass-game-${appid:-0}-$$"
     bass_run_record "$$" "SCOPE=$scope.scope" 2>/dev/null
-    cmd=(systemd-run --user --scope --quiet --slice=bass-game.slice "--unit=$scope" -- "${cmd[@]}")
+    marker="$mk/$$.started"
+    rm -f "$marker"
+    # shellcheck disable=SC2016  # the wrapper's own $1 and $@, not ours
+    cmd=(systemd-run --user --scope --quiet --slice=bass-game.slice "--unit=$scope" --
+      bash -c ': >"$1" 2>/dev/null; shift; exec "$@"' bass-game-scope "$marker" "${cmd[@]}")
   else
     echo "bass-game: could not start the game in its priority group; starting without it" >&2
   fi
@@ -360,6 +371,19 @@ while :; do
   rc=$?
   kill -0 "$child" 2>/dev/null || break
 done
+if [[ -n "$marker" ]]; then
+  if ((rc != 0)) && [[ ! -e "$marker" ]]; then
+    echo "bass-game: game priority; starting without it" >&2
+    "${plain[@]}" &
+    child=$!
+    while :; do
+      wait "$child"
+      rc=$?
+      kill -0 "$child" 2>/dev/null || break
+    done
+  fi
+  rm -f "$marker"
+fi
 # 1.4 Task 8: Proton fallback retry once on a crash within 30 s.
 bass_game_teardown "$$"
 _gb_release "$$"

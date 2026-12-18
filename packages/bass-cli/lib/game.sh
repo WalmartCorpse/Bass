@@ -413,7 +413,7 @@ _game_show() {
       v="G_$k"
       printf '  %-14s %s\n' "${k,,}" "${!v:-(none)}"
     done
-    printf '  %-14s %s\n' ntsync_last "$(_game_ntsync_last "$id" | sed 's/^$/(none)/')"
+    printf '  %-14s %s\n' ntsync_last "$(v="$(_game_ntsync_last "$id")"; printf '%s' "${v:-(none)}")"
   fi
 }
 

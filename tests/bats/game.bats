@@ -1073,6 +1073,12 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   echo "$output" | jq -e '.proton_run == "" and .winclass == "cs2" and .sched == "auto"'
 }
 
+@test "game show prints (none) for the NTSync result when there is no .last file" {
+  run "$BASS" game show 731
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ntsync_last\ +\(none\) ]]
+}
+
 @test "ntsync_last reads the .last file the game run writes" {
   local d="$BASS_ROOT/home/tester/.local/state/bass/games"
   mkdir -p "$d"
