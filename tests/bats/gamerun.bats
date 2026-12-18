@@ -396,6 +396,58 @@ ntsync_tree() {
   [ "$status" -eq 6 ]
 }
 
+@test "TERM during scope startup stops bass-game and never starts the game" {
+  # a systemd-run that hangs on the scope launch (the marker is never touched)
+  cat >"$BASS_ROOT/bin/systemd-run" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *--unit=bass-game-730-*) echo scope-hangs >>"$BASS_TEST_LOG"; exec sleep 30 ;;
+esac
+exec "$BASS_REPO_DIR/tests/stubs/systemd-run" "\$@"
+SH
+  chmod +x "$BASS_ROOT/bin/systemd-run"
+  SteamAppId=730 "$GAME" fakegame -x 3>&- >/dev/null 2>&1 & local pid=$!
+  for _ in $(seq 50); do grep -q '^scope-hangs' "$BASS_TEST_LOG" && break; sleep 0.1; done
+  grep -q '^scope-hangs' "$BASS_TEST_LOG"
+  kill -TERM "$pid"
+  local rc=0
+  wait "$pid" || rc=$?
+  [ "$rc" -eq 143 ]
+  ! grep -q '^fakegame' "$BASS_TEST_LOG" || false
+  [ -z "$(ls "$RUN" 2>/dev/null)" ]
+}
+
+@test "a marker that cannot be written starts the game exactly once, plainly" {
+  # the marker path is a dangling symlink, so the wrapper's touch fails
+  cat >"$BASS_ROOT/bin/systemd-run" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *--unit=bass-game-730-*)
+    for a in "\$@"; do case "\$a" in *.started) ln -s /nonexistent/dir/x "\$a" ;; esac; done ;;
+esac
+exec "$BASS_REPO_DIR/tests/stubs/systemd-run" "\$@"
+SH
+  chmod +x "$BASS_ROOT/bin/systemd-run"
+  SteamAppId=730 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bass-game: game priority; starting without it"* ]]
+  [ "$(grep -c '^fakegame -x$' "$BASS_TEST_LOG")" -eq 1 ]
+  [ -z "$(ls -A "$RUN" 2>/dev/null | grep started)" ]
+}
+
+@test "a game argument with spaces and quotes arrives intact through the scope wrapper and the plain fallback" {
+  local arg="a b \"c\" 'd' \$e"
+  SteamAppId=730 run "$GAME" fakegame "$arg"
+  [ "$status" -eq 0 ]
+  assert_called "fakegame $arg"
+  : >"$BASS_TEST_LOG"
+  echo '1 *--unit=*' >"$FX/systemd-run.rc"
+  SteamAppId=730 run "$GAME" fakegame "$arg"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^fakegame' "$BASS_TEST_LOG")" -eq 1 ]
+  assert_called "fakegame $arg"
+}
+
 @test "a game that exits non-zero inside the scope is not started a second time" {
   SteamAppId=730 FAKEGAME_RC=3 run "$GAME" fakegame -x
   [ "$status" -eq 3 ]

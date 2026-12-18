@@ -330,8 +330,10 @@ fi
 # 1.4 Task 7: tearing rule for this game's window class (records TEAR_GROUP).
 
 child=""
+stopping=0 # TERM, INT or HUP came in: the owner or Steam wants the game gone
 # shellcheck disable=SC2329  # used by the trap below
 forward() {
+  stopping=1
   [[ -n "$child" ]] && kill -TERM "$child" 2>/dev/null
 }
 trap forward TERM INT HUP
@@ -353,7 +355,7 @@ if [[ "$G_PRIORITY" == 1 ]]; then
     rm -f "$marker"
     # shellcheck disable=SC2016  # the wrapper's own $1 and $@, not ours
     cmd=(systemd-run --user --scope --quiet --slice=bass-game.slice "--unit=$scope" --
-      bash -c ': >"$1" 2>/dev/null; shift; exec "$@"' bass-game-scope "$marker" "${cmd[@]}")
+      bash -c '{ : >"$1"; } 2>/dev/null || exit 125; shift; exec "$@"' bass-game-scope "$marker" "${cmd[@]}")
   else
     echo "bass-game: could not start the game in its priority group; starting without it" >&2
   fi
@@ -372,7 +374,7 @@ while :; do
   kill -0 "$child" 2>/dev/null || break
 done
 if [[ -n "$marker" ]]; then
-  if ((rc != 0)) && [[ ! -e "$marker" ]]; then
+  if ((rc != 0 && !stopping)) && [[ ! -e "$marker" ]]; then
     echo "bass-game: game priority; starting without it" >&2
     "${plain[@]}" &
     child=$!
