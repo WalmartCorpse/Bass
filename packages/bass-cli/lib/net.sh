@@ -36,14 +36,20 @@
 #                   next boot. Always exit 0 when it gives up.
 #          Endpoint: Cloudflare's speed test (Bass's DNS goes there already).
 #            download: 4 parallel `curl` of https://speed.cloudflare.com/__down?bytes=250000000
-#            upload:   `curl --data-binary @-` to https://speed.cloudflare.com/__up
-#            each 10 s at most (--max-time 10; curl's exit 28 then is normal);
-#            the rate is the sum of curl's average speeds.
+#            upload:   `curl -T - -X POST` to https://speed.cloudflare.com/__up,
+#                      streamed from /dev/zero (no 250 MB buffer in memory;
+#                      the PC check D14 confirms Cloudflare accepts it)
+#            each 10 s at most (--max-time 10; curl's exit 28 then is normal),
+#            with --fail and `-w '%{http_code} %{speed_...}\n'`: only HTTP 200
+#            counts (an error or a captive portal page is a failed run); the
+#            rate is the sum of each curl's own average speed.
 #            ping:     `ping -n -i 0.2` to 1.1.1.1, the median round trip,
 #                      idle (20 pings) and during each load.
 #          Data cost: about 1-1.5 GB, once (re-measured only after 90 days or
 #          a link speed change). Nothing about the owner is sent.
-#          A failed curl, no ping answer or a zero rate stores nothing (exit 1).
+#          A failed curl, no ping answer or a zero rate stores nothing (exit 1;
+#          --auto: a note and exit 0, so an offline boot does not fail the
+#          timer). A game or shaping that started during the run discards it.
 #  shape status [--json]   {"mode","measured","line","wanted","active","text"}
 #          mode     NET_SHAPE in bass.conf: auto (default) | on | off
 #          line     the stored measurement ({"down_kbit","up_kbit","idle_ms",
@@ -216,12 +222,13 @@ _net_load() {
   pingpid=$!
   if [[ "$dir" == down ]]; then
     for i in 1 2 3 4; do
-      curl -s -o /dev/null --max-time 10 -w '%{speed_download}' "$_NET_DOWN_URL" >"$d/curl.$dir.$i" 2>/dev/null &
+      curl -s -o /dev/null --fail --max-time 10 -w '%{http_code} %{speed_download}\n' "$_NET_DOWN_URL" >"$d/curl.$dir.$i" 2>/dev/null &
       pids+=("$!")
     done
   else
+    # streamed (-T -), not --data-binary @- (which reads it all into memory)
     head -c "$_NET_UP_BYTES" /dev/zero 2>/dev/null |
-      curl -s -o /dev/null --max-time 10 -w '%{speed_upload}' --data-binary @- "$_NET_UP_URL" >"$d/curl.$dir.1" 2>/dev/null &
+      curl -s -o /dev/null --fail --max-time 10 -w '%{http_code} %{speed_upload}\n' -T - -X POST "$_NET_UP_URL" >"$d/curl.$dir.1" 2>/dev/null &
     pids+=("$!")
   fi
   for i in "${pids[@]}"; do
@@ -233,9 +240,11 @@ _net_load() {
   kill -INT "$pingpid" 2>/dev/null
   wait "$pingpid" 2>/dev/null
   ((ok)) || return 1
-  kbit="$(cat "$d"/curl."$dir".* 2>/dev/null | awk '
-    $1 ~ /^[0-9]+(\.[0-9]+)?$/ { s += $1; next } { bad = 1 }
-    END { if (bad || s <= 0) exit 1; printf "%d\n", s * 8 / 1000 }')" || return 1
+  # each curl's file on its own: one "<http code> <bytes/s>" line, code 200
+  kbit="$(awk '
+    FNR == 1 { n++; if ($1 == 200 && $2 ~ /^[0-9]+(\.[0-9]+)?$/ && NF == 2) s += $2; else bad = 1 }
+    FNR > 1 { bad = 1 }
+    END { if (bad || n == 0 || s <= 0) exit 1; printf "%d\n", s * 8 / 1000 }' "$d"/curl."$dir".* 2>/dev/null)" || return 1
   ms="$(_net_median "$d/ping.$dir")" || return 1
   echo "$kbit $ms"
 }
@@ -264,6 +273,11 @@ _net_run() {
   fi
   read -r up lup <<<"$out"
   rm -rf "$d"
+  # honest only if nothing else used the line meanwhile
+  if bass_game_running || _net_shape_active; then
+    _net_note "a game or the ping stabiliser started during the measurement; result discarded"
+    return 1
+  fi
   f="$(_net_line_file)"
   mkdir -p "${f%/*}" || return 1
   tmp="$f.tmp.$$"
@@ -352,7 +366,11 @@ _net_measure() {
       bass_die 1 "a measurement is already running"
     fi
   fi
-  _net_run "$speed"
+  if ! _net_run "$speed"; then
+    # the boot timer: offline or busy is no failure; it tries next boot
+    ((auto)) && { _net_note "no measurement stored; trying again next boot"; return 0; }
+    return 1
+  fi
 }
 
 _net_shape_mode() { bass_conf_choice NET_SHAPE auto auto on off; }

@@ -58,11 +58,17 @@ helper units) only logs, because running those would never return.
 
 `tc` and `ip` are plain logging stubs (with `.rc` rules); `tc` prints the `tc`
 fixture for every call (shape.bats puts the NIC's `qdisc show` line there).
+In the 1.4 stubs `tc`, `ip`, `curl` and `ping`, an `.rc` rule without a glob
+matches **any** call (`28` = every call exits 28); the older stubs keep the
+rule above (no glob matches only a call without arguments).
 
 `curl` picks its stdout fixture by the URL's path: the last path segment
 without leading underscores, so `https://speed.cloudflare.com/__down?bytes=…`
 prints `curl.down` and `…/__up` prints `curl.up` (else `curl`). It never reads
-stdin. `curl.rc` rules match the joined arguments as usual, e.g. `6 *__down*`.
+stdin, and it does not interpret `-w`: write a fixture the way real curl
+prints it, without a trailing newline (`printf '200 3125000'`), so a test
+catches output that runs together. `curl.rc` rules match the joined
+arguments, e.g. `6 *__down*`.
 
 `ping` counts its calls in `ping.count` next to `$BASS_TEST_LOG` and prints
 `ping.<n>` for the n-th call of the test (1, 2, …), else the `ping` fixture.

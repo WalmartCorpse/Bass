@@ -23,6 +23,7 @@ done
 if [ -f "$fxdir/curl.rc" ]; then
   while read -r rc glob; do
     [ -z "$rc" ] && continue
+    [ -n "$glob" ] || glob='*' # no glob: any call (unlike the older stubs)
     # shellcheck disable=SC2254
     case "$args" in $glob) exit "$rc" ;; esac
   done <"$fxdir/curl.rc"

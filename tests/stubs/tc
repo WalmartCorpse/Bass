@@ -11,6 +11,7 @@ fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
 if [ -f "$fxdir/$name.rc" ]; then
   while read -r rc glob; do
     [ -z "$rc" ] && continue
+    [ -n "$glob" ] || glob='*' # no glob: any call (unlike the older stubs)
     # shellcheck disable=SC2254
     case "$args" in
       $glob) exit "$rc" ;;

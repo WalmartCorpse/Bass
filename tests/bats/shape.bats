@@ -48,8 +48,9 @@ pings() {
 }
 # a line: 4 x 25 Mb/s down, 20 Mb/s up; idle 11 ms, +38 ms loaded down, +4 ms loaded up
 line_fixtures() {
-  echo 3125000 >"$FX/curl.down"
-  echo 2500000 >"$FX/curl.up"
+  # real curl -w output: "<http code> <bytes/s>" (the stub adds no newline)
+  printf '200 3125000' >"$FX/curl.down"
+  printf '200 2500000' >"$FX/curl.up"
   pings ping.1 10.0 11.2 12.0
   pings ping.2 48.0 49.0 50.1
   pings ping.3 14.0 15.0 16.0
@@ -77,8 +78,8 @@ shape_args() {
   run "$BASS" net measure
   [ "$status" -eq 0 ]
   [ "$(cat "$LINE")" = "$(printf 'DOWN_KBIT=100000\nUP_KBIT=20000\nIDLE_MS=11\nLOADED_DOWN_MS=49\nLOADED_UP_MS=15\nDATE=1797552000\nLINK_MBPS=1000')" ]
-  [ "$(grep -cxF 'curl -s -o /dev/null --max-time 10 -w %{speed_download} https://speed.cloudflare.com/__down?bytes=250000000' "$BASS_TEST_LOG")" -eq 4 ]
-  assert_called 'curl -s -o /dev/null --max-time 10 -w %{speed_upload} --data-binary @- https://speed.cloudflare.com/__up'
+  [ "$(grep -cxF 'curl -s -o /dev/null --fail --max-time 10 -w %{http_code} %{speed_download}\n https://speed.cloudflare.com/__down?bytes=250000000' "$BASS_TEST_LOG")" -eq 4 ]
+  assert_called 'curl -s -o /dev/null --fail --max-time 10 -w %{http_code} %{speed_upload}\n -T - -X POST https://speed.cloudflare.com/__up'
   assert_called 'ping -n -i 0.2 -c 20 1.1.1.1'
 }
 
@@ -202,10 +203,88 @@ SH
 @test "a curl stopped by --max-time (exit 28) still counts" {
   wired enp5s0 1000
   line_fixtures
-  echo '28' >"$FX/curl.rc"
+  echo '28 *' >"$FX/curl.rc"
+  run curl https://speed.cloudflare.com/__down?bytes=1
+  [ "$status" -eq 28 ]
+  : >"$BASS_TEST_LOG"
+  rm -f "$(dirname "$BASS_TEST_LOG")/ping.count"
   run "$BASS" net measure
   [ "$status" -eq 0 ]
+  [ "$(grep -c '^curl' "$BASS_TEST_LOG")" -eq 5 ]
   grep -qx 'DOWN_KBIT=100000' "$LINE"
+  grep -qx 'UP_KBIT=20000' "$LINE"
+}
+
+@test "the 4 parallel downloads are summed, each curl's output on its own" {
+  wired enp5s0 1000
+  line_fixtures
+  printf '200 1250000.000' >"$FX/curl.down"
+  run "$BASS" net measure
+  [ "$status" -eq 0 ]
+  grep -qx 'DOWN_KBIT=40000' "$LINE"
+}
+
+@test "an HTTP error or a non-200 answer (captive portal) stores nothing" {
+  wired enp5s0 1000
+  line_fixtures
+  printf '302 5000' >"$FX/curl.down"
+  run "$BASS" net measure
+  [ "$status" -ne 0 ]
+  [ ! -e "$LINE" ]
+  line_fixtures
+  rm -f "$(dirname "$BASS_TEST_LOG")/ping.count"
+  printf '503 900' >"$FX/curl.up"
+  echo '22 *__up*' >"$FX/curl.rc"
+  run "$BASS" net measure
+  [ "$status" -ne 0 ]
+  [ ! -e "$LINE" ]
+}
+
+@test "a game or shaping that starts during the measurement discards it" {
+  wired enp5s0 1000
+  line_fixtures
+  BIN="$BASS_ROOT/testbin"
+  mkdir -p "$BIN"
+  # the upload's curl: a game starts meanwhile
+  cat >"$BIN/curl" <<SH
+#!/usr/bin/env bash
+case "\$*" in *__up*)
+  mkdir -p "$BASS_ROOT/run/user/1000/bass/game-run"
+  echo APPID=730 >"$BASS_ROOT/run/user/1000/bass/game-run/$$" ;;
+esac
+exec "$BASS_REPO_DIR/tests/stubs/curl" "\$@"
+SH
+  chmod +x "$BIN/curl"
+  run env PATH="$BIN:$PATH" "$BASS" net measure
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"discarded"* ]]
+  [ ! -e "$LINE" ]
+  rm -rf "$BASS_ROOT/run/user/1000/bass/game-run" "$(dirname "$BASS_TEST_LOG")/ping.count"
+  # the same with the ping stabiliser switched on meanwhile
+  sed -i 's|mkdir -p .*game-run"|mkdir -p "'"$BASS_ROOT"'/run/bass"|; s|echo APPID=730 >.*;;|echo NIC=enp5s0 >"'"$REC"'" ;;|' "$BIN/curl"
+  run env PATH="$BIN:$PATH" "$BASS" net measure --auto
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"discarded"* ]]
+  [ ! -e "$LINE" ]
+}
+
+@test "--auto offline: note, exit 0, nothing stored (the timer is not marked failed)" {
+  wired enp5s0 1000
+  line_fixtures
+  : >"$FX/ping.1"
+  run "$BASS" net measure --auto
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"next boot"* ]]
+  [ ! -e "$LINE" ]
+}
+
+@test "the new stubs: an .rc rule without a glob matches any call" {
+  local c
+  for c in curl ping tc ip; do
+    echo 7 >"$FX/$c.rc"
+    run "$c" some args
+    [ "$status" -eq 7 ] || { echo "$c exited $status" >&2; return 1; }
+  done
 }
 
 @test "no ping answer stores nothing" {
@@ -344,6 +423,27 @@ SH
   assert_called "tc qdisc del dev enp5s0 ingress"
   assert_called "ip link del ifb-bass"
   [ ! -e "$REC" ]
+}
+
+@test "a record that cannot be written rolls the shaping back, exit non-zero" {
+  wired enp5s0
+  qdisc_fq
+  mkdir -p "$REC" # a directory: the record cannot be written
+  run "$ROOT" net-shape-on --up 19000
+  [ "$status" -ne 0 ]
+  assert_called "tc qdisc replace dev enp5s0 root cake bandwidth 19000kbit"
+  assert_called "tc qdisc del dev enp5s0 root"
+  : >"$BASS_TEST_LOG"
+  run "$ROOT" net-shape-on --down 95000
+  [ "$status" -ne 0 ]
+  assert_called "tc qdisc replace dev ifb-bass root cake bandwidth 95000kbit ingress"
+  assert_called "tc qdisc del dev enp5s0 ingress"
+  assert_called "ip link del ifb-bass"
+  : >"$BASS_TEST_LOG"
+  run "$ROOT" boost-on --shape-up 19000
+  [ "$status" -ne 0 ]
+  assert_called "tc qdisc del dev enp5s0 root"
+  [ "$(cat "$BASS_ROOT/run/bass/boost")" = on ]
 }
 
 @test "net-shape-off deletes root and ingress qdiscs and ifb-bass, only if recorded" {

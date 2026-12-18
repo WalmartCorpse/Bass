@@ -303,7 +303,9 @@ _shape_ingress() {
   return 1
 }
 
-# _shape_on <up kbit|""> <down kbit|"">: arguments already validated.
+# _shape_on <up kbit|""> <down kbit|"">: arguments already validated. 1 if a
+# change could not be recorded: that change is rolled back first, so shaping
+# never stays without a record.
 _shape_on() {
   local up="$1" down="$2" nic kind did_up="" did_down=""
   [[ -n "$up" || -n "$down" ]] || return 0
@@ -333,8 +335,12 @@ _shape_on() {
   esac
   if [[ -n "$up" ]]; then
     if tc qdisc replace dev "$nic" root cake bandwidth "${up}kbit"; then
+      if ! _shape_record "$nic" "$up" "$did_down" 2>/dev/null; then
+        tc qdisc del dev "$nic" root 2>/dev/null
+        note "could not record the upload shaping; undone"
+        return 1
+      fi
       did_up="$up"
-      _shape_record "$nic" "$did_up" "$did_down"
     else
       note "could not shape the upload, skipping it"
     fi
@@ -343,8 +349,14 @@ _shape_on() {
     if tc qdisc show dev "$nic" ingress 2>/dev/null | grep -q '^qdisc ingress'; then
       note "$nic already has its own ingress setup, leaving the download alone"
     elif _shape_ingress "$nic" "$down"; then
+      if ! _shape_record "$nic" "$did_up" "$down" 2>/dev/null; then
+        tc qdisc del dev "$nic" ingress 2>/dev/null
+        ip link del "$_NET_IFB" 2>/dev/null
+        note "could not record the download shaping; undone"
+        # the upload's record (if any) is still right: boost-off undoes it
+        return 1
+      fi
       did_down="$down"
-      _shape_record "$nic" "$did_up" "$did_down"
     else
       note "could not shape the download, skipping it"
     fi
@@ -397,7 +409,7 @@ do_net_shape_off() {
 # shaping. (1.4 Task 6 adds --fans after these.) An unknown flag or a bad
 # rate exits 2 before anything changes.
 do_boost_on() {
-  local sched=0 gpu=0 up="" down=""
+  local sched=0 gpu=0 up="" down="" rc=0
   while (($#)); do
     case "$1" in
       --sched) sched=1 ;;
@@ -415,8 +427,10 @@ do_boost_on() {
   do_timers_pause
   ((sched)) && do_sched_on
   ((gpu)) && do_gpu_lock_on
-  _shape_on "$up" "$down"
+  _shape_on "$up" "$down" || rc=1
   bass_state_set boost on
+  # rc 1: shaping was undone, the rest is on and recorded; boost-off still cleans up
+  return "$rc"
 }
 
 # boost-off: idempotent; safe with no state at all. The exact reverse of
@@ -877,7 +891,7 @@ do_clean_journal() {
 
 case "$action" in
   noop) exit 0 ;;
-  boost-on) do_boost_on "$@"; exit 0 ;;
+  boost-on) do_boost_on "$@"; exit $? ;;
   boost-off) do_boost_off; exit 0 ;;
   boost-reset) do_boost_reset; exit 0 ;;
   sched-on) do_sched_on; exit 0 ;;
@@ -886,7 +900,7 @@ case "$action" in
   gpu-lock-off) do_gpu_lock_off; exit 0 ;;
   timers-pause) do_timers_pause; exit $? ;;
   timers-resume) do_timers_resume; exit 0 ;;
-  net-shape-on) do_net_shape_on "$@"; exit 0 ;;
+  net-shape-on) do_net_shape_on "$@"; exit $? ;;
   net-shape-off) (($#)) && { echo "bass-root: net-shape-off takes no arguments" >&2; exit 2; }; do_net_shape_off; exit 0 ;;
   show-on) do_show_on "$@"; exit 0 ;;
   show-off) do_show_off; exit 0 ;;
