@@ -48,6 +48,8 @@ BASS_ROOT_ACTIONS=(
   fan-on
   fan-off
   fan-link
+  fan-game-on
+  fan-game-off
   clean-pkgcache
   clean-orphans
   clean-journal
@@ -403,17 +405,18 @@ do_net_shape_off() {
   return 0
 }
 
-# boost-on [--sched] [--gpu-lock] [--shape-up <kbit>] [--shape-down <kbit>]:
-# system-wide half of Bass Boost (see lib/boost.sh). The user half chooses
-# the flags. Order: power profile, system timers, scheduler, GPU lock,
-# shaping. (1.4 Task 6 adds --fans after these.) An unknown flag or a bad
-# rate exits 2 before anything changes.
+# boost-on [--sched] [--gpu-lock] [--shape-up <kbit>] [--shape-down <kbit>]
+# [--fans]: system-wide half of Bass Boost (see lib/boost.sh). The user half
+# chooses the flags. Order: power profile, system timers, scheduler, GPU
+# lock, shaping, fans. An unknown flag or a bad rate exits 2 before anything
+# changes.
 do_boost_on() {
-  local sched=0 gpu=0 up="" down="" rc=0
+  local sched=0 gpu=0 up="" down="" fans=0 rc=0
   while (($#)); do
     case "$1" in
       --sched) sched=1 ;;
       --gpu-lock) gpu=1 ;;
+      --fans) fans=1 ;;
       --shape-up | --shape-down)
         _kbit_ok "${2:-}" || { echo "bass-root: boost-on: bad rate for $1: ${2:-none}" >&2; exit 2; }
         if [[ "$1" == --shape-up ]]; then up="$2"; else down="$2"; fi
@@ -428,8 +431,10 @@ do_boost_on() {
   ((sched)) && do_sched_on
   ((gpu)) && do_gpu_lock_on
   _shape_on "$up" "$down" || rc=1
+  if ((fans)); then do_fan_game_on || rc=1; fi
   bass_state_set boost on
-  # rc 1: shaping was undone, the rest is on and recorded; boost-off still cleans up
+  # rc 1: shaping or fans could not be recorded and were undone; the rest is
+  # on and recorded, and boost-off still cleans up
   return "$rc"
 }
 
@@ -437,6 +442,7 @@ do_boost_on() {
 # boost-on, each item by its own record, and the power profile back last
 # (kept at performance if Show Mode is on).
 do_boost_off() {
+  do_fan_game_off
   do_net_shape_off
   do_gpu_lock_off
   do_sched_off
@@ -858,6 +864,133 @@ do_fan_link() {
   return 0
 }
 
+# --- game fan profile (lib/fan.sh, libexec/bass-fan-game) ------------------------
+# While a game runs, the transient unit bass-fan-game drives the case fan
+# headers of the IT8688E with a gaming curve; its ExecStopPost hands them back
+# to the BIOS curve (the saved pwmN_enable values) on every stop. Record:
+# /run/bass/fan-game/ (see bass-fan-game), written completely (built in
+# fan-game.new, then renamed) BEFORE the unit starts, so the loop never drives
+# a header that has no saved value. A reason why it could not run goes to
+# /run/bass/fan-game-failed (one line; `bass fan status`).
+
+_FAN_GAME_BIN=/usr/lib/bass/bass-fan-game
+
+# _fan_lib: lib/fan.sh (as _net_lib).
+_fan_lib() {
+  # shellcheck disable=SC1091
+  if [[ -n "${BASS_ROOT:-}" ]]; then
+    . "${BASS_LIB:?}/fan.sh"
+  else
+    . /usr/lib/bass/fan.sh
+  fi
+}
+
+# _fan_game_fail <reason>: tell the caller and keep the reason for status.
+# shellcheck disable=SC2153 # _FAN_GAME_DIR/_FAN_GAME_FAILED: lib/fan.sh (_fan_lib)
+_fan_game_fail() {
+  local f
+  note "game fan profile: $1; the fans stay on the BIOS curve"
+  f="$(bass_path "$_FAN_GAME_FAILED")"
+  { mkdir -p "${f%/*}" && printf '%s\n' "$1" >"$f"; } 2>/dev/null || true
+}
+
+# _fan_game_unload <loaded>: unload it87 if Bass loaded it (1).
+_fan_game_unload() {
+  [[ "$1" == 1 ]] || return 0
+  modprobe -r it87 2>/dev/null || note "could not unload the it87 driver"
+}
+
+# _fan_game_record <dir> <it8688> <loaded> <N>...: write the record into <dir>.
+_fan_game_record() {
+  local dir="$1" it="$2" loaded="$3" n e raw
+  shift 3
+  rm -rf "$dir" 2>/dev/null
+  mkdir -p "$dir" 2>/dev/null || return 1
+  for n in "$@"; do
+    e="$(_fan_read_int "$it/pwm${n}_enable")" || return 1
+    raw="$(_fan_read_int "$it/pwm$n")" || raw=0
+    ((raw < 0)) && raw=0
+    ((raw > 255)) && raw=255
+    printf '%s\n' "$e" >"$dir/enable.$n" || return 1
+    printf '%s\n' "$(((raw * 100 + 254) / 255))" >"$dir/floor.$n" || return 1
+  done
+  if [[ "$loaded" == 1 ]]; then : >"$dir/it87-loaded" || return 1; fi
+  printf '%s\n' "$*" >"$dir/headers"
+}
+
+# fan-game-on: skipped entirely while coolercontrold is active (CoolerControl,
+# with bass fan link, switches its own Modes). Otherwise: load it87 if it is
+# not loaded, find the it8688, pick the headers (_fan_game_headers: spinning,
+# on the BIOS curve, not CPU_FAN), record, start the unit. Anything missing:
+# a failed reason, exit 0, nothing left changed. 1 only if the record cannot
+# be written (nothing is started then, and it87 is unloaded again).
+# shellcheck disable=SC2153 # _FAN_GAME_DIR/_FAN_GAME_FAILED: lib/fan.sh (_fan_lib)
+do_fan_game_on() {
+  local d fail it headers loaded=0
+  _fan_lib || { note "lib/fan.sh missing, skipping the game fan profile"; return 0; }
+  d="$(bass_path "$_FAN_GAME_DIR")"
+  fail="$(bass_path "$_FAN_GAME_FAILED")"
+  # already on (ours)
+  [[ -f "$d/headers" ]] && return 0
+  if systemctl is-active --quiet coolercontrold.service 2>/dev/null; then
+    note "CoolerControl controls the fans, leaving them alone"
+    return 0
+  fi
+  rm -f "$fail" 2>/dev/null
+  if [[ ! -d "$(bass_path /sys/module/it87)" ]]; then
+    if ! modprobe it87 2>/dev/null; then
+      _fan_game_fail "could not load the it87 fan driver"
+      return 0
+    fi
+    loaded=1
+  fi
+  if ! it="$(_fan_it8688)"; then
+    _fan_game_unload "$loaded"
+    _fan_game_fail "no it8688 fan chip found"
+    return 0
+  fi
+  headers="$(_fan_game_headers "$it")"
+  if [[ -z "$headers" ]]; then
+    _fan_game_unload "$loaded"
+    _fan_game_fail "no spinning case fan on the BIOS curve"
+    return 0
+  fi
+  # shellcheck disable=SC2086 # headers: digits separated by spaces
+  if ! _fan_game_record "$d.new" "$it" "$loaded" $headers ||
+    ! { rm -rf "$d" 2>/dev/null; mv -T "$d.new" "$d" 2>/dev/null; }; then
+    rm -rf "$d.new" 2>/dev/null
+    _fan_game_unload "$loaded"
+    note "could not record the game fan profile; skipping it"
+    return 1
+  fi
+  if ! systemd-run --unit=bass-fan-game --collect -p "ExecStopPost=$_FAN_GAME_BIN restore" "$_FAN_GAME_BIN" run >/dev/null 2>&1; then
+    rm -rf "$d"
+    _fan_game_unload "$loaded"
+    _fan_game_fail "could not start the fan loop"
+    return 0
+  fi
+  return 0
+}
+
+# fan-game-off: only by the record. Stopping the unit runs its ExecStopPost
+# (restore); restore runs here once more in case the loop was never started
+# or ExecStopPost could not finish (it is a no-op once the values are back).
+# it87 is unloaded only if Bass loaded it.
+# shellcheck disable=SC2153 # _FAN_GAME_DIR/_FAN_GAME_FAILED: lib/fan.sh (_fan_lib)
+do_fan_game_off() {
+  local d
+  _fan_lib || return 0
+  d="$(bass_path "$_FAN_GAME_DIR")"
+  [[ -d "$d" ]] || return 0
+  systemctl stop bass-fan-game >/dev/null 2>&1 || true
+  if ! _fan_game_restore; then
+    _fan_game_fail "could not hand the case fans back to the BIOS curve; they keep their last speed until the next restart"
+  fi
+  [[ -e "$d/it87-loaded" ]] && _fan_game_unload 1
+  rm -rf "$d"
+  return 0
+}
+
 # hw-memory: print the memory tables (dmidecode needs root). Read only.
 do_hw_memory() {
   dmidecode -t memory
@@ -913,6 +1046,8 @@ case "$action" in
   fan-on) do_fan_on; exit $? ;;
   fan-off) do_fan_off; exit $? ;;
   fan-link) do_fan_link; exit $? ;;
+  fan-game-on) (($#)) && { echo "bass-root: fan-game-on takes no arguments" >&2; exit 2; }; do_fan_game_on; exit $? ;;
+  fan-game-off) (($#)) && { echo "bass-root: fan-game-off takes no arguments" >&2; exit 2; }; do_fan_game_off; exit 0 ;;
   hw-memory) do_hw_memory; exit $? ;;
   clean-pkgcache) do_clean_pkgcache; exit $? ;;
   clean-orphans) do_clean_orphans; exit $? ;;

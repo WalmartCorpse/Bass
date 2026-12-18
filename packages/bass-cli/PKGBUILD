@@ -23,6 +23,7 @@ package() {
     install -Dm644 "$f" "$pkgdir/usr/lib/bass/$(basename "$f")"
   done
   install -Dm755 "$src/libexec/bass-root" "$pkgdir/usr/lib/bass/bass-root"
+  install -Dm755 "$src/libexec/bass-fan-game" "$pkgdir/usr/lib/bass/bass-fan-game"
   install -Dm644 "$src/polkit/org.bass.root.policy" \
     "$pkgdir/usr/share/polkit-1/actions/org.bass.root.policy"
   install -Dm644 "$src/completion/_bass" \

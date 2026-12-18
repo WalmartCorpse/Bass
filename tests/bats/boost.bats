@@ -27,7 +27,7 @@ paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
   [ "$status" -eq 0 ]
   [ "$(cat "$(state_file)")" = "on" ]
   assert_called "powerprofilesctl set performance"
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --gpu-lock"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --gpu-lock --fans"
 }
 
 @test "boost on starts gamemode system hold" {

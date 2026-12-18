@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# bass-fan-game run|restore - the game fan profile's loop (1.4 item 14).
+# Root only. Started by `bass-root fan-game-on` as the transient unit
+#   systemd-run --unit=bass-fan-game --collect \
+#     -p "ExecStopPost=/usr/lib/bass/bass-fan-game restore" /usr/lib/bass/bass-fan-game run
+# and stopped by `bass-root fan-game-off` (systemctl stop bass-fan-game).
+#
+#  run      every 2 s: read the hottest of CPU Tctl and the sane it8688
+#           sensors, put each recorded header in manual mode (pwmN_enable=1)
+#           and write the duty from _fan_duty (lib/fan.sh) as 0-255. Only the
+#           headers in /run/bass/fan-game/headers that also have a saved
+#           enable.<N> are touched, so every header it drives can be handed
+#           back. No readable temperature: full duty for that step; 5 steps
+#           in a row (10 s): exit 1. Any failed write: exit 1. Either way the
+#           unit stops and ExecStopPost hands the fans back.
+#  restore  write the saved pwmN_enable values back (the BIOS curve). Runs as
+#           ExecStopPost, so also after a crash, a kill or the loop dying.
+#
+# Record (/run/bass/fan-game/, written by bass-root before the unit starts):
+#   headers      the header numbers, space-separated
+#   enable.<N>   pwmN_enable before the game (2+ = the BIOS automatic curve)
+#   floor.<N>    the duty the header ran at then, in percent (rounded up)
+#   it87-loaded  present if Bass loaded it87 for the game
+# Tests: BASS_FAN_GAME_ONCE=1 runs one step; BASS_FAN_GAME_SLEEP replaces 2 s.
+set -u
+umask 022
+if [[ -z "${BASS_ROOT:-}" ]]; then
+  PATH=/usr/bin:/usr/sbin
+fi
+export PATH
+
+# BASS_LIB is honoured only under the test harness (BASS_ROOT set), as in bass-root.
+if [[ -n "${BASS_ROOT:-}" ]]; then
+  # shellcheck disable=SC1091
+  . "${BASS_LIB:?}/common.sh" && . "${BASS_LIB:?}/fan.sh" || exit 1
+else
+  # shellcheck disable=SC1091
+  . /usr/lib/bass/common.sh && . /usr/lib/bass/fan.sh || exit 1
+fi
+
+if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
+  echo "bass-fan-game: must run as root" >&2
+  exit 1
+fi
+
+if (($# != 1)) || [[ "$1" != run && "$1" != restore ]]; then
+  echo "Usage: bass-fan-game run|restore" >&2
+  exit 2
+fi
+
+_fg_run() {
+  local d it line n f t pct raw e fails=0
+  local -a hs=()
+  local -A floor=() prev=()
+  d="$(bass_path "$_FAN_GAME_DIR")"
+  [[ -r "$d/headers" ]] || { echo "bass-fan-game: no record, nothing to drive" >&2; return 1; }
+  IFS= read -r line <"$d/headers" || [[ -n "$line" ]] || return 1
+  for n in $line; do
+    [[ "$n" =~ ^[0-9]$ ]] || continue
+    ((n == BASS_FAN_CPU_HEADER)) && continue
+    [[ -f "$d/enable.$n" ]] || continue
+    f="$(_fan_read_int "$d/floor.$n")" || f=$BASS_FAN_MIN_PCT
+    ((f < 0)) && f=0
+    ((f > 100)) && f=100
+    hs+=("$n")
+    floor[$n]=$f
+    prev[$n]=$f
+  done
+  ((${#hs[@]})) || { echo "bass-fan-game: no header to drive" >&2; return 1; }
+  it="$(_fan_it8688)" || { echo "bass-fan-game: no it8688 fan chip" >&2; return 1; }
+  while :; do
+    if t="$(_fan_game_temp "$it")"; then
+      fails=0
+    else
+      t=""
+      fails=$((fails + 1))
+    fi
+    for n in "${hs[@]}"; do
+      if [[ -z "$t" ]]; then
+        pct=100
+      else
+        pct="$(_fan_duty "$t" "${prev[$n]}" "${floor[$n]}")"
+      fi
+      raw=$(((pct * 255 + 99) / 100))
+      # manual mode first: on newer it87 chips the duty register is
+      # read-only while the automatic curve runs
+      e="$(_fan_read_int "$it/pwm${n}_enable")" || e=""
+      if [[ "$e" != 1 ]]; then
+        echo 1 >"$it/pwm${n}_enable" || { echo "bass-fan-game: cannot set pwm$n to manual" >&2; return 1; }
+      fi
+      echo "$raw" >"$it/pwm$n" || { echo "bass-fan-game: cannot write pwm$n" >&2; return 1; }
+      prev[$n]=$pct
+    done
+    if ((fails >= 5)); then
+      echo "bass-fan-game: no temperature readable for 10 s; handing the fans back to the BIOS curve" >&2
+      return 1
+    fi
+    [[ "${BASS_FAN_GAME_ONCE:-}" == 1 ]] && return 0
+    sleep "${BASS_FAN_GAME_SLEEP:-2}"
+  done
+}
+
+case "$1" in
+  run) _fg_run; exit $? ;;
+  restore) _fan_game_restore; exit $? ;;
+esac
+exit 2

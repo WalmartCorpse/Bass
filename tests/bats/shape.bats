@@ -547,14 +547,14 @@ SH
   measured "$BASS_NOW" 1000 49 15
   run "$BASS" boost on
   [ "$status" -eq 0 ]
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --gpu-lock --shape-down 95000"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --gpu-lock --shape-down 95000 --fans"
   assert_called "tc qdisc replace dev ifb-bass root cake bandwidth 95000kbit ingress"
   "$BASS" boost off
   assert_called "ip link del ifb-bass"
   # a game's Boost gets them too
   : >"$BASS_TEST_LOG"
   run "$BASS" boost on --game
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --shape-down 95000"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --shape-down 95000 --fans"
 }
 
 # ---- units, packaging, completion ------------------------------------------------------

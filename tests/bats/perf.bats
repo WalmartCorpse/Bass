@@ -234,12 +234,12 @@ line_of() {
 @test "bass boost on (by hand) passes --sched --gpu-lock" {
   run "$BASS" boost on
   [ "$status" -eq 0 ]
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --gpu-lock"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --gpu-lock --fans"
   "$BASS" boost off
   : >"$BASS_TEST_LOG"
   run "$BASS" boost toggle
   [ "$status" -eq 0 ]
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --gpu-lock"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --gpu-lock --fans"
 }
 
 @test "bass boost on --game with no flags locks nothing and starts no scheduler" {
@@ -248,20 +248,20 @@ line_of() {
   printf '2520\n' >"$FX/nvidia-smi"
   run "$BASS" boost on --game
   [ "$status" -eq 0 ]
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --fans"
   ! grep -q '^systemd-run\|-lgc' "$BASS_TEST_LOG" || false
   [ ! -e "$BASS_ROOT/run/bass/sched" ] && [ ! -e "$BASS_ROOT/run/bass/boost-nvidia" ]
   "$BASS" boost off
   : >"$BASS_TEST_LOG"
   run "$BASS" boost on --game --gpu-lock
   [ "$status" -eq 0 ]
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --gpu-lock"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --gpu-lock --fans"
   assert_called "nvidia-smi -lgc 2520,2520"
   ! grep -q '^systemd-run' "$BASS_TEST_LOG" || false
   "$BASS" boost off
   : >"$BASS_TEST_LOG"
   run "$BASS" boost on --game --sched
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --fans"
   [ -f "$BASS_ROOT/run/bass/sched" ]
   run "$BASS" boost on --bogus
   [ "$status" -eq 2 ]

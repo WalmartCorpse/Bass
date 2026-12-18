@@ -25,7 +25,8 @@
 #  game.sh); Boost by hand (`bass boost on` or `toggle` without --game) means
 #  --sched --gpu-lock. _boost_root_args prints the flag list; both ways add
 #  the shaping flags from the line measurement (bass_net_shape_args in
-#  net.sh). (1.4 Task 6 adds fans there.)
+#  net.sh) and --fans unless bass.conf FAN_GAME=off (_fan_game_mode in
+#  fan.sh; the game fan profile).
 #  `on` and `off` take one shared blocking lock ($XDG_RUNTIME_DIR/bass/
 #  boost.lock), so an `off` waits for an `on` that is still running: after
 #  bass-game is killed, an orphaned `boost on` cannot finish after the
@@ -65,6 +66,9 @@
 # The ping stabiliser's flags (bass_net_shape_args; without net.sh: none).
 # shellcheck source=packages/bass-cli/lib/net.sh
 . "${BASS_LIB:-/usr/lib/bass}/net.sh" 2>/dev/null || bass_net_shape_args() { :; }
+# The game fan profile setting (_fan_game_mode; without fan.sh: off).
+# shellcheck source=packages/bass-cli/lib/fan.sh
+. "${BASS_LIB:-/usr/lib/bass}/fan.sh" 2>/dev/null || _fan_game_mode() { echo off; }
 
 # bass_boost_is_on: exit 0 if Bass Boost is on, 1 otherwise.
 bass_boost_is_on() {
@@ -219,6 +223,7 @@ _boost_root_args() {
   ((_BOOST_SCHED)) && echo --sched
   ((_BOOST_GPU_LOCK)) && echo --gpu-lock
   bass_net_shape_args
+  [[ "$(_fan_game_mode)" == off ]] || echo --fans
   return 0
 }
 
