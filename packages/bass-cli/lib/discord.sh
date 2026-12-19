@@ -13,6 +13,12 @@
 # refuses to change the file while Vesktop runs. A settings file that is not
 # valid JSON is never touched.
 
+# Discord's screen share cannot use NVENC on Linux (Dec 2026); this is the
+# honest answer shown in Extras. Whether Vesktop stores a screen-share quality
+# setting could not be confirmed from its source, so there is no
+# "stream-defaults" command (see the Bass 1.4 Task 11 commit).
+_DISCORD_NVENC_TEXT="Discord screen share can't use the graphics card on Linux yet. Bass lets the stream drop frames before your game does. Tip: 720p 30 fps (1080p 30 fps with Nitro). For real streaming use OBS (Extras)."
+
 _discord_settings() {
   bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/vesktop/settings.json"
 }
@@ -59,9 +65,10 @@ bass_discord_main() {
     status)
       _discord_rpc_on && rpc=true
       if ((json)); then
-        bass_json rpc "$rpc"
+        bass_json rpc "$rpc" nvenc false nvenc_text:str "$_DISCORD_NVENC_TEXT"
       else
         echo "Discord game status: $([[ "$rpc" == true ]] && echo on || echo off)"
+        echo "$_DISCORD_NVENC_TEXT"
       fi
       ;;
     *)

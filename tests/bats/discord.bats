@@ -58,6 +58,17 @@ teardown() {
   [ "$(ls "${S%/*}")" = settings.json ]
 }
 
+@test "discord status carries the NVENC answer" {
+  run "$BASS" discord status --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.nvenc == false'
+  echo "$output" | jq -e '.nvenc_text == "Discord screen share can'"'"'t use the graphics card on Linux yet. Bass lets the stream drop frames before your game does. Tip: 720p 30 fps (1080p 30 fps with Nitro). For real streaming use OBS (Extras)."'
+  # Vesktop's stored screen-share quality could not be confirmed: no command, no field.
+  echo "$output" | jq -e 'has("stream_defaults") | not'
+  run "$BASS" discord stream-defaults
+  [ "$status" -eq 2 ]
+}
+
 @test "discord.sh passes shellcheck" {
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/discord.sh"
