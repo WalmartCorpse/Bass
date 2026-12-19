@@ -170,6 +170,18 @@ if declare -F bass_proton_swap >/dev/null; then
         :
       elif [[ "$(bass_proton_runtime "$pf_run")" != "$(bass_proton_runtime "$pf_tool")" ]]; then
         echo "bass-game: the Proton chosen for this game ($G_PROTON_RUN) needs another Steam runtime; starting without it" >&2
+      elif pf_ts_run="$(bass_proton_timestamp "$pf_run")" && pf_ts_cur="$(bass_proton_timestamp "$pf_tool")" &&
+        ((10#$pf_ts_run < 10#$pf_ts_cur)); then
+        # never downgrade the game's prefix: Steam's tool is newer now, so
+        # Bass's choice is dropped and Steam's is used (the owner is told)
+        echo "bass-game: the Proton chosen for this game ($G_PROTON_RUN) is older than Steam's; starting without it" >&2
+        if bass_game_auto_set "${appid:-0}" PROTON_RUN ""; then
+          G_PROTON_RUN=""
+          pf_game="$G_NAME"
+          [[ -n "$pf_game" || -z "$appid" ]] || pf_game="$(_game_name "$appid")"
+          [[ -n "$pf_game" ]] || pf_game="this game"
+          bass_proton_notify "Steam now has a newer Proton for $pf_game, so Bass went back to Steam's choice."
+        fi
       elif bass_proton_swap "$pf_run"; then
         pf_tool="$pf_run"
       else

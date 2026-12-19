@@ -215,6 +215,37 @@ calls() { grep -E "^(bass boost|proton [^ ]+( [^ ]+)* waitfor)" "$BASS_TEST_LOG"
   [ -z "$(notified)" ]
 }
 
+@test "a saved PROTON_RUN older than Steam's tool is not used, is cleared, and the owner is told" {
+  "$BASS" game set 1422450 proton_run=GE-Proton9-20
+  play "$GE" -x
+  [ "$status" -eq 0 ]
+  assert_called "proton GE-Proton10-25 waitforexitandrun $BASS_ROOT/game/Game.exe -x TOOLS=$GE:$SLR"
+  ! grep -q '^proton GE-Proton9-20' "$BASS_TEST_LOG" || false
+  [[ "$output" == *"bass-game: "*"GE-Proton9-20"*"older"*"; starting without it"* ]]
+  [ ! -e "$AUTO" ]
+  [ "$(notified)" = "notify-send --app-name=Bass --icon=bass-game Bass Steam now has a newer Proton for Deadlock, so Bass went back to Steam's choice." ]
+  # WINCLASS in the same file is kept
+  "$BASS" game set 1422450 proton_run=GE-Proton9-20 winclass=deadlock
+  play "$GE"
+  [ "$(cat "$AUTO")" = "WINCLASS=deadlock" ]
+}
+
+@test "a saved PROTON_RUN as new as Steam's tool (or newer) is still used" {
+  make_tool "$EXP" 1765000000 experimental-same 1628350 # same timestamp as GE
+  "$BASS" game set 1422450 "proton_run=Proton - Experimental"
+  play "$GE"
+  [ "$status" -eq 0 ]
+  assert_called "proton Proton - Experimental waitforexitandrun $BASS_ROOT/game/Game.exe TOOLS=$EXP:$SLR"
+  [ "$(cat "$AUTO")" = "PROTON_RUN=Proton - Experimental" ]
+  # newer (GE-Proton10-26 over GE-Proton10-25)
+  : >"$BASS_TEST_LOG"
+  "$BASS" game set 1422450 proton_run=proton-ge-custom
+  play "$GE"
+  assert_called "proton proton-ge-custom waitforexitandrun $BASS_ROOT/game/Game.exe TOOLS=$GESYS:$SLR"
+  [ "$(cat "$AUTO")" = "PROTON_RUN=proton-ge-custom" ]
+  [ -z "$(notified)" ]
+}
+
 @test "an unknown PROTON_RUN tool starts the game unchanged with a note" {
   "$BASS" game set 1422450 proton_run=GE-Proton8-1
   play "$GE"

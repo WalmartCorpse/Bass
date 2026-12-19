@@ -57,6 +57,14 @@ _proton_info() {
   printf '%s\t%s\t%s\n' "$ts" "$name" "$app"
 }
 
+# bass_proton_timestamp <dir>: print the tool's version timestamp. 1 if it
+# is not a readable tool.
+bass_proton_timestamp() {
+  local info
+  info="$(_proton_info "$1")" || return 1
+  printf '%s\n' "${info%%$'\t'*}"
+}
+
 # bass_proton_tools: print every installed tool, one per line:
 # <dir>\t<timestamp>\t<name>\t<require_tool_appid>. Directories are real
 # paths as found (with BASS_ROOT).
