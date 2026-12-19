@@ -45,7 +45,11 @@ BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
 # starts with Steam's Proton and is never retried.
 # shellcheck disable=SC1091
 . "$BASS_LIB/game-proton.sh" 2>/dev/null || true
-# 1.4 Task 9: source bench.sh here (after game-tearing.sh: hooks run in order).
+# Bench (lib/bench.sh): a pending `bass bench` logs this play with MangoHud;
+# its hook saves the run (after the tearing rule's: hooks run in order).
+# Without it the game starts unmeasured.
+# shellcheck disable=SC1091
+. "$BASS_LIB/bench.sh" 2>/dev/null || true
 
 # Per-game Bass Boost bookkeeping (see the end of this file):
 #   $XDG_RUNTIME_DIR/bass/game-boost/<pid>  one marker per running game that wants Boost
@@ -315,9 +319,27 @@ if [[ -n "$cap" ]]; then
     export MANGOHUD_CONFIG="no_display,fps_limit=$cap" # limiter only, no overlay
   fi
 fi
-# 1.4 Task 9: bench logging options (bass_bench_mangohud_opts) when a bench is
-# pending.
-if [[ "$G_MANGOHUD" == 1 || -n "$cap" ]]; then
+# Bench (lib/bench.sh, `bass bench <appid>`): while runs are wanted, MangoHud
+# logs 60 s from 20 s in, with no overlay (no_display) unless MANGOHUD=1 (then
+# its config file stays read: read_cfg); an FPS cap or a launch option's
+# MANGOHUD_CONFIG stays in front. Never changes a setting of the game's.
+bench=0
+if [[ -n "$appid" ]] && ((10#$appid > 0)) && declare -F bass_bench_pending >/dev/null &&
+  bass_bench_pending "$appid"; then
+  if bopts="$(bass_bench_mangohud_opts "$appid")" && [[ -n "$bopts" ]]; then
+    if [[ -n "${MANGOHUD_CONFIG:-}" ]]; then
+      export MANGOHUD_CONFIG="$MANGOHUD_CONFIG,$bopts"
+    elif [[ "$G_MANGOHUD" == 1 ]]; then
+      export MANGOHUD_CONFIG="read_cfg,$bopts"
+    else
+      export MANGOHUD_CONFIG="no_display,$bopts"
+    fi
+    bench=1
+  else
+    echo "bass-game: could not prepare the bench; starting without it" >&2
+  fi
+fi
+if [[ "$G_MANGOHUD" == 1 || -n "$cap" ]] || ((bench)); then
   mkdir -p "$(_game_logdir)" 2>/dev/null
   cmd=(mangohud "${cmd[@]}")
 fi
@@ -336,6 +358,10 @@ bass_sound_play bass-game-start
 # and the teardown below reads what the steps from here on record.
 if ! bass_run_record "$$" "APPID=${appid:-0}"; then
   echo "bass-game: could not write the game's run record; starting without it" >&2
+fi
+# Bench: this run's start time and settings, for the teardown that saves it.
+if ((bench)) && ! bass_bench_begin "$$" "$appid" "$pf_tool"; then
+  echo "bass-game: could not record the bench run; starting without it" >&2
 fi
 
 # The watcher, for every game: a unit outside Steam's process tree that runs
@@ -540,6 +566,11 @@ if [[ -n "$pf_tool" && -z "$G_PROTON_RUN" && -n "$appid" ]] && ((10#$appid > 0))
     echo "bass-game: the game crashed on start with $pf_from; starting it again with $pf_to" >&2
     sleep "$(bass_proton_window)" </dev/null >/dev/null 2>&1 3>&- &
     pf_timer=$!
+    # the retry's Proton goes into the bench run's settings (its log is the
+    # newest, the one saved)
+    if ((bench)) && ! bass_bench_begin "$$" "$appid" "$pf_new"; then
+      echo "bass-game: could not record the bench run; starting without it" >&2
+    fi
     start_game -retry
     finish_game
     if [[ -n "$pf_timer" ]]; then

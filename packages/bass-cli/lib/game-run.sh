@@ -6,7 +6,8 @@
 # Run record: $XDG_RUNTIME_DIR/bass/game-run/<pid>, one per running game,
 # named after its bass-game process. KEY=value lines, appended while the game
 # starts; for a key written twice the last line counts. Keys: APPID,
-# TEAR_GROUP, BENCH_START, HELPERS (space-separated helper names), SCOPE.
+# TEAR_GROUP, BENCH_START, BENCH_SNAP (lib/bench.sh), HELPERS (space-separated
+# helper names), SCOPE.
 # It lives in the session's runtime dir, so logout or reboot clears it.
 #
 # Teardown: bass_game_teardown <pid> runs once per game, at the game's exit in

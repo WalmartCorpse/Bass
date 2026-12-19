@@ -1,0 +1,176 @@
+#!/usr/bin/python3 -I
+"""bass-framestats: frame-time numbers from MangoHud CSV logs.
+
+Used by `bass game report` and `bass bench` (run as `python3 -I`: the logs
+and saved runs are only data).
+
+  bass-framestats <log.csv>            one JSON line: frames, avg_fps,
+                                       low_1_fps, low_01_fps, spikes, worst_ms
+  bass-framestats --text <log.csv>     the same for people (bass game report)
+  bass-framestats --bench <log.csv>    the JSON plus "seconds" (the frame
+                                       times added up), for bench
+  bass-framestats --compare <runs dir> the bench comparison (bass bench show)
+
+A log with fewer than 10 frames: exit 3 with a message on stderr.
+
+Compare: every <stamp>.json in the folder is one saved run (the --bench
+numbers plus "date", "start" and "settings"). A group is the runs whose
+settings are equal; groups are ordered by their newest run. After = the
+newest group, Before = the one before it. Each group shows the means across
+its runs and spread_pct = (max - min) / mean * 100 of its 1% lows. Noise
+rule: a difference counts only if both groups have at least 3 runs and the
+1% low differs by more than the larger spread.
+"""
+import csv
+import json
+import os
+import statistics
+import sys
+
+
+def frametimes(path):
+    ft = []
+    with open(path, newline="", encoding="utf-8", errors="replace") as fh:
+        rows = csv.reader(fh)
+        col = None
+        for row in rows:
+            if col is None:
+                if row and row[0].strip() == "fps" and "frametime" in [c.strip() for c in row]:
+                    col = [c.strip() for c in row].index("frametime")
+                continue
+            try:
+                v = float(row[col])
+            except (ValueError, IndexError):
+                continue
+            if v > 0:
+                ft.append(v)
+    return ft
+
+
+def stats(path):
+    ft = frametimes(path)
+    if len(ft) < 10:
+        print("bass game: the log has too few frames to report", file=sys.stderr)
+        sys.exit(3)
+    s = sorted(ft)
+
+    def pct(p):
+        return s[min(len(s) - 1, int(len(s) * p))]
+
+    med = statistics.median(ft)
+    r = {
+        "frames": len(ft),
+        "avg_fps": round(1000.0 / statistics.mean(ft), 1),
+        "low_1_fps": round(1000.0 / pct(0.99), 1),
+        "low_01_fps": round(1000.0 / pct(0.999), 1),
+        "spikes": sum(1 for v in ft if v > 2 * med),
+        "worst_ms": round(s[-1], 1),
+    }
+    return r, ft
+
+
+def number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def load_runs(folder):
+    runs = []
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return runs
+    for n in names:
+        if not n.endswith(".json") or n.startswith("."):
+            continue
+        try:
+            with open(os.path.join(folder, n), encoding="utf-8") as fh:
+                r = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(r, dict) or not all(number(r.get(k)) for k in ("avg_fps", "low_1_fps", "low_01_fps", "spikes")):
+            continue
+        if not isinstance(r.get("settings"), dict):
+            r["settings"] = {}
+        if not number(r.get("start")):
+            r["start"] = 0
+        runs.append(r)
+    runs.sort(key=lambda r: r["start"])
+    return runs
+
+
+def group_summary(runs):
+    lows = [float(r["low_1_fps"]) for r in runs]
+    mean_low = statistics.mean(lows)
+    newest = runs[-1]
+    return {
+        "date": str(newest.get("date", "")),
+        "runs": len(runs),
+        "avg_fps": round(float(statistics.mean(r["avg_fps"] for r in runs)), 1),
+        "low_1_fps": round(float(mean_low), 1),
+        "low_01_fps": round(float(statistics.mean(r["low_01_fps"] for r in runs)), 1),
+        "spikes": round(float(statistics.mean(r["spikes"] for r in runs)), 1),
+        "spread_pct": round((max(lows) - min(lows)) / mean_low * 100, 1) if mean_low > 0 else 0.0,
+        "settings": newest["settings"],
+        "_mean_low": mean_low,
+        "_spread": (max(lows) - min(lows)) / mean_low * 100 if mean_low > 0 else 0.0,
+    }
+
+
+def compare(folder):
+    runs = load_runs(folder)
+    # groups by equal settings, ordered by their newest run (runs are sorted)
+    groups = []
+    for r in runs:
+        key = json.dumps(r["settings"], sort_keys=True)
+        for g in groups:
+            if g[0] == key:
+                g[1].append(r)
+                groups.remove(g)
+                groups.append(g)
+                break
+        else:
+            groups.append((key, [r]))
+    after = group_summary(groups[-1][1]) if groups else None
+    before = group_summary(groups[-2][1]) if len(groups) > 1 else None
+    if not after or not before or after["runs"] < 3 or before["runs"] < 3 or before["_mean_low"] <= 0:
+        verdict, text = "need_runs", "Needs 3 runs of each to judge"
+    else:
+        delta = (after["_mean_low"] - before["_mean_low"]) / before["_mean_low"] * 100
+        spread = max(after["_spread"], before["_spread"])
+        if abs(delta) > spread:
+            word = "Better" if delta > 0 else "Worse"
+            verdict = word.lower()
+            text = f"{word}: 1% low {delta:+.0f}% (beyond the usual \u00b1{spread:.0f}% between runs)"
+        else:
+            verdict, text = "none", "No clear difference"
+    for g in (before, after):
+        if g:
+            del g["_mean_low"], g["_spread"]
+    return {"before": before, "after": after, "verdict": verdict, "text": text}
+
+
+def main(argv):
+    if len(argv) == 2 and argv[0] == "--compare":
+        print(json.dumps(compare(argv[1]), ensure_ascii=False))
+        return 0
+    mode = ""
+    if len(argv) == 2 and argv[0] in ("--text", "--bench"):
+        mode, argv = argv[0], argv[1:]
+    if len(argv) != 1:
+        print("usage: bass-framestats [--text|--bench] <log.csv> | --compare <runs dir>", file=sys.stderr)
+        return 2
+    r, ft = stats(argv[0])
+    if mode == "--text":
+        print(f"Frames: {r['frames']}")
+        print(f"Average: {r['avg_fps']} FPS")
+        print(f"1% low: {r['low_1_fps']} FPS   0.1% low: {r['low_01_fps']} FPS")
+        print(f"Stutters (frames over twice the usual time): {r['spikes']}   worst frame: {r['worst_ms']} ms")
+    else:
+        if mode == "--bench":
+            r["seconds"] = round(sum(ft) / 1000.0, 1)
+        print(json.dumps(r))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

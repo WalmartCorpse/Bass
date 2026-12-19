@@ -609,6 +609,20 @@ _game_proton() {
 
 _game_logdir() { bass_path "${XDG_DATA_HOME:-$HOME/.local/share}/bass/mangohud"; }
 
+# bass_framestats_path: the frame-time helper (libexec/bass-framestats,
+# installed beside the libraries as /usr/lib/bass/bass-framestats), shared by
+# `bass game report` and `bass bench`. BASS_FRAMESTATS overrides it; from the
+# source tree it is ../libexec/ next to lib/.
+bass_framestats_path() {
+  if [[ -n "${BASS_FRAMESTATS:-}" ]]; then
+    printf '%s\n' "$BASS_FRAMESTATS"
+  elif [[ -f "$BASS_LIB/bass-framestats" ]]; then
+    printf '%s\n' "$BASS_LIB/bass-framestats"
+  else
+    printf '%s\n' "$BASS_LIB/../libexec/bass-framestats"
+  fi
+}
+
 # _game_report [file]: frame-time summary of a MangoHud CSV log (newest by default).
 _game_report() {
   local json="$1" f="${2:-}"
@@ -617,47 +631,11 @@ _game_report() {
     [[ -n "$f" ]] || bass_die 3 "no MangoHud log yet: in a game with MangoHud on, press Shift_L+F2 to start and stop a log"
   fi
   [[ -f "$f" ]] || bass_die 2 "no such file: $f"
-  python3 - "$f" "$json" <<'PY'
-import csv, json, statistics, sys
-path, as_json = sys.argv[1], sys.argv[2] == "1"
-ft = []
-with open(path, newline="", encoding="utf-8", errors="replace") as fh:
-    rows = csv.reader(fh)
-    col = None
-    for row in rows:
-        if col is None:
-            if row and row[0].strip() == "fps" and "frametime" in [c.strip() for c in row]:
-                col = [c.strip() for c in row].index("frametime")
-            continue
-        try:
-            v = float(row[col])
-        except (ValueError, IndexError):
-            continue
-        if v > 0:
-            ft.append(v)
-if len(ft) < 10:
-    print("bass game: the log has too few frames to report", file=sys.stderr)
-    sys.exit(3)
-s = sorted(ft)
-def pct(p):
-    return s[min(len(s) - 1, int(len(s) * p))]
-med = statistics.median(ft)
-r = {
-    "frames": len(ft),
-    "avg_fps": round(1000.0 / statistics.mean(ft), 1),
-    "low_1_fps": round(1000.0 / pct(0.99), 1),
-    "low_01_fps": round(1000.0 / pct(0.999), 1),
-    "spikes": sum(1 for v in ft if v > 2 * med),
-    "worst_ms": round(s[-1], 1),
-}
-if as_json:
-    print(json.dumps(r))
-else:
-    print(f"Frames: {r['frames']}")
-    print(f"Average: {r['avg_fps']} FPS")
-    print(f"1% low: {r['low_1_fps']} FPS   0.1% low: {r['low_01_fps']} FPS")
-    print(f"Stutters (frames over twice the usual time): {r['spikes']}   worst frame: {r['worst_ms']} ms")
-PY
+  if [[ "$json" == 1 ]]; then
+    python3 -I "$(bass_framestats_path)" "$f"
+  else
+    python3 -I "$(bass_framestats_path)" --text "$f"
+  fi
 }
 
 bass_game_main() {
