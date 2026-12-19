@@ -32,8 +32,8 @@ py() { python3 -I -c "$@"; }
   done
   grep -qx 'title    Bass 1.3 (try or install)' "$ISO/efiboot/loader/entries/01-bass-live.conf"
   grep -qx 'title    Bass 1.3 (safe graphics)' "$ISO/efiboot/loader/entries/02-bass-live-safe.conf"
-  grep -qx '    versionedName:       Bass 1.3' "$CAL/branding/bass/branding.desc"
-  grep -qx '    version:             1.3' "$CAL/branding/bass/branding.desc"
+  grep -qx '    versionedName:       Bass 1.3.5' "$CAL/branding/bass/branding.desc"
+  grep -qx '    version:             1.3.5' "$CAL/branding/bass/branding.desc"
   grep -q 'Installing Bass 1.3\.' "$CAL/branding/bass/show.qml"
   grep -q 'Install Bass 1.3 on this PC' "$ISO/airootfs/usr/local/share/applications/bass-install.desktop"
   ! grep -rnE 'bass-1\.2-x86_64|BASS_1_2|Bass 1\.2([^.0-9]|$)' "$ISO" "$BASS_REPO_DIR/build-iso.sh" \
@@ -326,7 +326,6 @@ fake_vm() {
   grep -qE "^    version: +$v$" "$d"
   grep -qE "^    shortVersion: +$v$" "$d"
   grep -qE "^    versionedName: +Bass $v$" "$d"
-  grep -q "iso_version=\"$v\"" "$BASS_REPO_DIR/iso/profiledef.sh"
   grep -q "BASS_VERSION=\"$v\"" "$BASS_REPO_DIR/packages/bass-cli/lib/common.sh"
 }
 

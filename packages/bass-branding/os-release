@@ -1,5 +1,5 @@
 NAME="Bass"
-PRETTY_NAME="Bass 1.3"
+PRETTY_NAME="Bass 1.3.5"
 ID=bass
 ID_LIKE="cachyos arch"
 BUILD_ID=rolling
@@ -9,4 +9,4 @@ DOCUMENTATION_URL="https://github.com/WalmartCorpse/bass"
 SUPPORT_URL="https://github.com/WalmartCorpse/bass/issues"
 BUG_REPORT_URL="https://github.com/WalmartCorpse/bass/issues"
 LOGO=bass
-VERSION_ID=1.3
+VERSION_ID=1.3.5

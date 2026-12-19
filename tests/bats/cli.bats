@@ -28,13 +28,13 @@ teardown() { teardown_bass_env; }
 @test "bass version prints Bass 1.3" {
   run "$BASS" version
   [ "$status" -eq 0 ]
-  [ "$output" = "Bass 1.3" ]
+  [ "$output" = "Bass 1.3.5" ]
 }
 
 @test "every Bass package is version 1.3 (the packages/aur mirrors keep their upstream versions)" {
   local p n=0
   for p in "$BASS_REPO_DIR"/packages/bass-*/PKGBUILD; do
-    grep -qx 'pkgver=1.3' "$p" || { echo "not 1.3: $p" >&2; return 1; }
+    grep -qx 'pkgver=1.3.5' "$p" || { echo "not 1.3.5: $p" >&2; return 1; }
     n=$((n + 1))
   done
   [ "$n" -ge 6 ]
