@@ -408,9 +408,9 @@ SH
   cmp "$RULES" "$BASS_ROOT/owner-rules"
 }
 
-@test "bass-meta depends on drm_info (the tearing capability check)" {
+@test "bass-meta does not depend on drm_info (not in the Arch/CachyOS repos; without it the check says unknown, which allows tearing)" {
   deps=$(sed 's/#.*$//' "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
-  [[ "$deps" == *"'drm_info'"* ]]
+  [[ "$deps" != *"'drm_info'"* ]]
 }
 
 @test "the drm_info stub and its fixtures are documented" {

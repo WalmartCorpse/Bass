@@ -29,8 +29,8 @@
 #
 # Capability: KWin can tear only when the driver reports async page flips for
 # atomic commits (DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP, a drmGetCap device cap).
-# bass_tearing_supported reads it with `drm_info -j` (bass-meta depends on
-# drm_info) and caches yes|no in $XDG_RUNTIME_DIR/bass/tearing-supported
+# bass_tearing_supported reads it with `drm_info -j` when drm_info is installed
+# (it is not in the Arch/CachyOS repos, so bass-meta cannot depend on it) and caches yes|no in $XDG_RUNTIME_DIR/bass/tearing-supported
 # (once per boot: the runtime dir never outlives one).
 
 # The teardown hook (lib/game-run.sh), added once even if sourced again.

@@ -24,8 +24,6 @@ depends=(
   # gaming CPU scheduler while a game runs (scx_lavd --performance as a
   # transient unit, bass-root sched-on); nothing of it is enabled
   'scx-scheds'
-  # tearing capability check (bass_tearing_supported: drm_info -j, async page flips)
-  'drm_info'
   # frame generation, only for games whose Bass profile turns it on (bass game set <id> framegen=1)
   'lsfg-vk'
   # streaming / recording (Bass OBS preset: bass obs setup)
