@@ -51,7 +51,7 @@ teardown() {
 @test "check reports every item with sizes and deletes nothing" {
   run "$BASS" clean check --json
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '[.items[].id] == ["pkgcache","orphans","journal","shadercache"]'
+  echo "$output" | jq -e '[.items[].id] == ["pkgcache","orphans","journal","shadercache","shaderall"]'
   echo "$output" | jq -e '.items[0].bytes == 1610612736'
   echo "$output" | jq -e '.items[1].bytes == 4194304 and (.items[1].detail | test("3 unused packages: libfoo libbar libdep"))'
   echo "$output" | jq -e '.items[2].bytes == (1610612736 - 524288000)'
@@ -179,4 +179,101 @@ teardown() {
   post_upgrade 1.3-1 1.2-1
   # (1.4 adds its own once-only preset, bass-net-measure.timer: shape.bats)
   ! grep -q 'bass-clean-reminder\|nvidia' "$BASS_TEST_LOG" || false
+}
+
+# --- 1.4: shader cache size and cleanup ---
+
+# fake_game_running: a live process with a game-run record (bass_game_running)
+fake_game_running() {
+  export XDG_RUNTIME_DIR=/run/user/1000
+  mkdir -p "$BASS_ROOT/run/user/1000/bass/game-run"
+  sleep 60 &
+  GAMEPID=$!
+  echo APPID=100 >"$BASS_ROOT/run/user/1000/bass/game-run/$GAMEPID"
+}
+
+big_caches() { # <gib nvidia> <gib vkd3d> <gib nvidiav1>
+  local h="$BASS_ROOT/home/tester/.cache"
+  mkdir -p "$h/nvidia/GLCache" "$h/bass/vkd3d/100" "$STEAM/shadercache/100/nvidiav1"
+  truncate -s "$1G" "$h/nvidia/GLCache/c"
+  truncate -s "$2G" "$h/bass/vkd3d/100/c"
+  truncate -s "$3G" "$STEAM/shadercache/100/nvidiav1/c"
+}
+
+@test "stale vkd3d caches are offered with Steam's stale caches" {
+  local vk="$BASS_ROOT/home/tester/.cache/bass/vkd3d"
+  mkdir -p "$vk/100" "$vk/200" "$vk/3000000000" "$vk/notanid"
+  head -c 8192 /dev/zero >"$vk/200/c"
+  head -c 8192 /dev/zero >"$vk/100/c"
+  run "$BASS" clean check --json
+  echo "$output" | jq -e '.items[3].detail | test("of 2 uninstalled")'
+  run "$BASS" clean run --yes shadercache
+  [ "$status" -eq 0 ]
+  [ ! -e "$vk/200" ] && [ ! -e "$STEAM/shadercache/200" ]
+  [ -d "$vk/100" ] && [ -d "$vk/3000000000" ] && [ -d "$vk/notanid" ]
+}
+
+@test "shaderall is 0 bytes at 20 GiB or less" {
+  big_caches 10 9 0
+  run "$BASS" clean check --json
+  echo "$output" | jq -e '.items[4].id == "shaderall" and .items[4].bytes == 0'
+  run "$BASS" clean run --yes shaderall
+  [ "$status" -eq 0 ]
+  [ -d "$BASS_ROOT/home/tester/.cache/nvidia" ]
+}
+
+@test "shaderall above 20 GiB lists and removes nvidia, vkd3d and nvidiav1 dirs only" {
+  big_caches 12 6 3
+  mkdir -p "$BASS_ROOT/home/tester/.cache/mesa_shader_cache" "$STEAM/shadercache/100/other" "$STEAM/common/Game"
+  : >"$STEAM/common/Game/data.pak"
+  run "$BASS" clean check --json
+  echo "$output" | jq -e '.items[4].bytes > 21474836480 and (.items[4].detail | test("stutter"))'
+  # overlaps shadercache: not counted twice
+  echo "$output" | jq -e '.items[4].in_total == false and .total_bytes == ([.items[0:4][].bytes] | add)'
+  run "$BASS" clean run --yes shaderall
+  [ "$status" -eq 0 ]
+  [ ! -e "$BASS_ROOT/home/tester/.cache/nvidia" ]
+  [ ! -e "$BASS_ROOT/home/tester/.cache/bass/vkd3d" ]
+  [ ! -e "$STEAM/shadercache/100/nvidiav1" ]
+  [ -d "$BASS_ROOT/home/tester/.cache/mesa_shader_cache" ]
+  [ -d "$STEAM/shadercache/100/other" ]
+  [ -f "$STEAM/common/Game/data.pak" ]
+}
+
+@test "shaderall alone does not trigger the monthly notification" {
+  big_caches 25 0 0
+  printf '==> no candidate packages found for pruning\n' >"$FX/paccache"
+  printf 'Archived and active journals take up 100.0M in the file system.\n' >"$FX/journalctl"
+  touch "$BASS_ROOT/no-orphans"
+  rm -rf "$STEAM/shadercache/200"
+  run "$BASS" clean check --notify
+  ! grep -q '^notify-send' "$BASS_TEST_LOG"
+}
+
+@test "shaderall refuses while a game runs" {
+  big_caches 25 0 0
+  fake_game_running
+  run "$BASS" clean run --yes shaderall
+  kill "$GAMEPID"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"a game is running"* ]]
+  [ -d "$BASS_ROOT/home/tester/.cache/nvidia" ]
+}
+
+@test "stale shader caches are not cleaned while a game runs either" {
+  fake_game_running
+  run "$BASS" clean run --yes shadercache
+  kill "$GAMEPID"
+  [ "$status" -eq 1 ]
+  [ -d "$STEAM/shadercache/200" ]
+}
+
+@test "a record of a dead game does not block shaderall" {
+  big_caches 25 0 0
+  export XDG_RUNTIME_DIR=/run/user/1000
+  mkdir -p "$BASS_ROOT/run/user/1000/bass/game-run"
+  echo APPID=100 >"$BASS_ROOT/run/user/1000/bass/game-run/999999"
+  run "$BASS" clean run --yes shaderall
+  [ "$status" -eq 0 ]
+  [ ! -e "$BASS_ROOT/home/tester/.cache/nvidia" ]
 }

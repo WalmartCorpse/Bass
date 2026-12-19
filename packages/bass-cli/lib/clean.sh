@@ -10,8 +10,16 @@
 #          orphans      packages nothing needs any more (pacman -Qdtq)
 #          journal      system log above 500 MB (recent boots are kept for
 #                       the boot report)
-#          shadercache  Steam shader caches of games that are no longer
-#                       installed (no appmanifest_<id>.acf in any library)
+#          shadercache  shader caches of games that are no longer installed
+#                       (no appmanifest_<id>.acf in any library): Steam's
+#                       shadercache/<id> and Bass's ~/.cache/bass/vkd3d/<id>
+#          shaderall    all shader caches (~/.cache/nvidia, ~/.cache/bass/vkd3d
+#                       and every <library>/shadercache/*/nvidiav1), offered
+#                       only when together they are above 20 GiB. They rebuild
+#                       while you play, so first runs stutter again. It
+#                       overlaps shadercache, so it is left out of total_bytes
+#                       (JSON "in_total":false) and out of the notification.
+#        Shader caches are never cleaned while a game runs (exit 1).
 #        Snapshots are not an item: snapper already keeps only the last 10.
 #        --notify: one desktop notification if anything was found (the
 #        monthly user timer bass-clean-reminder.timer runs this).
@@ -20,7 +28,8 @@
 #        uses this after its own confirmation). --yes without items is an error.
 #        Root items go through bass-root clean-pkgcache|clean-orphans|clean-journal.
 
-BASS_CLEAN_ITEMS=(pkgcache orphans journal shadercache)
+BASS_CLEAN_ITEMS=(pkgcache orphans journal shadercache shaderall)
+_CLEAN_SHADER_LIMIT=21474836480
 _CLEAN_JOURNAL_KEEP=$((500 * 1024 * 1024))
 
 # _clean_bytes <"1.50 GiB"|"12.3 MiB"|"1.2G"|...>: print bytes (0 if unknown).
@@ -108,26 +117,65 @@ _clean_steam_libraries() {
   done
 }
 
-# _clean_stale_shadercaches: print shadercache/<id> dirs of uninstalled games.
+# _clean_installed <id> <libs>: 0 if some library has appmanifest_<id>.acf.
+_clean_installed() {
+  local id="$1" l
+  while IFS= read -r l; do
+    [[ -n "$l" && -f "$l/appmanifest_$id.acf" ]] && return 0
+  done <<<"$2"
+  return 1
+}
+
+# _clean_stale_shadercaches: print the shader cache dirs of uninstalled games:
+# <library>/shadercache/<id> and ~/.cache/bass/vkd3d/<id> (bass-game's DX12
+# cache, outside the game's folder). Nothing is called stale when no Steam
+# library is found.
 _clean_stale_shadercaches() {
-  local libs lib d id installed l
+  local libs lib d id
   libs="$(_clean_steam_libraries | sort -u)"
   [[ -n "$libs" ]] || return 0
+  {
+    while IFS= read -r lib; do
+      printf '%s\n' "$lib"/shadercache/*/
+    done <<<"$libs"
+    printf '%s\n' "$(bass_path "$HOME")"/.cache/bass/vkd3d/*/
+  } | while IFS= read -r d; do
+    d="${d%/}"
+    id="${d##*/}"
+    # Non-Steam shortcuts have ids >= 2^31 and no appmanifest: not "uninstalled".
+    if [[ ! -d "$d" || ! "$id" =~ ^[0-9]{1,10}$ ]] || ((10#$id >= 2147483648)); then
+      continue
+    fi
+    _clean_installed "$id" "$libs" || printf '%s\n' "$d"
+  done
+}
+
+# _clean_all_shader_dirs: print every shader cache dir that shaderall removes
+# (whole dirs, never anything else): NVIDIA's ~/.cache/nvidia, Bass's
+# ~/.cache/bass/vkd3d and Steam's <library>/shadercache/<id>/nvidiav1.
+_clean_all_shader_dirs() {
+  local h lib d
+  h="$(bass_path "$HOME")"
+  for d in "$h/.cache/nvidia" "$h/.cache/bass/vkd3d"; do
+    [[ -d "$d" ]] && printf '%s\n' "$d"
+  done
   while IFS= read -r lib; do
-    for d in "$lib"/shadercache/*/; do
-      d="${d%/}"
-      id="${d##*/}"
-      # Non-Steam shortcuts have ids >= 2^31 and no appmanifest: not "uninstalled".
-      if [[ ! -d "$d" || ! "$id" =~ ^[0-9]{1,10}$ ]] || ((10#$id >= 2147483648)); then
-        continue
-      fi
-      installed=0
-      while IFS= read -r l; do
-        [[ -f "$l/appmanifest_$id.acf" ]] && { installed=1; break; }
-      done <<<"$libs"
-      ((installed)) || printf '%s\n' "$d"
+    for d in "$lib"/shadercache/*/nvidiav1; do
+      [[ -d "$d" ]] && printf '%s\n' "$d"
     done
-  done <<<"$libs"
+  done < <(_clean_steam_libraries | sort -u)
+}
+
+# bass_shader_cache_bytes: print the total size of all shader caches (apparent
+# size, like du -sb), each dir counted once.
+bass_shader_cache_bytes() {
+  local d b total=0
+  while IFS= read -r d; do
+    [[ -n "$d" ]] || continue
+    b="$(du -sb -- "$d" 2>/dev/null | cut -f1)"
+    total=$((total + ${b:-0}))
+  done < <(_clean_all_shader_dirs)
+  printf '%s\n' "$total"
 }
 
 _clean_shadercache_scan() {
@@ -142,6 +190,31 @@ _clean_shadercache_scan() {
   printf '%s\t%s\n' "$total" "shader caches of $n uninstalled games"
 }
 
+_clean_shaderall_scan() {
+  local total
+  total="$(bass_shader_cache_bytes)"
+  if ((total > _CLEAN_SHADER_LIMIT)); then
+    printf '%s\t%s\n' "$total" "all shader caches use $(_clean_human "$total"); they rebuild while you play, so first runs stutter again"
+  else
+    printf '0\tshader caches use %s, under 20 GiB\n' "$(_clean_human "$total")"
+  fi
+}
+
+# _clean_game_guard: 0 if no game runs. Shader caches are never cleaned while
+# a game runs (its own cache is in use). If the check itself is not there,
+# refuse.
+_clean_game_guard() {
+  # shellcheck source=packages/bass-cli/lib/game-run.sh
+  . "${BASS_LIB:-/usr/lib/bass}/game-run.sh" 2>/dev/null || {
+    echo "bass clean: could not check whether a game runs; shader caches left alone" >&2
+    return 1
+  }
+  if bass_game_running; then
+    echo "bass clean: a game is running; clean shader caches after it ends" >&2
+    return 1
+  fi
+}
+
 # _clean_scan_all: print "<id>\t<bytes>\t<detail>" for every item.
 _clean_scan_all() {
   local id
@@ -151,15 +224,20 @@ _clean_scan_all() {
 }
 
 _clean_check() {
-  local json="$1" notify="$2" scan id bytes detail total=0 items="" found=0
+  local json="$1" notify="$2" scan id bytes detail in_total total=0 items="" found=0
   scan="$(_clean_scan_all)"
   while IFS=$'\t' read -r id bytes detail; do
     [[ "$bytes" =~ ^[0-9]+$ ]] || bytes=0
     [[ -n "$detail" ]] || detail="could not read"
-    total=$((total + bytes))
-    [[ "$id" == orphans && "$detail" != "no unused packages" ]] && found=1
-    ((bytes > 0)) && found=1
-    items+="${items:+,}{\"id\":\"$id\",\"bytes\":$bytes,\"detail\":$(jq -Rn --arg d "$detail" '$d')}"
+    # shaderall overlaps shadercache: a "start over" item, not extra space
+    in_total=true
+    [[ "$id" == shaderall ]] && in_total=false
+    if [[ "$in_total" == true ]]; then
+      total=$((total + bytes))
+      [[ "$id" == orphans && "$detail" != "no unused packages" ]] && found=1
+      ((bytes > 0)) && found=1
+    fi
+    items+="${items:+,}{\"id\":\"$id\",\"bytes\":$bytes,\"detail\":$(jq -Rn --arg d "$detail" '$d'),\"in_total\":$in_total}"
   done <<<"$scan"
   if ((json)); then
     printf '{"items":[%s],"total_bytes":%s}\n' "$items" "$total"
@@ -182,9 +260,16 @@ _clean_do() {
   case "$id" in
     pkgcache | orphans | journal) bass_root "clean-$id" ;;
     shadercache)
+      _clean_game_guard || return 1
       while IFS= read -r d; do
         [[ -n "$d" ]] && rm -rf -- "$d"
       done < <(_clean_stale_shadercaches)
+      ;;
+    shaderall)
+      _clean_game_guard || return 1
+      while IFS= read -r d; do
+        [[ -n "$d" ]] && rm -rf -- "$d"
+      done < <(_clean_all_shader_dirs)
       ;;
   esac
 }
