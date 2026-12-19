@@ -79,6 +79,10 @@ Time and waits in `bass net`: `BASS_NOW` (unix seconds) stands in for the
 clock (the measurement's `DATE` and its age), and `BASS_NET_SLEEP` replaces
 every wait's length (shape.bats sets it to 0).
 
+`bass speed status`: `BASS_SPEED_WAIT` (seconds, 1-99, default 5) is the
+timeout for each outside check (fan state, shader cache size); speed.bats
+sets it to 1 to prove a hanging `systemctl` or `du` is cut off.
+
 `drm_info -j` prints the DRM devices JSON in `$DRM_INFO_JSON` (default
 `fixtures/drm_info-async.json`), like `kscreen-doctor`; its `.rc` fixture is
 checked first, so a failing `-j` prints nothing. Both fixtures have two

@@ -290,7 +290,7 @@ SH
   [ "$output" = unknown ]
 }
 
-@test "driver without async flips -> no rule, and bass-game says tearing is not supported" {
+@test "driver without async flips -> no rule, speed status says not supported" {
   export DRM_INFO_JSON="$BASS_REPO_DIR/tests/stubs/fixtures/drm_info-noasync.json"
   "$BASS" game set 730 tearing=on
   winclass 730 cs2
@@ -304,6 +304,11 @@ SH
   # what the Speed page reads
   run lib 'bass_tearing_supported'
   [ "$output" = no ]
+  # and the Speed page says it
+  run "$BASS" speed status --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.tearing_supported == "no"'
+  echo "$output" | jq -e '.items[] | select(.id == "tearing") | .on == false and .text == "Tearing isn'"'"'t supported by the graphics driver yet"'
 }
 
 @test "drm_info missing -> unknown, rule written" {
