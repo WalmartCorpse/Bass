@@ -109,6 +109,25 @@ nodrm() {
   is sched false "Gaming scheduler: not available on this kernel"
 }
 
+@test "sched: the owner's own scheduler runs (no Bass record) -> grey, left alone" {
+  sched_ext
+  echo enabled >"$BASS_ROOT/sys/kernel/sched_ext/state"
+  speed
+  is sched false "Gaming scheduler: another scheduler is running; Bass leaves it alone"
+  rm "$BASS_ROOT/usr/bin/scx_lavd"
+  speed
+  is sched false "Gaming scheduler: another scheduler is running; Bass leaves it alone"
+}
+
+@test "sched: Bass's own scx_lavd runs (record /run/bass/sched) -> on while you play" {
+  sched_ext
+  echo enabled >"$BASS_ROOT/sys/kernel/sched_ext/state"
+  mkdir -p "$BASS_ROOT/run/bass"
+  echo bass-scx >"$BASS_ROOT/run/bass/sched"
+  speed
+  is sched true "Gaming scheduler: on while you play"
+}
+
 @test "gpu_lock and background have one text each" {
   speed
   is gpu_lock true "Steady GPU clocks: on while you play competitive games"
@@ -232,8 +251,19 @@ nodrm() {
   mkdir -p "$NV"
   truncate -s 21474836481 "$NV/cache.bin"
   speed
-  is shader true "Shader cache: 20 GB of 12 GB"
+  is shader true "Shader cache: 20 GB (NVIDIA's own limit is 12 GB per cache)"
   [ "$(echo "$out" | jq -r .shader_note)" = true ]
+}
+
+@test "shader: exactly at the 12 GB limit -> the plan's text; one byte over -> the limit note" {
+  mkdir -p "$NV"
+  truncate -s 12884901888 "$NV/cache.bin"
+  speed
+  is shader true "Shader cache: 12 GB of 12 GB"
+  truncate -s 12884901889 "$NV/cache.bin"
+  speed
+  is shader true "Shader cache: 12 GB (NVIDIA's own limit is 12 GB per cache)"
+  [ "$(echo "$out" | jq -r .shader_note)" = false ]
 }
 
 @test "shader: exactly 20 GiB -> no note" {
@@ -276,21 +306,41 @@ nodrm() {
   [ ! -e "$BASS_ROOT/run/bass" ]
 }
 
-@test "a hanging check is cut off: the fan and shader checks are bounded" {
-  local d="$BASS_ROOT/hang"
+@test "hanging checks are cut off, all three at once: drm_info, fans (systemctl) and shader (du)" {
+  local d="$BASS_ROOT/hang" t0 ms
   mkdir -p "$d" "$NV"
   truncate -s 1000 "$NV/cache.bin"
   printf '#!/bin/sh\nsleep 30\n' >"$d/systemctl"
   printf '#!/bin/sh\nsleep 30\n' >"$d/du"
-  chmod +x "$d/systemctl" "$d/du"
+  printf '#!/bin/sh\nsleep 30\n' >"$d/drm_info"
+  chmod +x "$d/systemctl" "$d/du" "$d/drm_info"
   export PATH="$d:$PATH" BASS_SPEED_WAIT=1
-  SECONDS=0
+  t0="$(date +%s%N)"
   speed
-  [ "$SECONDS" -lt 10 ]
+  ms=$((($(date +%s%N) - t0) / 1000000))
+  # one bound, not three after another (that would be over 3000 ms)
+  [ "$ms" -lt 2500 ] || { echo "took $ms ms" >&2; return 1; }
+  is tearing true "Tearing allowed: competitive games (lowest latency)"
+  [ "$(echo "$out" | jq -r .tearing_supported)" = unknown ]
+  [ ! -e "$BASS_ROOT/run/user/1000/bass/tearing-supported" ]
   is fans false "Fans: BIOS curve (fan check failed)"
   is shader false "Shader cache: size not known right now"
   [ "$(echo "$out" | jq -r .shader_bytes)" = 0 ]
   [ "$(echo "$out" | jq -r .shader_note)" = false ]
+}
+
+@test "a hanging drm_info alone is cut off at BASS_SPEED_WAIT" {
+  local d="$BASS_ROOT/hang" t0 ms
+  mkdir -p "$d"
+  printf '#!/bin/sh\nsleep 30\n' >"$d/drm_info"
+  chmod +x "$d/drm_info"
+  export PATH="$d:$PATH" BASS_SPEED_WAIT=1
+  t0="$(date +%s%N)"
+  speed
+  ms=$((($(date +%s%N) - t0) / 1000000))
+  [ "$ms" -lt 2500 ] || { echo "took $ms ms" >&2; return 1; }
+  [ "$(echo "$out" | jq -r .tearing_supported)" = unknown ]
+  is fans true "Fans: case fans ramp earlier while you play"
 }
 
 # ---- packaging --------------------------------------------------------------------
