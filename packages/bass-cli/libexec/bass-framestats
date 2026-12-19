@@ -19,7 +19,8 @@ settings are equal; groups are ordered by their newest run. After = the
 newest group, Before = the one before it. Each group shows the means across
 its runs and spread_pct = (max - min) / mean * 100 of its 1% lows. Noise
 rule: a difference counts only if both groups have at least 3 runs and the
-1% low differs by more than the larger spread.
+1% low differs by more than the larger spread, with a floor of 1% (capped runs
+have none), and rounds to at least 1%.
 """
 import csv
 import json
@@ -48,7 +49,11 @@ def frametimes(path):
 
 
 def stats(path):
-    ft = frametimes(path)
+    try:
+        ft = frametimes(path)
+    except (OSError, csv.Error, UnicodeError):
+        print("bass game: the log could not be read (not a MangoHud log, or damaged)", file=sys.stderr)
+        sys.exit(3)
     if len(ft) < 10:
         print("bass game: the log has too few frames to report", file=sys.stderr)
         sys.exit(3)
@@ -136,8 +141,10 @@ def compare(folder):
         verdict, text = "need_runs", "Needs 3 runs of each to judge"
     else:
         delta = (after["_mean_low"] - before["_mean_low"]) / before["_mean_low"] * 100
-        spread = max(after["_spread"], before["_spread"])
-        if abs(delta) > spread:
+        # floor 1%: frame-capped runs have no spread at all, and a change has
+        # to show as at least 1% in the text to count
+        spread = max(after["_spread"], before["_spread"], 1.0)
+        if abs(delta) > spread and round(abs(delta)) >= 1:
             word = "Better" if delta > 0 else "Worse"
             verdict = word.lower()
             text = f"{word}: 1% low {delta:+.0f}% (beyond the usual \u00b1{spread:.0f}% between runs)"

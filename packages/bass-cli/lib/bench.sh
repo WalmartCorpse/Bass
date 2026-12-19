@@ -186,25 +186,32 @@ _bench_save() {
   local -a logs=()
   stamp="$(date -d "@$start" +%Y%m%d-%H%M%S 2>/dev/null)-$pid"
   fs="$(bass_framestats_path)"
-  if [[ ! -e "$d/runs/$stamp.json" && -d "$d/incoming" ]]; then
+  if [[ -d "$d/incoming" ]]; then
     # this run's logs, newest first
     mapfile -t logs < <(find "$d/incoming" -maxdepth 1 -type f -name '*.csv' -newermt "@$((start - 1))" \
       -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
-    for f in "${logs[@]}"; do
-      [[ "$f" == *_summary.csv ]] && continue
-      s="$(python3 -I "$fs" --bench "$f" 2>/dev/null)" || continue
-      jq -e '.seconds >= 55' <<<"$s" >/dev/null 2>&1 || continue
-      mkdir -p "$d/runs" 2>/dev/null || return 1
-      if ! { jq -c --arg date "$(date -d "@$start" +%F)" --argjson start "$start" --argjson settings "$snap" \
-        '. + {date: $date, start: $start, settings: $settings}' <<<"$s" >"$d/runs/.$stamp.json.part" 2>/dev/null &&
-        mv -f "$f" "$d/runs/$stamp.csv" 2>/dev/null &&
-        mv -f "$d/runs/.$stamp.json.part" "$d/runs/$stamp.json" 2>/dev/null; }; then
-        rm -f "$d/runs/.$stamp.json.part"
-        return 1
-      fi
-      break
-    done
-    # the rest of this run's logs (short ones, summaries) go
+    # save the newest full one, unless this run is saved already. Copied in
+    # (csv, then json, which marks the run saved), removed from incoming/
+    # below: a kill at any point leaves the log in incoming/ for the rerun,
+    # never a csv without its json.
+    if [[ ! -e "$d/runs/$stamp.json" ]]; then
+      for f in "${logs[@]}"; do
+        [[ "$f" == *_summary.csv ]] && continue
+        s="$(python3 -I "$fs" --bench "$f" 2>/dev/null)" || continue
+        jq -e '.seconds >= 55' <<<"$s" >/dev/null 2>&1 || continue
+        mkdir -p "$d/runs" 2>/dev/null || return 1
+        if ! { jq -c --arg date "$(date -d "@$start" +%F)" --argjson start "$start" --argjson settings "$snap" \
+          '. + {date: $date, start: $start, settings: $settings}' <<<"$s" >"$d/runs/.$stamp.json.part" 2>/dev/null &&
+          cp -f -- "$f" "$d/runs/.$stamp.csv.part" 2>/dev/null &&
+          mv -f "$d/runs/.$stamp.csv.part" "$d/runs/$stamp.csv" 2>/dev/null &&
+          mv -f "$d/runs/.$stamp.json.part" "$d/runs/$stamp.json" 2>/dev/null; }; then
+          rm -f "$d/runs/.$stamp.json.part" "$d/runs/.$stamp.csv.part"
+          return 1
+        fi
+        break
+      done
+    fi
+    # this run's logs go (the saved one, short ones, summaries)
     for f in "${logs[@]}"; do rm -f "$f"; done
     # logs from before this run: left by a run whose teardown never came
     if ! _bench_others_logging "$pid" "$id"; then
@@ -216,10 +223,12 @@ _bench_save() {
   : >"$d/runs/.$stamp.counted" 2>/dev/null || return 1
   left=$(($(_bench_want "$id") - 1))
   ((left >= 0)) || left=0
-  _bench_want_set "$id" "$left"
   name="$(_game_name "$id" 2>/dev/null)"
   [[ -n "$name" ]] || name="the game"
-  if ((left > 0)); then
+  if ! _bench_want_set "$id" "$left"; then
+    _bench_notify "Measured $name, but Bass could not update how many runs are left."
+    return 1
+  elif ((left > 0)); then
     _bench_notify "Measured $name: $left more run$( ((left == 1)) || echo s) to go. Play the same map or route each time."
   else
     _bench_notify "Measured $name: all runs done. The results are in Control Center > Games."
@@ -303,12 +312,32 @@ _bench_show() {
 }
 
 # _bench_clear <appid>: forget the request and every saved run of the game.
+# Under the teardown's lock, so a game saving a run right now finishes first.
 _bench_clear() {
-  local id
+  local id d fd=""
   id="$(_bench_id "${1:-}")" || bass_die 2 "usage: bass bench clear <appid>"
-  _bench_want_set "$id" 0
-  rm -rf "$(_bench_data "$id")" || bass_die 1 "could not remove the saved runs"
+  d="$(_bench_data "$id")"
+  if [[ ! -e "$(_bench_wantfile "$id")" && ! -e "$d" ]]; then
+    echo "Nothing to clear for game $id"
+    return 0
+  fi
+  if [[ -d "$d" ]]; then
+    { exec {fd}>>"$d/.lock"; } 2>/dev/null || bass_die 1 "could not remove the saved runs"
+    flock -w 30 "$fd" 2>/dev/null || bass_die 1 "a game is saving a run right now; try again in a moment"
+  fi
+  _bench_want_set "$id" 0 || bass_die 1 "could not remove the bench request"
+  rm -rf "$d" || bass_die 1 "could not remove the saved runs"
+  [[ -n "$fd" ]] && exec {fd}>&-
   echo "Bench cleared for game $id"
+}
+
+_bench_usage() {
+  cat >&2 <<'USAGE'
+Usage: bass bench <appid> [--runs N]     (measure the next N plays, 1-10; default 3)
+       bass bench show <appid> [--json]  (before and after, with the verdict)
+       bass bench clear <appid>          (forget the request and the saved runs)
+USAGE
+  return 2
 }
 
 bass_bench_main() {
@@ -321,16 +350,15 @@ bass_bench_main() {
     esac
   done
   case "${args[0]:-}" in
-    show) _bench_show "${args[1]:-}" "$json" ;;
-    clear) _bench_clear "${args[1]:-}" ;;
-    "" | -h | --help)
-      cat >&2 <<'USAGE'
-Usage: bass bench <appid> [--runs N]     (measure the next N plays, 1-10; default 3)
-       bass bench show <appid> [--json]  (before and after, with the verdict)
-       bass bench clear <appid>          (forget the request and the saved runs)
-USAGE
-      return 2
+    show)
+      ((${#args[@]} == 2)) || { _bench_usage; return 2; }
+      _bench_show "${args[1]}" "$json"
       ;;
+    clear)
+      ((${#args[@]} == 2)) || { _bench_usage; return 2; }
+      _bench_clear "${args[1]}"
+      ;;
+    "" | -h | --help) _bench_usage ;;
     *) _bench_arm "${args[@]}" ;;
   esac
 }

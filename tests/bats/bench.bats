@@ -387,3 +387,97 @@ Stutters (frames over twice the usual time): 10   worst frame: 50.0 ms" ]
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/bench.sh" "$BASS_REPO_DIR/packages/bass-cli/lib/game.sh" "$GAME"
 }
+
+@test "a malformed log gets a plain message and exit 3, never a traceback" {
+  local d="$BASS_ROOT/logs"
+  mkdir -p "$d"
+  head -c 4096 /dev/urandom >"$d/garbage.csv"
+  run "$BASS" game report "$d/garbage.csv"
+  [ "$status" -eq 3 ]
+  [[ "$output" != *Traceback* && "$output" == "bass game: "* ]]
+  # a field larger than the csv module's limit (128 KiB)
+  { echo "fps,frametime"; printf '100,'; head -c 200000 /dev/zero | tr '\0' 'x'; echo; } >"$d/big.csv"
+  run "$BASS" game report "$d/big.csv"
+  [ "$status" -eq 3 ]
+  [[ "$output" != *Traceback* && "$output" == "bass game: the log could not be read"* ]]
+  # unreadable (a folder): the helper says so plainly too
+  run python3 -I "$FS" "$d"
+  [ "$status" -eq 3 ]
+  [[ "$output" != *Traceback* && "$output" == "bass game: the log could not be read"* ]]
+  # bench skips such a log: nothing saved, count unchanged
+  "$BASS" bench 570
+  mkdir -p "$RUN" "$DATA/570/incoming"
+  printf '%s\n' APPID=570 "BENCH_START=$(($(date +%s) - 300))" 'BENCH_SNAP={}' >"$RUN/4343"
+  cp "$d/big.csv" "$DATA/570/incoming/x.csv"
+  run lib '_bench_teardown 4343'
+  [ "$status" -eq 0 ]
+  [ -z "$(find "$DATA/570" -name '*.json')" ]
+  [ "$(cat "$WANT/570.want")" = 3 ]
+}
+
+@test "capped runs (spread 0): the noise floor is ±1%" {
+  local a='{"FPS_CAP":"auto","SCHED":"off"}' b='{"FPS_CAP":"auto","SCHED":"on"}'
+  fake_run 401 100 "$a"
+  fake_run 402 100 "$a"
+  fake_run 403 100 "$a"
+  fake_run 404 100.4 "$b"
+  fake_run 405 100.4 "$b"
+  fake_run 406 100.4 "$b"
+  run "$BASS" bench show 570 --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.before.spread_pct == 0 and .verdict == "none" and .text == "No clear difference"'
+  run "$BASS" bench clear 570
+  fake_run 411 100 "$a"
+  fake_run 412 100 "$a"
+  fake_run 413 100 "$a"
+  fake_run 414 103 "$b"
+  fake_run 415 103 "$b"
+  fake_run 416 103 "$b"
+  run "$BASS" bench show 570 --json
+  echo "$output" | jq -e '.verdict == "better" and .text == "Better: 1% low +3% (beyond the usual ±1% between runs)"'
+}
+
+@test "show and clear: extra arguments are usage errors; clear says when there was nothing" {
+  run "$BASS" bench show 570 571
+  [ "$status" -eq 2 ]
+  [[ "$output" == *Usage* ]]
+  run "$BASS" bench clear 570 x
+  [ "$status" -eq 2 ]
+  [[ "$output" == *Usage* ]]
+  run "$BASS" bench clear 570
+  [ "$status" -eq 0 ]
+  [ "$output" = "Nothing to clear for game 570" ]
+  "$BASS" bench 570
+  run "$BASS" bench clear 570
+  [ "$status" -eq 0 ]
+  [ "$output" = "Bench cleared for game 570" ]
+  [ ! -e "$WANT/570.want" ]
+}
+
+@test "a count that cannot be written is not reported as a new count" {
+  "$BASS" bench 570
+  mkdir -p "$RUN" "$DATA/570/incoming"
+  printf '%s\n' APPID=570 "BENCH_START=$(($(date +%s) - 300))" 'BENCH_SNAP={}' >"$RUN/4444"
+  csv 9 >"$DATA/570/incoming/x.csv"
+  run lib '_bench_want_set() { return 1; }; _bench_teardown 4444'
+  [ -n "$(find "$DATA/570/runs" -name '*.json')" ]
+  n="$(notified)"
+  [[ "$n" == *"Measured Dota 2"* && "$n" == *"could not update"* && "$n" != *"to go"* ]]
+}
+
+@test "the save leaves no csv without its json (a kill can leave only the json, then a rerun finishes)" {
+  "$BASS" bench 570
+  mkdir -p "$RUN" "$DATA/570/incoming"
+  printf '%s\n' APPID=570 "BENCH_START=$(($(date +%s) - 300))" 'BENCH_SNAP={}' >"$RUN/4545"
+  csv 9 >"$DATA/570/incoming/x.csv"
+  # the run's json is in place but the log was never taken out of incoming/
+  run lib '_bench_teardown 4545'
+  j="$(find "$DATA/570/runs" -name '*.json')"
+  cp "${j%.json}.csv" "$DATA/570/incoming/x.csv"
+  rm "$DATA/570/runs/.$(basename "${j%.json}").counted"
+  echo 3 >"$WANT/570.want"
+  run lib '_bench_teardown 4545'
+  [ -z "$(ls -A "$DATA/570/incoming")" ]
+  [ "$(find "$DATA/570/runs" -name '*.json' | wc -l)" -eq 1 ]
+  [ "$(cat "$WANT/570.want")" = 2 ]
+}
