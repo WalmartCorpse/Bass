@@ -11,7 +11,8 @@ from .base import Page
 SETUP_LABEL = "Set up 7.1"
 
 ON_TEXT = ("<b>7.1 surround is on.</b><br>Games play in 7.1 on your headphones. Competitive games "
-           "(CS2, Deadlock, Apex ...) also get clearer footsteps and callouts, automatically.")
+           "(CS2, Deadlock, Apex ...) make their own 3D sound, so they get clean stereo with clearer "
+           "footsteps and callouts instead, automatically. Set their audio to Headphones in the game.")
 OFF_TEXT = ("<b>7.1 surround is off.</b><br>Games play in normal stereo. Set it up once: games then get "
             "7.1 on your headphones, and competitive games clearer footsteps.")
 UPDATE_TEXT = "7.1 was updated for Bass 1.3: it switches over next time you log in."

@@ -559,10 +559,12 @@ for n in ("bass_hear_chat", "bass_hear_music", "bass_hear_system"):
     assert "lim" not in nodes(by[n]), n
 sofa = lambda n: any(x["type"] == "sofa" for x in by[n]["filter.graph"]["nodes"])
 sur = sys.argv[2] != "eq"
-assert sofa("bass_hear_game") == sur and sofa("bass_hear_game_comp") == sur, sys.argv[2]
+assert sofa("bass_hear_game") == sur, sys.argv[2]
+# competitive games do their own 3D sound: never a second HRTF on top
+assert not sofa("bass_hear_game_comp"), sys.argv[2]
 assert not sofa("bass_hear_game_stereo")
 assert by["bass_hear_game_stereo"]["capture.props"]["audio.channels"] == 2
-assert by["bass_hear_game_comp"]["capture.props"]["audio.channels"] == (8 if sur else 2)
+assert by["bass_hear_game_comp"]["capture.props"]["audio.channels"] == 2
 PY
   done
 }
@@ -575,8 +577,8 @@ PY
 a = sinks(sys.argv[1])["bass_hear_game_comp"]; N = nodes(a)
 for side, s in ((0, "L"), (1, "R")):
     hops = [h[0] for h in path(a, side)]
-    assert hops[0] == "spFL" and hops[1] == "mix" + s, hops
-    assert hops[2:] == ["e%s_pre" % s] + ["e%s_%d" % (s, i) for i in range(1, 11)] + \
+    assert not any(h.startswith(("sp", "mix")) for h in hops), hops
+    assert hops == ["e%s_pre" % s] + ["e%s_%d" % (s, i) for i in range(1, 11)] + \
         ["c%s_%d" % (s, i) for i in (1, 2, 3)] + ["comp", "lim"], hops
     want = [("bq_lowshelf", 120, -4, 0.7), ("bq_peaking", 2500, 4, 0.9), ("bq_peaking", 5000, 2, 1.5)]
     got = [(N["c%s_%d" % (s, i)]["label"], N["c%s_%d" % (s, i)]["control"]["Freq"],
