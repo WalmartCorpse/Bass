@@ -42,7 +42,7 @@ class NetworkPage(Page):
         self.measure_btn.clicked.connect(self.measure)
         row = QHBoxLayout()
         row.addWidget(self.measure_btn)
-        row.addWidget(QLabel("Takes about half a minute and uses 1 to 1.5 GB of data."))
+        row.addWidget(QLabel("Takes about half a minute and uses up to about 1.25 GB of data."))
         row.addStretch(1)
         self.lay.addLayout(row)
         router.setWordWrap(True)
@@ -71,7 +71,7 @@ class NetworkPage(Page):
             elif code == 3:
                 self.say("No wired network link.")
             else:
-                self.say("That did not work: " + bass_said(out, "bass net", f"exit {code}"))
+                self.say("That did not work: " + bass_said(out, ("bass net", "bass"), f"exit {code}"))
             self._shape()
         self._measure_proc = run_process(self.client.net_measure_argv(), done, self, merged=True)
 

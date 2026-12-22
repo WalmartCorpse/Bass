@@ -5,9 +5,10 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from ..client import BassClient
 
 
-def bass_said(out: str, prefix: str, fallback: str) -> str:
-    """The message of a failed bass command: its last "<prefix>: ..." line."""
-    said = [ln.strip()[len(prefix) + 2:] for ln in out.splitlines() if ln.strip().startswith(prefix + ": ")]
+def bass_said(out: str, prefixes: tuple[str, ...], fallback: str) -> str:
+    """The message of a failed bass command: its last "<prefix>: ..." line.
+    Modules say "bass <module>: ", bass_die says "bass: "."""
+    said = [ln.strip()[len(p) + 2:] for ln in out.splitlines() for p in prefixes if ln.strip().startswith(p + ": ")]
     return said[-1] if said else fallback
 
 

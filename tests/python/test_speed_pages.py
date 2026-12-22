@@ -13,9 +13,10 @@ from bass_cc.client import (BassClient, BassError, CleanItem, CleanReport, Disco
                             SpeedItem, SpeedStatus)
 from test_gui_smoke import FakeClient, _page, _py_exit, _wait, qapp  # noqa: F401
 
-NVENC = "Discord screen share can't use the graphics card on Linux yet. For real streaming use OBS (Extras)."
+NVENC = ("Discord screen share can't use the graphics card on Linux yet. Bass lets the stream drop frames before "
+         "your game does. Tip: 720p 30 fps (1080p 30 fps with Nitro). For real streaming use OBS (Extras).")
 ROUTER = "Another device at home can still slow your ping; only the router can fix that."
-TIP = "In the share window, pick 1080p and 30 fps once; Vesktop remembers it."
+TIP = "Pick your quality once in the share window; Vesktop remembers it."
 LINE = {"down_kbit": 940000, "up_kbit": 45000, "idle_ms": 8, "loaded_down_ms": 46, "loaded_up_ms": 12,
         "date": 1797595200, "link_mbps": 1000}
 
@@ -129,6 +130,41 @@ def test_speed_page_says_why_the_cleanup_did_not_happen(qapp, monkeypatch):
     assert page.clean_btn.isEnabled() and page.shader_note.isVisibleTo(page)
 
 
+def test_speed_page_says_when_there_was_nothing_to_clean(qapp, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+
+    class Empty(FakeClient):
+        def speed(self): return speed(True)
+        def clean_shaders_argv(self): return _py_exit(0, "")
+    _w, page = _speed_page(qapp, Empty())
+    page.clean_btn.click()
+    _wait(qapp, lambda: "nothing to clean" in page.status.text())
+    assert page.status.text() == "There was nothing to clean."
+
+
+def test_speed_page_drops_old_lines_when_the_read_fails_or_shrinks(qapp):
+    class Changing(FakeClient):
+        state = speed(True)
+
+        def speed(self):
+            if self.state is None:
+                raise BassError("bass speed status failed (exit 1)")
+            return self.state
+    w, page = _speed_page(qapp, Changing())
+    w.client.state = SpeedStatus([SpeedItem("sched", True, "one")])
+    page.refresh()
+    _wait(qapp, lambda: not page.items[1].isVisibleTo(page))
+    assert page.items[0].isVisibleTo(page) and not page.items[1].isVisibleTo(page)
+    w.client.state = speed(True)
+    page.refresh()
+    _wait(qapp, lambda: page.items[1].isVisibleTo(page))
+    assert page.shader_note.isVisibleTo(page)
+    w.client.state = None
+    page.refresh()
+    _wait(qapp, lambda: "Could not check" in page.play.text())
+    assert not any(x.isVisibleTo(page) for x in page.items) and not page.shader_note.isVisibleTo(page)
+
+
 # -- Network --------------------------------------------------------------------------
 
 class Lined(FakeClient):
@@ -148,6 +184,7 @@ def test_network_page_shows_stabiliser_measurement_and_router_line(qapp):
     assert page.shape.text() == "Ping stabiliser: on while you play (download)"
     assert "2026" in page.last.text() and "940" in page.last.text() and "45" in page.last.text()
     assert "46 ms" in page.last.text()
+    assert any("uses up to about 1.25 GB of data" in x.text() for x in page.findChildren(QLabel))
     assert any(x.text() == ROUTER for x in page.findChildren(QLabel))
     assert page.measure_btn.text() == "Measure again"
 
@@ -176,15 +213,21 @@ def test_network_page_measures_in_the_background_with_the_button_off(qapp, tmp_p
     assert page.status.text() == "Measured." and w.client.calls.count(("measure",)) == 1
 
 
-def test_network_page_says_why_measuring_failed(qapp):
+@pytest.mark.parametrize("line,why", [
+    ("bass: a game is running; measure the line after it ends",
+     "a game is running; measure the line after it ends"),
+    ("bass: a measurement is already running", "a measurement is already running"),
+    ("bass net: the download test failed; nothing stored", "the download test failed; nothing stored"),
+])
+def test_network_page_says_why_measuring_failed(qapp, line, why):
     class Refused(Lined):
         def net_measure_argv(self):
             return [sys.executable, "-c",
-                    "import sys; print('bass net: a game is running', file=sys.stderr); sys.exit(1)"]
+                    f"import sys; print({line!r}, file=sys.stderr); sys.exit(1)"]
     _w, page = _net_page(qapp, Refused())
     page.measure_btn.click()
-    _wait(qapp, lambda: "a game is running" in page.status.text())
-    assert page.status.text() == "That did not work: a game is running"
+    _wait(qapp, lambda: "did not work" in page.status.text())
+    assert page.status.text() == f"That did not work: {why}"
     assert page.measure_btn.isEnabled()
 
 
@@ -228,6 +271,11 @@ def test_extras_discord_shows_the_nvenc_answer_and_tip(qapp):
     lay = page.lay
     assert lay.indexOf(page.discord) < lay.indexOf(page.nvenc) == lay.indexOf(page.nvenc_tip) - 1
     assert not any("stream" in b.text().lower() for b in page.findChildren(QPushButton))
+
+
+def test_extras_hides_the_discord_tip_without_the_nvenc_answer(qapp):
+    _w, page = _extras(qapp, FakeClient())  # nvenc_text ""
+    assert not page.nvenc.isVisibleTo(page) and not page.nvenc_tip.isVisibleTo(page)
 
 
 def test_extras_cleanup_check_shows_start_over_apart_from_the_total(qapp):

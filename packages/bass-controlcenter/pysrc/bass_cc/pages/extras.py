@@ -22,7 +22,7 @@ FAN_GAME_TEXT = {
     "off": "Fans: BIOS curve (Bass fan profile switched off)",
     "failed": "Fans: BIOS curve (fan check failed)",
 }
-DISCORD_TIP = "In the share window, pick 1080p and 30 fps once; Vesktop remembers it."
+DISCORD_TIP = "Pick your quality once in the share window; Vesktop remembers it."
 
 
 def human(n: int) -> str:
@@ -201,7 +201,8 @@ class ExtrasPage(Page):
                 box.setChecked(bool(v))
                 box.blockSignals(False)
             self.nvenc.setText(discord.nvenc_text)
-            self.nvenc.setVisible(bool(discord.nvenc_text))
+            for w in (self.nvenc, self.nvenc_tip):
+                w.setVisible(bool(discord.nvenc_text))
             text = FAN_GAME_TEXT.get(fan.game, "")
             if fan.game == "failed" and fan.game_reason:
                 text += f" - {fan.game_reason}"

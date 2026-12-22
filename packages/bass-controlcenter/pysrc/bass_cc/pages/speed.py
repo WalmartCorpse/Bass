@@ -78,6 +78,10 @@ class SpeedPage(Page):
             if err or st is None:
                 self.play.setText(f"Could not check: {err}")
                 self.play.show()
+                for label in self.items:
+                    label.clear()
+                    label.hide()
+                self.shader_note.hide()
                 return
             self.play.hide()
             while len(self.items) < len(st.items):
@@ -86,6 +90,8 @@ class SpeedPage(Page):
                 label.setTextFormat(Qt.TextFormat.RichText)
                 self.items.append(label)
                 self.items_lay.addWidget(label)
+            for i, label in enumerate(self.items):
+                label.setVisible(i < len(st.items))
             for label, item in zip(self.items, st.items):
                 label.setText(f'<span style="color:{GREEN if item.on else GREY}">\u25cf</span> '
                               f'{html.escape(item.text)}')
@@ -109,9 +115,9 @@ class SpeedPage(Page):
         def done(code, out):
             self._set_busy(False)
             if code == 0:
-                self.say("Shader caches cleaned.")
+                self.say("Shader caches cleaned." if "cleaned: shaderall" in out else "There was nothing to clean.")
             else:
-                self.say("That did not work: " + bass_said(out, "bass clean", f"exit {code}"))
+                self.say("That did not work: " + bass_said(out, ("bass clean", "bass"), f"exit {code}"))
             self._play()
         self._clean_proc = run_process(self.client.clean_shaders_argv(), done, self, merged=True)
 
