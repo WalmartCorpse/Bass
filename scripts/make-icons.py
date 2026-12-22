@@ -144,6 +144,11 @@ def voice():
             path("M8 9.5V11.5M10.7 8V13M13.3 9V12M16 8.5V12.5")]
 
 
+def mouse():
+    # a mouse seen from above, with its wheel
+    return [rect(6, 2.5, 12, 19, 6), path("M12 6.5V10.5")]
+
+
 ICONS = {
     "controlcenter": controlcenter,
     "welcome": welcome,
@@ -159,6 +164,7 @@ ICONS = {
     "cleanup": cleanup,
     "display": display,
     "voice": voice,
+    "mouse": mouse,
 }
 
 

@@ -7,7 +7,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 
 from bass_cc.client import (AudioStatus, BackupStatus, BassClient, BassError, BootReportStatus,
-                            FanStatus, GameInfo, GameProfile, HearStatus, NetStatus, SecurityStatus,
+                            FanStatus, GameInfo, GameProfile, HearStatus, MouseStatus, NetStatus, SecurityStatus,
                             Snapshot, SoundStatus, StartupApp, SteamNotSetUp, SteamOpen, VoiceStatus)
 
 
@@ -36,6 +36,8 @@ class FakeClient(BassClient):
     def game_add_all_argv(self):
         self.calls.append(("add_all",))
         return _py_exit(0, "1 game now starts through Bass (launch option: bass-game %command%).")
+    def mouse_test_end(self): return ""
+    def mouse_status(self, device=None): return MouseStatus()
     def voice(self): return VoiceStatus(enabled=True, key="Meta+Z", model=True, vosk=True)
     def set_voice(self, on): self.calls.append(("voice", on))
     def set_hear(self, on): self.calls.append(("hear", on))

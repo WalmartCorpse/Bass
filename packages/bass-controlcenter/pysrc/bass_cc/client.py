@@ -29,6 +29,18 @@ def subprocess_runner(argv: list[str]) -> tuple[int, str]:
     return p.returncode, p.stdout
 
 
+def subprocess_error_runner(argv: list[str]) -> tuple[int, str]:
+    """Like subprocess_runner, but returns stderr: for commands whose message
+    the page shows."""
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
+    except FileNotFoundError:
+        return 3, ""
+    except subprocess.TimeoutExpired:
+        return 1, ""
+    return p.returncode, p.stderr
+
+
 class BassError(Exception):
     """A bass command failed (exit 1/2) or printed unusable output."""
 
@@ -219,6 +231,24 @@ class VoiceStatus:
 
 
 @dataclass
+class MouseStatus:
+    available: bool = True
+    device: str | None = None
+    name: str = ""
+    choose: bool = False
+    quirk: bool = False
+    relogin_needed: bool = False
+    rotation_supported: bool = False
+    rotation: int = 0
+    rotation_works: bool | None = None  # None: not tried in this login session
+    accel: str | None = None
+    piper: bool = False
+
+
+MOUSE_ACCEL = ("flat", "gentle", "classic")
+
+
+@dataclass
 class SoundCheck:
     player: str | None = None
     events: list[dict] = field(default_factory=list)
@@ -251,8 +281,9 @@ def _pick(cls, data: dict, **overrides):
 
 
 class BassClient:
-    def __init__(self, runner: Runner = subprocess_runner):
+    def __init__(self, runner: Runner = subprocess_runner, error_runner: Runner = subprocess_error_runner):
         self._run = runner
+        self._run_err = error_runner
 
     # -- plumbing ---------------------------------------------------------
     def _json(self, *args: str) -> tuple[int, dict]:
@@ -577,3 +608,53 @@ class BassClient:
     def display_best(self) -> None:
         """Native resolution, highest refresh rate, adaptive sync, ultrawide primary."""
         self._do_strict("display", "best")
+
+    # -- 1.4 mouse ------------------------------------------------------------
+    @staticmethod
+    def _dev(device: str | None) -> list[str]:
+        return ["--device", device] if device else []
+
+    def mouse_status(self, device: str | None = None) -> MouseStatus:
+        rc, d = self._json("mouse", "status", *self._dev(device))
+        return MouseStatus(available=False) if rc == 3 else _pick(MouseStatus, d)
+
+    def mouse_list(self) -> list[tuple[str, str]]:
+        """(sysname, name) per mouse."""
+        rc, d = self._json("mouse", "list")
+        return [] if rc == 3 else [(str(m["sysname"]), str(m.get("name", ""))) for m in d.get("mice", [])]
+
+    def _say_why(self, *args: str) -> str:
+        """Run a mouse command: "" on success, else what bass said."""
+        rc, err = self._run_err([BASS, "mouse", *args])
+        if rc == 0:
+            return ""
+        lines = [ln.strip().removeprefix("bass: ") for ln in err.splitlines() if ln.strip()]
+        return " ".join(lines) or f"bass mouse {args[0]} failed (exit {rc})"
+
+    def mouse_prepare(self, device: str | None) -> None:
+        self._do_strict("mouse", "prepare", *self._dev(device))
+
+    def mouse_test_begin(self, device: str | None) -> str:
+        return self._say_why("test-begin", *self._dev(device))
+
+    def mouse_test_end(self) -> str:
+        return self._say_why("test-end")
+
+    def mouse_test_apply(self, degrees: int, device: str | None) -> str:
+        return self._say_why("test-apply", str(int(degrees)), *self._dev(device))
+
+    def mouse_undo(self, device: str | None) -> str:
+        return self._say_why("undo", *self._dev(device))
+
+    def mouse_accel(self, preset: str, device: str | None) -> None:
+        if preset not in MOUSE_ACCEL:
+            raise ValueError(preset)
+        self._do_strict("mouse", "accel", preset, *self._dev(device))
+
+    @staticmethod
+    def mouse_piper_argv() -> list[str]:
+        """`bass mouse piper` lasts as long as Piper is open and stops ratbagd
+        afterwards: a QProcess, not the 60 s runner. Qt kills a QProcess child
+        when the Control Center closes; setsid's forked child (bass) is not
+        that child, so it lives on and still stops ratbagd."""
+        return ["setsid", "--fork", "--wait", BASS, "mouse", "piper"]

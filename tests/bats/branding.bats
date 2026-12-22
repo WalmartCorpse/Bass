@@ -823,7 +823,7 @@ run_conflicts() { run env PATH="$BASS_ROOT/bin:$PATH" "$BASS_REPO_DIR/scripts/ci
 
 # ---- Bass icons (1.3) ----------------------------------------------------------------------
 
-BASS_ICONS="controlcenter welcome boost-on boost-off show-mode fan hear mic game snapshot backup cleanup display voice"
+BASS_ICONS="controlcenter welcome boost-on boost-off show-mode fan hear mic game snapshot backup cleanup display voice mouse"
 
 @test "every Bass icon exists, is valid 24x24 SVG and is installed to hicolor/scalable/apps" {
   for n in $BASS_ICONS; do

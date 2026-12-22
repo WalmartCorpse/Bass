@@ -14,6 +14,7 @@ from .client import BassClient
 from .pages.backups import BackupsPage
 from .pages.extras import ExtrasPage
 from .pages.games import GamesPage
+from .pages.mouse import MousePage
 from .pages.network import NetworkPage
 from .pages.security import SecurityPage
 from .pages.shortcuts import ShortcutsPage
@@ -23,8 +24,8 @@ from .pages.speed import SpeedPage
 from .pages.toggles import TogglesPage
 from .pages.updates import UpdatesPage
 
-PAGES = [TogglesPage, GamesPage, SoundPage, SnapshotsPage, BackupsPage, UpdatesPage, SecurityPage, NetworkPage, SpeedPage,
-         ExtrasPage, ShortcutsPage]
+PAGES = [TogglesPage, GamesPage, SoundPage, MousePage, SnapshotsPage, BackupsPage, UpdatesPage, SecurityPage, NetworkPage,
+         SpeedPage, ExtrasPage, ShortcutsPage]
 
 
 NAV_ICON = 22
