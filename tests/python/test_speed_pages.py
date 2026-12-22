@@ -451,7 +451,8 @@ def test_games_proton_line_goes_when_the_version_is_changed(qapp):
     assert page.status.text().startswith("Saved.")
 
 
-def test_games_measure_arms_three_runs_and_can_be_deleted(qapp):
+def test_games_measure_arms_three_runs_and_can_be_deleted(qapp, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     w, page = _games(qapp, Games())
     assert page.measure_btn.text() == "Measure" and not page.bench_clear_btn.isVisibleTo(page)
     assert not page.bench_table.isVisibleTo(page)
@@ -499,3 +500,79 @@ def test_games_reset_form_clears_the_speed_controls(qapp):
     assert page.ntsync.isChecked() and page.sched.isEnabled()
     for w in (page.ntsync_note, page.proton_note, page.boost_note, page.bench_table, page.bench_clear_btn):
         assert not w.isVisibleTo(page)
+
+
+NOT_THROUGH = ("This game doesn't start through Bass yet. Press 'Use these settings in Steam' first, "
+               "or nothing gets measured.")
+SAVE_FIRST = "Save first: Measure uses the saved settings."
+
+
+def test_games_measure_needs_the_game_to_start_through_bass(qapp):
+    class C(Games):
+        def game_add(self, appid): self.calls.append(("add", appid))
+    w, page = _games(qapp, C(), row=1)   # Dota 2: not through Bass
+    page.measure_btn.click()
+    assert page.status.text() == NOT_THROUGH and page.measure_btn.isEnabled()
+    assert not any(c[0] == "arm" for c in w.client.calls)
+    page.add_btn.click()
+    _wait(qapp, lambda: page.measure_btn.isEnabled() and "Done" in page.status.text())
+    assert "Every game" in page.through.text()
+    page.list.setCurrentRow(0)
+    _wait(qapp, lambda: page.save_btn.isEnabled())
+    page.list.setCurrentRow(1)          # the flag stays with the game
+    _wait(qapp, lambda: page.save_btn.isEnabled())
+    page.measure_btn.click()
+    _wait(qapp, lambda: page.status.text() == PLAY3)
+    assert ("arm", "570") in w.client.calls
+
+
+def test_games_measure_asks_to_save_changes_first(qapp):
+    w, page = _games(qapp, Games())
+    page.sched.setCurrentIndex(page.sched.findData("off"))
+    page.measure_btn.click()
+    assert page.status.text() == SAVE_FIRST and not any(c[0] == "arm" for c in w.client.calls)
+    page.save_btn.click()
+    _wait(qapp, lambda: page.measure_btn.isEnabled() and page.status.text().startswith("Saved."))
+    page.measure_btn.click()
+    _wait(qapp, lambda: page.status.text() == PLAY3)
+    assert ("arm", "1422450") in w.client.calls
+
+
+def test_games_delete_asks_first_and_defaults_to_no(qapp, monkeypatch):
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *a, **k: asked.append(a) or QMessageBox.StandardButton.No)
+    C = type("C", (Games,), {"bench": RESULTS})
+    w, page = _games(qapp, C())
+    page.bench_clear_btn.click()
+    assert asked and asked[0][-1] == QMessageBox.StandardButton.No
+    assert not any(c[0] == "clear" for c in w.client.calls) and page.bench_clear_btn.isEnabled()
+
+
+def test_games_results_that_cannot_be_read_can_still_be_deleted(qapp, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+
+    class C(Games):
+        broken = True
+
+        def bench_show(self, appid):
+            if self.broken:
+                raise BassError("bass bench show failed (exit 1)")
+            return NO_RUNS
+
+        def bench_clear(self, appid):
+            self.broken = False
+            return super().bench_clear(appid)
+    w, page = _games(qapp, C())
+    assert page.bench_table.text() == "Could not read the results."
+    assert page.bench_clear_btn.isVisibleTo(page) and page.bench_clear_btn.isEnabled()
+    page.bench_clear_btn.click()
+    _wait(qapp, lambda: not page.bench_clear_btn.isVisibleTo(page))
+    assert ("clear", "1422450") in w.client.calls
+
+
+def test_games_proton_line_sits_under_the_version_field(qapp):
+    from PySide6.QtWidgets import QFormLayout
+    _w, page = _games(qapp, Games())
+    form = page.proton.parentWidget().findChild(QFormLayout)
+    assert form.getWidgetPosition(page.proton_note)[0] == form.getWidgetPosition(page.proton)[0] + 1

@@ -4,7 +4,8 @@ import html
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QPushButton, QWidget)
+                               QListWidget, QListWidgetItem, QMessageBox,
+                               QPushButton, QWidget)
 
 from ..bg import call_async, run_process
 from ..client import BassClient, BassError, SteamNotSetUp, SteamOpen
@@ -38,6 +39,11 @@ PROTON_NOTE = "Proton version: {} (chosen by Bass after a crash)"
 MEASURE_TEXT = "Play this game 3 times, the same map or route each time"
 OVERLAY_NOTE = "Turning the FPS overlay on or off starts a new before/after comparison."
 CLEAR_TEXT = "Stop measuring and delete all results"
+CLEAR_QUESTION = "Stop measuring this game and delete all its results? This cannot be undone."
+NOT_THROUGH_TEXT = ("This game doesn't start through Bass yet. Press 'Use these settings in Steam' first, "
+                    "or nothing gets measured.")
+SAVE_FIRST_TEXT = "Save first: Measure uses the saved settings."
+THROUGH_ROLE = 257       # list item: Steam starts the game through Bass
 
 
 def bench_html(b: dict) -> str:
@@ -70,7 +76,7 @@ class GamesPage(Page):
         self._busy = False       # save, Steam button, Measure or delete running
         self._tearing = "unknown"
         self._competitive = False
-        self._bench: dict = {}
+        self._saved: dict = {}   # the form as last loaded or saved
         self._bench_read = 0     # only the newest read of the results counts
 
         def note(text=""):
@@ -116,6 +122,9 @@ class GamesPage(Page):
         form.addRow(self.dlss)
         form.addRow("FPS cap", self.fps_cap)
         form.addRow("Proton version", self.proton)
+        self.proton_note = note()
+        self.proton_note.setTextFormat(Qt.TextFormat.PlainText)
+        form.addRow(self.proton_note)
         self.speed_group = QGroupBox("Speed")
         speed = QFormLayout(self.speed_group)
         self.sched, self.gpu_lock, self.tearing = QComboBox(), QComboBox(), QComboBox()
@@ -133,9 +142,6 @@ class GamesPage(Page):
         self.ntsync_note = note()
         speed.addRow(self.ntsync_note)
         form.addRow(self.speed_group)
-        self.proton_note = note()
-        self.proton_note.setTextFormat(Qt.TextFormat.PlainText)
-        form.addRow(self.proton_note)
         self.boost.toggled.connect(self._sync_speed)
         warn = QLabel("Frame generation and the DLSS override hook into the game: keep them off in games "
                       "with online anti-cheat. Everything else here is safe in any game.")
@@ -217,16 +223,11 @@ class GamesPage(Page):
             for g in games:
                 it = QListWidgetItem(("* " if g.profile else "") + (g.name or g.appid))
                 it.setData(256, g.appid)
+                it.setData(THROUGH_ROLE, g.through_bass)
                 self.list.addItem(it)
-            n = sum(1 for g in games if not g.through_bass)
+            self._show_through()
             if not games:
-                self.through.setText("")
                 self.say("No Steam games installed yet.")
-            elif n == 0:
-                self.through.setText("Every game starts through Bass.")
-            else:
-                self.through.setText(f"{n} game{'s' if n > 1 else ''} {'do' if n > 1 else 'does'}n't start through "
-                                     "Bass yet (Steam must be closed).")
         def read():
             try:  # the switch must not cost the game list
                 prompt = self.client.game_prompt()
@@ -234,6 +235,17 @@ class GamesPage(Page):
                 prompt = None
             return self.client.games(), prompt
         call_async(read, done, self)
+
+    def _show_through(self):
+        items = [self.list.item(i) for i in range(self.list.count())]
+        n = sum(1 for it in items if not it.data(THROUGH_ROLE))
+        if not items:
+            self.through.setText("")
+        elif n == 0:
+            self.through.setText("Every game starts through Bass.")
+        else:
+            self.through.setText(f"{n} game{'s' if n > 1 else ''} {'do' if n > 1 else 'does'}n't start through "
+                                 "Bass yet (Steam must be closed).")
 
     def add_all(self):
         # A big library takes minutes: a background process (no 60 s limit),
@@ -326,6 +338,7 @@ class GamesPage(Page):
             self.ntsync_note.setVisible(bool(p.ntsync_last))
             self._show_proton(p)
             self._sync_speed()
+            self._saved = self.values()
             self._loaded = True
             self._sync_enabled()
             self.say("")
@@ -344,13 +357,13 @@ class GamesPage(Page):
             if self.current != appid or read != self._bench_read:
                 return
             self._show_bench({} if err or b is None else b)
-            if err:
+            if err:  # damaged runs must stay removable
                 self.bench_table.setText("Could not read the results.")
                 self.bench_table.show()
+                self.bench_clear_btn.show()
         call_async(lambda: self.client.bench_show(appid), done, self)
 
     def _show_bench(self, b: dict):
-        self._bench = b
         text = bench_html(b)
         self.bench_table.setText(text)
         self.bench_table.setVisible(bool(text))
@@ -388,6 +401,8 @@ class GamesPage(Page):
             self.say(f"That did not work: {err}" if err else
                      "Saved. It applies the next time the game starts (a new Proton version: press the Steam button below).")
             if not err:
+                if self.current == appid:
+                    self._saved = vals
                 self._reload_proton(appid)
         self._act(lambda appid: self.client.set_game(appid, **vals), done)
 
@@ -399,15 +414,36 @@ class GamesPage(Page):
         call_async(lambda: self.client.game(appid), done, self)
 
     def add(self):
-        def done(_appid, _r, err):
+        def done(appid, _r, err):
+            if not err:
+                for i in range(self.list.count()):
+                    if self.list.item(i).data(256) == appid:
+                        self.list.item(i).setData(THROUGH_ROLE, True)
+                self._show_through()
             self.say(f"That did not work: {err}. Quit Steam (Steam > Exit) and try again." if err
                      else "Done: Steam now starts this game with your Bass settings.")
         self._act(self.client.game_add, done)
 
     def measure(self):
+        if self._busy or not self._loaded:
+            return
+        if not self.list.currentItem().data(THROUGH_ROLE):
+            self.say(NOT_THROUGH_TEXT)
+            return
+        if self.values() != self._saved:
+            self.say(SAVE_FIRST_TEXT)
+            return
         self._bench_action(self.client.bench_arm, MEASURE_TEXT)
 
     def bench_clear(self):
+        if self._busy or not self._loaded:
+            return
+        appid = self.current
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        if QMessageBox.question(self, "Delete measurements", CLEAR_QUESTION, yes | no, no) != yes:
+            return
+        if self.current != appid:
+            return
         self._bench_action(self.client.bench_clear, "Results deleted.")
 
     def _bench_action(self, fn, success: str):
