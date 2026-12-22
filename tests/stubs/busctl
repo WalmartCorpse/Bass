@@ -1,11 +1,23 @@
 #!/usr/bin/env bash
 # Test stub: logs "<basename> <args>" to $BASS_TEST_LOG; prints fixture if any.
 # See README.md. Fixture dir: $BASS_STUB_FIXTURES or ./fixtures.
+# get-property ... <path> <iface> <prop> prints fixtures/busctl.<last path
+# element>.<prop> instead (e.g. busctl.event9.rotation), when present.
 name="$(basename "$0")"
 args="${*}"
 printf '%s\n' "$name${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
 fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
-[ -f "$fxdir/$name" ] && cat "$fxdir/$name"
+getprop=0 path=""
+for a in "$@"; do
+  [ "$a" = get-property ] && getprop=1
+  case "$a" in /*) [ -z "$path" ] && path="$a" ;; esac
+done
+if [ "$getprop" = 1 ]; then
+  prop="${*: -1}"
+  [ -f "$fxdir/$name.${path##*/}.$prop" ] && cat "$fxdir/$name.${path##*/}.$prop"
+elif [ -f "$fxdir/$name" ]; then
+  cat "$fxdir/$name"
+fi
 # Optional exit codes: $fxdir/<name>.rc, one rule per line: "<rc> [glob]".
 # First rule whose glob matches the joined args wins (no glob = any args).
 if [ -f "$fxdir/$name.rc" ]; then

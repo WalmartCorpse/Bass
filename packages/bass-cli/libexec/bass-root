@@ -54,6 +54,10 @@ BASS_ROOT_ACTIONS=(
   clean-orphans
   clean-journal
   hw-memory
+  mouse-quirk
+  mouse-quirk-remove
+  ratbag-start
+  ratbag-stop
 )
 
 if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
@@ -1033,6 +1037,96 @@ do_clean_journal() {
   journalctl --vacuum-size=500M
 }
 
+# --- mouse (lib/mouse.sh, 1.4 item 16) -----------------------------------------
+# The quirk marks only the owner's mouse (its USB ids) as a trackball, so
+# libinput offers rotation for it (read when the compositor's libinput starts:
+# one log-out). It lives in a Bass-marked section of the local overrides
+# file; every other line there is the owner's and is kept as it is.
+_MOUSE_QUIRKS=/etc/libinput/local-overrides.quirks
+
+# _quirk_strip <file>: the file without Bass's section. Fails (prints nothing)
+# when the markers are broken (a BEGIN without END, or the other way round),
+# so the owner's lines are never guessed at.
+_quirk_strip() {
+  awk '
+    $0 == "# BEGIN bass-mouse" { if (in_s) bad = 1; in_s = 1; next }
+    $0 == "# END bass-mouse" { if (!in_s) bad = 1; in_s = 0; next }
+    !in_s { out[n++] = $0 }
+    END {
+      if (bad || in_s) exit 1
+      while (n > 0 && out[n - 1] ~ /^[ \t]*$/) n--
+      for (i = 0; i < n; i++) print out[i]
+    }' "$1"
+}
+
+# _quirk_write <file> <section text|"">: the owner's lines, then Bass's
+# section; atomic (temp file in the same directory, then rename). A file
+# left with nothing in it is removed.
+_quirk_write() {
+  local f="$1" keep="" tmp
+  if [[ -L "$f" ]]; then
+    note "$f is a link; left alone"
+    return 1
+  fi
+  if [[ -f "$f" ]]; then
+    keep="$(_quirk_strip "$f")" || { note "$f has a broken Bass section; left alone"; return 1; }
+  fi
+  if [[ -z "$keep" && -z "$2" ]]; then
+    rm -f "$f"
+    return 0
+  fi
+  mkdir -p "${f%/*}" || return 1
+  tmp="$(mktemp "${f%/*}/.local-overrides.XXXXXX")" || return 1
+  {
+    if [[ -n "$keep" ]]; then printf '%s\n' "$keep"; fi
+    if [[ -n "$keep" && -n "$2" ]]; then echo; fi
+    if [[ -n "$2" ]]; then printf '%s\n' "$2"; fi
+  } >"$tmp" || { rm -f "$tmp"; return 1; }
+  chmod 644 "$tmp" && mv -f "$tmp" "$f" && return 0
+  rm -f "$tmp"
+  return 1
+}
+
+# mouse-quirk <vid> <pid> [<vid> <pid>]...: one to four USB ids (4 hex
+# digits each; one mouse through its receiver and on its cable), replacing
+# Bass's section. Anything else exits 2 and touches nothing.
+do_mouse_quirk() {
+  local sec="" n=0 v p
+  if (($# < 2 || $# > 8 || $# % 2)); then
+    echo "bass-root: mouse-quirk takes 1 to 4 <vid> <pid> pairs" >&2
+    exit 2
+  fi
+  for v in "$@"; do
+    [[ "$v" =~ ^[0-9a-fA-F]{4}$ ]] || { echo "bass-root: mouse-quirk: bad id" >&2; exit 2; }
+  done
+  while (($#)); do
+    v="${1^^}" p="${2^^}"
+    shift 2
+    n=$((n + 1))
+    ((n > 1)) && sec+=$'\n\n'
+    sec+="[Bass mouse rotation$( ((n > 1)) && echo " $n")]"$'\n'
+    sec+="MatchBus=usb"$'\n'"MatchVendor=0x$v"$'\n'"MatchProduct=0x$p"$'\n'"ModelTrackball=1"
+  done
+  _quirk_write "$(bass_path "$_MOUSE_QUIRKS")" "# BEGIN bass-mouse"$'\n'"$sec"$'\n'"# END bass-mouse"
+}
+
+# mouse-quirk-remove: take Bass's section out (the owner's lines stay).
+do_mouse_quirk_remove() {
+  local f
+  f="$(bass_path "$_MOUSE_QUIRKS")"
+  [[ -e "$f" || -L "$f" ]] || return 0
+  _quirk_write "$f" ""
+}
+
+# ratbag-start / ratbag-stop: ratbagd only while Piper is open (bass mouse
+# piper). Started, never enabled; it is D-Bus activated and has no idle exit.
+do_ratbag_start() {
+  systemctl start ratbagd.service
+}
+do_ratbag_stop() {
+  systemctl stop ratbagd.service
+}
+
 case "$action" in
   noop) exit 0 ;;
   boost-on) do_boost_on "$@"; exit $? ;;
@@ -1063,5 +1157,9 @@ case "$action" in
   clean-pkgcache) do_clean_pkgcache; exit $? ;;
   clean-orphans) do_clean_orphans; exit $? ;;
   clean-journal) do_clean_journal; exit $? ;;
+  mouse-quirk) do_mouse_quirk "$@"; exit $? ;;
+  mouse-quirk-remove) (($#)) && { echo "bass-root: mouse-quirk-remove takes no arguments" >&2; exit 2; }; do_mouse_quirk_remove; exit $? ;;
+  ratbag-start) (($#)) && { echo "bass-root: ratbag-start takes no arguments" >&2; exit 2; }; do_ratbag_start; exit $? ;;
+  ratbag-stop) (($#)) && { echo "bass-root: ratbag-stop takes no arguments" >&2; exit 2; }; do_ratbag_stop; exit $? ;;
 esac
 exit 2

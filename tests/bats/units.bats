@@ -7,6 +7,8 @@ load helpers
 NEVER_SHIPPED=(
   ananicy-cpp # CachyOS wiki: can hang with sched_ext; nothing always-on (1.4 item 9)
   scx_loader  # resident D-Bus scheduler manager; Bass runs a transient scx_lavd per game (1.4 item 1)
+  ratbagd     # libratbag's daemon: D-Bus activated, only while Piper is open (bass mouse piper, 1.4 item 16)
+  maccel      # mouse-curve kernel module: an owner decision, not shipped (1.4 item 16)
 )
 
 setup() {
@@ -41,7 +43,7 @@ _shipping_files() {
   find "$BASS_REPO_DIR/iso/airootfs" \( -type f -o -type l \) -print
 }
 
-@test "nothing ships or enables a never-shipped name (ananicy-cpp, scx_loader)" {
+@test "nothing ships or enables a never-shipped name (ananicy-cpp, scx_loader, ratbagd, maccel)" {
   local hits
   mapfile -t files < <(_shipping_files)
   [ "${#files[@]}" -gt 10 ]

@@ -1,12 +1,12 @@
 #compdef bass
 # zsh completion for bass: module, then action. Extend the tables as modules land.
 local -a modules
-modules=(version security audio report rescue net backup boost show ma3 snapshot obs sound wallpaper fan discord startup clean game hw display voice bench speed)
+modules=(version security audio report rescue net backup boost show ma3 snapshot obs sound wallpaper fan discord startup clean game hw display voice bench speed mouse)
 local -A actions
-actions=(security "status secureboot-setup" audio "status buffers mic hear" report "collect show status payload rollback" rescue "list set-default chroot report" net "status measure shape" backup "status set run" boost "on off toggle status" show "on off status power" ma3 "install launch status" snapshot "list create restore" obs "setup status replay" sound "status check boot play-boot set reset" wallpaper "setup reset status" fan "on off link status" discord "on off status" startup "list on off" clean "check run" game "list show set reset add remove proton report sound prompt" hw "check" display "status best cap" voice "listen shutdown status on off" bench "show clear" speed "status")
+actions=(security "status secureboot-setup" audio "status buffers mic hear" report "collect show status payload rollback" rescue "list set-default chroot report" net "status measure shape" backup "status set run" boost "on off toggle status" show "on off status power" ma3 "install launch status" snapshot "list create restore" obs "setup status replay" sound "status check boot play-boot set reset" wallpaper "setup reset status" fan "on off link status" discord "on off status" startup "list on off" clean "check run" game "list show set reset add remove proton report sound prompt" hw "check" display "status best cap" voice "listen shutdown status on off" bench "show clear" speed "status" mouse "list status prepare test-begin test-end test-apply undo accel piper")
 # third word, for "module action" pairs that take a fixed word
 local -A subs
-subs=("game add" "--all" "game prompt" "on off" "audio hear" "on off status migrate" "audio buffers" "low safe" "sound boot" "on off" "show power" "performance balanced" "obs replay" "start save stop" "net shape" "status" "net measure" "--force --auto")
+subs=("game add" "--all" "game prompt" "on off" "audio hear" "on off status migrate" "audio buffers" "low safe" "sound boot" "on off" "show power" "performance balanced" "obs replay" "start save stop" "net shape" "status" "net measure" "--force --auto" "mouse accel" "flat gentle classic")
 
 if (( CURRENT == 2 )); then
   _describe -t modules 'bass module' modules

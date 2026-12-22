@@ -49,7 +49,15 @@ recording until killed (30 s at most).
 (Steam exits): at once, after 0.5 s with a `steam.lingers` fixture, or never
 with `steam.stays`.
 
-`busctl` is the plain logging stub (with `.rc` rules).
+`busctl` logs and applies `.rc` rules like the plain stub. For
+`get-property … <path> <iface> <prop>` it prints
+`busctl.<last path element>.<prop>` when present (e.g. `busctl.event9.rotation`
+holding `u 7`, or `busctl.InputDevice.devicesSysNames` holding
+`as 1 "event9"`) instead of the `busctl` fixture. Its `.rc` rules match the
+joined arguments (`1 *` = every call fails, as without a Plasma session).
+
+`piper` is the plain logging stub; `piper.rc` (a rule without a glob matches
+its call, which has no arguments) makes Piper fail.
 
 `systemd-run` applies its `.rc` rules first. Then, only when `--scope` is among
 its arguments, it runs the command after `--` and exits with that command's

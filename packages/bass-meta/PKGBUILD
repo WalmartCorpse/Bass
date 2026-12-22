@@ -33,6 +33,9 @@ depends=(
   # fan control (off by default; bass fan on): CoolerControl + it87 for the
   # IT8688E (DKMS, needs the matching kernel headers), sensors
   'coolercontrol' 'coolercontrold' 'it87-dkms-git' 'dkms' 'linux-cachyos-headers' 'lm_sensors'
+  # mouse DPI and polling rate (bass mouse piper). ratbagd is D-Bus activated,
+  # never enabled; bass mouse piper stops it when Piper closes
+  'piper' 'libratbag'
   # webcam controls (lock exposure, white balance, gain, focus; best mode)
   'cameractrls'
   # audio + GoXLR (lsp-plugins-lv2: also the compressor and limiter in the
