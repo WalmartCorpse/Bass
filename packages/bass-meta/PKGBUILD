@@ -5,7 +5,7 @@
 # linux-cachyos-nvidia-open both come from the same CachyOS repo snapshot, and
 # CI checks that they share a version base, so pacman cannot split them.
 pkgname=bass-meta
-pkgver=1.3.5
+pkgver=1.3.6
 pkgrel=1
 pkgdesc='Bass 1.3 - meta package (dependency list only)'
 arch=('x86_64')

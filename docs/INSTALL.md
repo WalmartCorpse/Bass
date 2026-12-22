@@ -150,6 +150,7 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 - **Set up 7.1 once:** Control Center, **Sound**, *Set up 7.1*. From then on every game plays in the Bass 7.1 on your headphones.
 - **Competitive tuning is automatic:** competitive games (CS2, Deadlock, Apex, Overwatch, Marvel Rivals, THE FINALS, Rainbow Six Siege, ...) also get clearer footsteps and callouts. Every other game gets the full sound.
+- **Competitive games** (CS2, Deadlock and the rest of Bass's competitive list) make their own 3D headphone sound, so since 1.3.6 Bass gives them clean stereo with the competitive tuning, never its 7.1 on top. In the game, set the audio to **Headphones**.
 - **Change it for one game:** Control Center, **Games**, pick the game: *7.1 surround* (off = stereo) and *Sound* (Automatic, Competitive or Full). Or: `bass game set <id> surround=0`, `bass game set <id> sound=full`. `bass game sound <id>` shows where a game's sound goes.
 
 ### Games

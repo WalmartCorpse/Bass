@@ -121,13 +121,14 @@ EOF
 # --- Game sinks -----------------------------------------------------------
 # Three sinks, all -> GoXLR Game (Line1), all ending in the limiter (1.2.1):
 #   bass_hear_game         full sound: 7.1 -> HRTF -> correction -> limiter
-#   bass_hear_game_comp    the same, then competitive tuning (EQ that lifts
-#                          footsteps and callouts, lowers rumble; compressor)
-#                          -> limiter
+#   bass_hear_game_comp    stereo, never 7.1 (the game does its own 3D
+#                          sound): correction -> competitive tuning (EQ that
+#                          lifts footsteps and callouts, lowers rumble;
+#                          compressor) -> limiter
 #   bass_hear_game_stereo  stereo: correction -> limiter
 # bass-game picks one per game (PULSE_PROP bass.game.sound=surround|comp|
 # stereo, matched by the pulse rules below). "on eq" (no surround): there is
-# no 7.1, so bass_hear_game and bass_hear_game_comp are stereo too:
+# no 7.1, so bass_hear_game is stereo too:
 # bass_hear_game = bass_hear_game_stereo (correction), bass_hear_game_comp =
 # correction + competitive tuning. "on surround" (no eq): no correction in
 # any of the three, as in every other Bass sink.
@@ -300,11 +301,14 @@ _hear_pw_conf() {
   echo "context.modules = ["
   if ((sur)); then
     _hear_game_sink bass_hear_game "Bass Game (surround)" 1 "$eq" 0
-    _hear_game_sink bass_hear_game_comp "Bass Game (surround, competitive)" 1 "$eq" 1
   else
     _hear_game_sink bass_hear_game "Bass Game" 0 "$eq" 0
-    _hear_game_sink bass_hear_game_comp "Bass Game (competitive)" 0 "$eq" 1
   fi
+  # Competitive games (CS2, Deadlock, ...) make their own 3D headphone sound
+  # (Steam Audio HRTF). Bass's 7.1 HRTF on top of that turned it into 3D twice:
+  # left and right pulled toward virtual front speakers, detail smeared. So the
+  # competitive sink is always stereo: correction + competitive tuning only.
+  _hear_game_sink bass_hear_game_comp "Bass Game (competitive)" 0 "$eq" 1
   _hear_game_sink bass_hear_game_stereo "Bass Game (stereo)" 0 "$eq" 0
   _hear_stereo_sink bass_hear_chat "Bass Chat (voice clarity)" "${_HEAR_GOXLR}__Headphones__sink" "$eq" 1 1000
   _hear_stereo_sink bass_hear_music "Bass Music" "${_HEAR_GOXLR}__Line2__sink" "$eq" 0 1000
