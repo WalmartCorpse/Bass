@@ -1115,6 +1115,8 @@ do_mouse_quirk_remove() {
   local f
   f="$(bass_path "$_MOUSE_QUIRKS")"
   [[ -e "$f" || -L "$f" ]] || return 0
+  # no Bass section: the file is all the owner's; not even rewritten
+  grep -qxF -e '# BEGIN bass-mouse' -e '# END bass-mouse' "$f" 2>/dev/null || return 0
   _quirk_write "$f" ""
 }
 

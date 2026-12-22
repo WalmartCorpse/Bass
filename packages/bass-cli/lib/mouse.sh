@@ -27,13 +27,15 @@
 #                        quirk yet: "log out first". quirk true, rotation not
 #                        supported and relogin_needed false: rotation stopped
 #                        working (a libinput or KWin update).
-#                      rotation_works: false when the last test-apply was not
-#                        read back (KWin or libinput ignored it), true when it
-#                        was, null when not tried.
+#                      rotation_works: false when a test-apply in this login
+#                        session was not read back (KWin or libinput ignored
+#                        it; a new session tries again: null), true when it
+#                        was read back, null when not tried.
 #  prepare             bass-root mouse-quirk <vid> <pid>...; then log out once
 #  test-begin          flat acceleration live, for the swipe test (the owner's
 #                      values are saved first: KWin writes kcminputrc itself)
-#  test-end            the saved values back, live and in kcminputrc
+#  test-end            the saved values back, live and in kcminputrc; the
+#                      saved file stays (exit 1) until both worked
 #  test-apply <deg>    rotation 0-359 to kcminputrc and live, then read back;
 #                      not read back: exit 3 and rotation_works false
 #  undo                the rotation before the last test-apply/undo
@@ -122,13 +124,16 @@ _mouse_set() {
   _mouse_busctl set-property "$_MOUSE_BUS" "$_MOUSE_PATH/$1" "$_MOUSE_DEV_IFACE" "$2" "$3" "$4" >/dev/null
 }
 
-# Mice found by _mouse_scan, one index each.
+# Mice found by _mouse_scan, one index each. _M_KWIN=1 when KWin answered.
 _M_SYS=() _M_NAME=() _M_VDEC=() _M_PDEC=() _M_VID=() _M_PID=() _M_ROTOK=() _M_RB=()
+_M_KWIN=0
 
 # _mouse_scan: fill the _M_* arrays from KWin. No KWin: no mice.
 _mouse_scan() {
-  local s name v p
+  local s name v p list
   _M_SYS=() _M_NAME=() _M_VDEC=() _M_PDEC=() _M_VID=() _M_PID=() _M_ROTOK=() _M_RB=()
+  _M_KWIN=0
+  list="$(_mouse_get "" "$_MOUSE_P_LIST")" && _M_KWIN=1
   while IFS= read -r s; do
     [[ "$s" =~ ^event[0-9]+$ ]] || continue
     [[ "$(_mouse_get "$s" "$_MOUSE_P_POINTER")" == true ]] || continue
@@ -148,7 +153,7 @@ _mouse_scan() {
     _M_PID+=("$(printf '%04x' "$((10#$p))")")
     if [[ "$(_mouse_get "$s" "$_MOUSE_P_ROT_OK")" == true ]]; then _M_ROTOK+=(true); else _M_ROTOK+=(false); fi
     _M_RB+=("$(_mouse_ratbag_file "${_M_VID[-1]}" "${_M_PID[-1]}")")
-  done < <(_mouse_get "" "$_MOUSE_P_LIST")
+  done <<<"$list"
 }
 
 # _mouse_ratbag_ids <file>: "vid pid" for every usb id in a libratbag
@@ -234,10 +239,18 @@ _mouse_kcm_file() {
 
 # _mouse_kcm_get <idx> <key>: the key's value in the device's group (empty if unset).
 _mouse_kcm_get() {
+  _mouse_kcm_get_g "${_M_VDEC[$1]}" "${_M_PDEC[$1]}" "${_M_NAME[$1]}" "$2"
+}
+
+# _mouse_kcm_get_g <vendor dec> <product dec> <name> <key>: the same by group.
+# The values go to awk through ENVIRON (-v would turn "\" in a name into an
+# escape).
+_mouse_kcm_get_g() {
   local f
   f="$(_mouse_kcm_file)"
   [[ -f "$f" ]] || return 0
-  awk -v h="[$_MOUSE_KCM_GROUP][${_M_VDEC[$1]}][${_M_PDEC[$1]}][${_M_NAME[$1]}]" -v k="$2" '
+  MOUSE_H="[$_MOUSE_KCM_GROUP][$1][$2][$3]" MOUSE_K="$4" awk '
+    BEGIN { h = ENVIRON["MOUSE_H"]; k = ENVIRON["MOUSE_K"] }
     /^\[/ { in_g = ($0 == h); next }
     in_g && index($0, k "=") == 1 { v = substr($0, length(k) + 2) }
     END { if (v != "") print v }' "$f"
@@ -245,11 +258,18 @@ _mouse_kcm_get() {
 
 # _mouse_kcm_set <idx> <key> <value|"">: write (empty: delete) the key.
 _mouse_kcm_set() {
-  local g=(--file "$_MOUSE_KCM" --group "$_MOUSE_KCM_GROUP" --group "${_M_VDEC[$1]}"
-    --group "${_M_PDEC[$1]}" --group "${_M_NAME[$1]}" --key "$2")
+  _mouse_kcm_set_g "${_M_VDEC[$1]}" "${_M_PDEC[$1]}" "${_M_NAME[$1]}" "$2" "$3"
+}
+
+# _mouse_kcm_set_g <vendor dec> <product dec> <name> <key> <value|"">: the
+# same by group, so a mouse that is not plugged in can be written too.
+_mouse_kcm_set_g() {
+  local g=(--file "$_MOUSE_KCM" --group "$_MOUSE_KCM_GROUP" --group "$1"
+    --group "$2" --group "$3" --key "$4")
+  local v="$5"
   command -v kwriteconfig6 >/dev/null 2>&1 || return 1
-  if [[ -n "$3" ]]; then
-    kwriteconfig6 "${g[@]}" -- "$3" </dev/null >/dev/null 2>&1
+  if [[ -n "$v" ]]; then
+    kwriteconfig6 "${g[@]}" -- "$v" </dev/null >/dev/null 2>&1
   else
     kwriteconfig6 "${g[@]}" --delete </dev/null >/dev/null 2>&1
   fi
@@ -273,11 +293,36 @@ _mouse_mark() {
   esac
 }
 
-# _mouse_session: this boot and login session (F16: "log out first").
+# _mouse_session: this boot and login session as one word (F16: "log out
+# first"; the rotation-ignored mark). XDG_SESSION_ID (pam_systemd), else the
+# kernel's /proc/self/sessionid (4294967295 = none).
 _mouse_session() {
-  local b=""
+  local b s="${XDG_SESSION_ID:-}"
   b="$(cat "$(bass_path /proc/sys/kernel/random/boot_id)" 2>/dev/null)"
-  printf '%s %s\n' "$b" "${XDG_SESSION_ID:-}"
+  if [[ -z "$s" ]]; then
+    s="$(cat "$(bass_path /proc/self/sessionid)" 2>/dev/null)"
+    [[ "$s" == 4294967295 ]] && s=""
+  fi
+  b="${b//[^0-9a-f-]/}" s="${s//[^0-9A-Za-z_-]/}"
+  printf '%s/%s\n' "$b" "$s"
+}
+
+# _mouse_ignored <id> has|add|del: "this session ignored the rotation",
+# kept with the session key: a new login (or boot) tries again.
+_mouse_ignored() {
+  local f
+  f="$(_mouse_state_dir)/mouse-rotation-ignored"
+  case "$2" in
+    has) [[ -f "$f" ]] && grep -qxF -- "$1 $(_mouse_session)" "$f" ;;
+    add)
+      _mouse_ignored "$1" del
+      mkdir -p "${f%/*}" && echo "$1 $(_mouse_session)" >>"$f"
+      ;;
+    del)
+      [[ -f "$f" ]] || return 0
+      { grep -v -- "^$1 " "$f" || true; } >"$f.tmp" && mv -f "$f.tmp" "$f"
+      ;;
+  esac
 }
 
 # _mouse_quirk_has <vid> <pid>: Bass's quirk section has a stanza for the id.
@@ -285,7 +330,8 @@ _mouse_quirk_has() {
   local f
   f="$(bass_path "$_MOUSE_QUIRKS")"
   [[ -f "$f" ]] || return 1
-  awk -v v="MatchVendor=0x${1^^}" -v p="MatchProduct=0x${2^^}" '
+  MOUSE_V="MatchVendor=0x${1^^}" MOUSE_P="MatchProduct=0x${2^^}" awk '
+    BEGIN { v = ENVIRON["MOUSE_V"]; p = ENVIRON["MOUSE_P"] }
     $0 == "# BEGIN bass-mouse" { in_s = 1; next }
     $0 == "# END bass-mouse" { in_s = 0; next }
     !in_s { next }
@@ -326,6 +372,7 @@ _mouse_test_get() {
   [[ -f "$f" ]] || return 0
   while IFS='=' read -r k v; do
     [[ "$k" == "$1" ]] || continue
+    [[ "$k" == NAME ]] && { printf '%s\n' "$v"; continue; }
     [[ "$v" =~ ^(event[0-9]+|[0-9a-f]{4}:[0-9a-f]{4}|-?[0-9]+(\.[0-9]+)?|true|false)$ ]] && echo "$v"
   done <"$f"
   return 0
@@ -380,7 +427,7 @@ _mouse_status() {
     prep="$(cat "$(_mouse_state_dir)/mouse-prepared" 2>/dev/null)"
     [[ "$quirk" == true && "$sup" == false && -n "$prep" && "$prep" == "$(_mouse_session)" ]] && relog=true
     rot="$(_mouse_rotation "$i")"
-    if _mouse_mark mouse-rotation-ignored "$id" has; then
+    if _mouse_ignored "$id" has; then
       works=false
     elif [[ "$sup" == true ]] && _mouse_mark mouse-rotation-ok "$id" has; then
       works=true
@@ -481,11 +528,11 @@ _mouse_rotate_to() {
   done < <(_mouse_targets)
   if ((!ok)); then
     _mouse_mark mouse-rotation-ok "$id" del
-    _mouse_mark mouse-rotation-ignored "$id" add
+    _mouse_ignored "$id" add
     echo "This session ignored the rotation (libinput or KWin); nothing else was changed." >&2
     return 3
   fi
-  _mouse_mark mouse-rotation-ignored "$id" del
+  _mouse_ignored "$id" del
   _mouse_mark mouse-rotation-ok "$id" add
   echo "Rotation set to ${deg}°."
 }
@@ -517,12 +564,14 @@ _mouse_undo() {
 # --- acceleration ---
 # _mouse_live_accel <sysname> <profile 1|2> <speed>
 _mouse_live_accel() {
+  local rc=0
   if [[ "$2" == 1 ]]; then
-    _mouse_set "$1" "$_MOUSE_P_FLAT" b true
+    _mouse_set "$1" "$_MOUSE_P_FLAT" b true || rc=1
   else
-    _mouse_set "$1" "$_MOUSE_P_ADAPTIVE" b true
+    _mouse_set "$1" "$_MOUSE_P_ADAPTIVE" b true || rc=1
   fi
-  _mouse_set "$1" "$_MOUSE_P_ACCEL" d "$3"
+  _mouse_set "$1" "$_MOUSE_P_ACCEL" d "$3" || rc=1
+  return "$rc"
 }
 
 _mouse_accel_set() {
@@ -554,41 +603,66 @@ _mouse_accel_set() {
 
 # --- swipe test ---
 _mouse_test_begin() {
-  local i f lf la
+  local i f lf la saved
   _mouse_need "$1" || return
   i="$_M_IDX"
   f="$(_mouse_test_file)"
-  if [[ ! -f "$f" ]]; then
+  if [[ -f "$f" ]]; then
+    saved="$(_mouse_test_get ID)"
+    if [[ "$saved" != "${_M_VID[i]}:${_M_PID[i]}" ]]; then
+      echo "bass: a swipe test for another mouse is still open; run bass mouse test-end first" >&2
+      return 1
+    fi
+  else
     lf="$(_mouse_get "${_M_SYS[i]}" "$_MOUSE_P_FLAT")"
     la="$(_mouse_get "${_M_SYS[i]}" "$_MOUSE_P_ACCEL")"
     mkdir -p "${f%/*}"
-    printf 'SYS=%s\nID=%s:%s\nKCM_PROFILE=%s\nKCM_ACCEL=%s\nLIVE_FLAT=%s\nLIVE_ACCEL=%s\n' \
-      "${_M_SYS[i]}" "${_M_VID[i]}" "${_M_PID[i]}" \
+    printf 'SYS=%s\nID=%s:%s\nVDEC=%s\nPDEC=%s\nKCM_PROFILE=%s\nKCM_ACCEL=%s\nLIVE_FLAT=%s\nLIVE_ACCEL=%s\nNAME=%s\n' \
+      "${_M_SYS[i]}" "${_M_VID[i]}" "${_M_PID[i]}" "${_M_VDEC[i]}" "${_M_PDEC[i]}" \
       "$(_mouse_kcm_get "$i" "$_MOUSE_K_PROFILE")" "$(_mouse_kcm_get "$i" "$_MOUSE_K_ACCEL")" \
-      "$lf" "$la" >"$f"
+      "$lf" "$la" "${_M_NAME[i]//$'\n'/ }" >"$f"
   fi
   _mouse_live_accel "${_M_SYS[i]}" 1 0
 }
 
+# test-end: the owner's values back. The mouse is matched by its USB id (its
+# eventN can change after a reconnect or reboot). KWin first (its setters
+# write kcminputrc too), then kcminputrc from the saved values, which works
+# even with the mouse unplugged. The saved file goes only once both are done:
+# KWin wrote the test's flat values into kcminputrc, so it is the only copy.
 _mouse_test_end() {
-  local f sys id p a kp ka i
+  local f id p a kp ka vd pd name i live=1 kcm=1
   f="$(_mouse_test_file)"
   [[ -f "$f" ]] || return 0
-  sys="$(_mouse_test_get SYS)" id="$(_mouse_test_get ID)"
+  id="$(_mouse_test_get ID)" vd="$(_mouse_test_get VDEC)" pd="$(_mouse_test_get PDEC)"
+  name="$(_mouse_test_get NAME)"
   kp="$(_mouse_test_get KCM_PROFILE)" ka="$(_mouse_test_get KCM_ACCEL)"
   p="$kp" a="$ka"
   [[ -n "$p" ]] || { [[ "$(_mouse_test_get LIVE_FLAT)" == true ]] && p=1 || p=2; }
   [[ -n "$a" ]] || a="$(_mouse_test_get LIVE_ACCEL)"
   [[ -n "$a" ]] || a=0
   _mouse_scan
+  ((_M_KWIN)) || live=0
   for i in "${!_M_SYS[@]}"; do
-    [[ "${_M_SYS[i]}" == "$sys" && "${_M_VID[i]}:${_M_PID[i]}" == "$id" ]] || continue
-    _mouse_live_accel "$sys" "$p" "$a"
-    # KWin wrote the test's flat values into kcminputrc: put the owner's back
-    _mouse_kcm_set "$i" "$_MOUSE_K_PROFILE" "$kp"
-    _mouse_kcm_set "$i" "$_MOUSE_K_ACCEL" "$ka"
+    [[ "${_M_VID[i]}:${_M_PID[i]}" == "$id" ]] || continue
+    _mouse_live_accel "${_M_SYS[i]}" "$p" "$a" || live=0
   done
-  rm -f "$f"
+  if [[ -n "$id" && -n "$vd" && -n "$pd" && -n "$name" ]]; then
+    _mouse_kcm_set_g "$vd" "$pd" "$name" "$_MOUSE_K_PROFILE" "$kp" || kcm=0
+    _mouse_kcm_set_g "$vd" "$pd" "$name" "$_MOUSE_K_ACCEL" "$ka" || kcm=0
+  else
+    kcm=0
+  fi
+  if ((live && kcm)); then
+    rm -f "$f"
+    return 0
+  fi
+  if ((!kcm)); then
+    echo "bass: your speed curve could not be put back; it is kept in $f. Run bass mouse test-end again." >&2
+  else
+    echo "bass: KWin could not be reached. Your speed curve is saved again and comes back at the next log-in; run bass mouse test-end again to finish." >&2
+  fi
+  return 1
 }
 
 # --- Piper ---

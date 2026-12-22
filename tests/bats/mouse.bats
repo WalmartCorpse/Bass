@@ -1,3 +1,4 @@
+# shellcheck disable=SC2030,SC2031 # each @test runs in its own subshell; its exports are meant to be local
 load helpers
 
 # 1.4 Task 13: bass mouse (fixed rotation through a libinput quirk,
@@ -234,7 +235,14 @@ ModelTrackball=1
   run "$BASS" mouse test-apply 10
   [ "$status" -eq 3 ]
   [[ "$output" == *"ignored"* ]]
-  grep -qx '046d:4086' "$STATE/mouse-rotation-ignored"
+  grep -q '^046d:4086 ' "$STATE/mouse-rotation-ignored"
+  status_json
+  [ "$(field rotation_works)" = false ]
+  # a new login session may behave: not tried yet there, the slider comes back
+  export XDG_SESSION_ID=4
+  status_json
+  [ "$(field rotation_works)" = null ]
+  export XDG_SESSION_ID=3
   status_json
   [ "$(field rotation_works)" = false ]
   # it works again later (a fix in libinput or KWin): the mark goes
@@ -374,13 +382,95 @@ ModelTrackball=1
   ! grep -q 'enable' "$BASS_TEST_LOG" || false
 }
 
-@test "nothing enables ratbagd or ships maccel" {
-  grep -q '^  ratbagd ' "$BASS_REPO_DIR/tests/bats/units.bats"
-  grep -q '^  maccel ' "$BASS_REPO_DIR/tests/bats/units.bats"
+@test "bass-meta depends on piper and libratbag (ratbagd, maccel: units.bats NEVER_SHIPPED)" {
   deps=$(sed 's/#.*$//' "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
   [[ "$deps" == *"'piper'"* ]]
   [[ "$deps" == *"'libratbag'"* ]]
-  ! grep -n 'enable' "$BASS_REPO_DIR/packages/bass-cli/lib/mouse.sh" | grep -v '^\S*#' | grep -v ':\s*#' || false
+}
+
+@test "test-end finds the mouse by its id after a reconnect (new eventN)" {
+  g703
+  kcm "PointerAcceleration=-0.500" "PointerAccelerationProfile=2"
+  run "$BASS" mouse test-begin
+  [ "$status" -eq 0 ]
+  # reconnected: KWin now calls it event20
+  rm "$FX"/busctl.event9.*
+  kwin_devices event20
+  mouse event20 "$G703" 1133 16518
+  : >"$BASS_TEST_LOG"
+  run "$BASS" mouse test-end
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  assert_called "busctl --user -- set-property org.kde.KWin /org/kde/KWin/InputDevice/event20 org.kde.KWin.InputDevice pointerAccelerationProfileAdaptive b true"
+  assert_called "$KW $G703 --key PointerAcceleration -- -0.500"
+  [ ! -e "$STATE/mouse-test" ]
+}
+
+@test "test-end with KWin unreachable: kcminputrc restored, the saved values kept" {
+  g703
+  kcm "PointerAcceleration=-0.500" "PointerAccelerationProfile=2"
+  run "$BASS" mouse test-begin
+  [ "$status" -eq 0 ]
+  echo "1 *" >"$FX/busctl.rc"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" mouse test-end
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"KWin could not be reached"* ]]
+  assert_called "$KW $G703 --key PointerAccelerationProfile -- 2"
+  assert_called "$KW $G703 --key PointerAcceleration -- -0.500"
+  [ -f "$STATE/mouse-test" ]
+  # KWin back: the next test-end finishes and removes the file
+  rm "$FX/busctl.rc"
+  run "$BASS" mouse test-end
+  [ "$status" -eq 0 ]
+  [ ! -e "$STATE/mouse-test" ]
+}
+
+@test "test-begin refuses a second mouse while a test is open" {
+  kwin_devices event9 event15
+  mouse event9 "$G703" 1133 16518
+  mouse event15 "Razer DeathAdder" 5426 132
+  run "$BASS" mouse test-begin --device event9
+  [ "$status" -eq 0 ]
+  run "$BASS" mouse test-begin --device event15
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"test-end first"* ]]
+  grep -qx 'ID=046d:4086' "$STATE/mouse-test"
+  # the same mouse again keeps the first saved values
+  run "$BASS" mouse test-begin --device event9
+  [ "$status" -eq 0 ]
+}
+
+@test "relogin_needed without XDG_SESSION_ID uses the kernel session id" {
+  g703
+  unset XDG_SESSION_ID
+  mkdir -p "$BASS_ROOT/proc/self"
+  echo 7 >"$BASS_ROOT/proc/self/sessionid"
+  run "$BASS" mouse prepare
+  [ "$status" -eq 0 ]
+  status_json
+  [ "$(field relogin_needed)" = true ]
+  echo 8 >"$BASS_ROOT/proc/self/sessionid"
+  status_json
+  [ "$(field relogin_needed)" = false ]
+}
+
+@test "a device name with a backslash is read from kcminputrc as it is" {
+  kwin_devices event9
+  mouse event9 'Odd\tMouse' 1133 16518
+  mkdir -p "${KCM%/*}"
+  printf '[Libinput][1133][16518][Odd\\tMouse]\nPointerAccelerationProfile=2\nPointerAcceleration=-0.5\n' >"$KCM"
+  status_json
+  [ "$(field accel)" = '"gentle"' ]
+}
+
+@test "mouse-quirk-remove does not rewrite a quirks file without a Bass section" {
+  mkdir -p "${QUIRKS%/*}"
+  printf '[Owner tablet]\nMatchName=*Wacom*' >"$QUIRKS"
+  touch -d '2020-01-01' "$QUIRKS"
+  before="$(stat -c '%i %Y' "$QUIRKS")"
+  run "$ROOT" mouse-quirk-remove
+  [ "$status" -eq 0 ]
+  [ "$(stat -c '%i %Y' "$QUIRKS")" = "$before" ]
 }
 
 @test "bad usage exits 2" {
