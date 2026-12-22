@@ -1,4 +1,5 @@
 import math
+import threading
 
 import pytest
 
@@ -190,12 +191,20 @@ def test_ignored_rotation_hides_the_slider(qapp):
 
 
 def swipe(box, n, deg):
-    """n swipes back and forth, then the start of one more (ends the n-th)."""
+    """A move to the left edge, n swipes back and forth, then the start of one
+    more (which ends the n-th)."""
     rise = 400 * math.tan(math.radians(deg))
-    box.add_point(0, 0, 100)
+    box.add_point(0, 200, 100)
+    box.add_point(5, 0, 100)
     for i in range(1, n + 1):
         box.add_point(i * 10, 400 if i % 2 else 0, 100 - rise if i % 2 else 100)
     box.add_point((n + 1) * 10, 0 if n % 2 else 400, 100)
+
+
+def start_test(qapp, page):
+    page.box.clicked.emit()
+    settle(qapp)
+    assert page.testing
 
 
 def test_swipe_test_offers_apply_and_undo(qapp):
@@ -204,10 +213,11 @@ def test_swipe_test_offers_apply_and_undo(qapp):
     assert not page.straighten.isHidden() and page.slider.value() == -5
     assert (page.slider.minimum(), page.slider.maximum()) == (-30, 30)
     c.calls.clear()
-    page.box.clicked.emit()
+    start_test(qapp, page)
     assert c.calls == [("begin", "event9")]
-    swipe(page.box, 10, 7)
-    assert c.calls == [("begin", "event9"), ("end",)]  # 10 swipes finish by themselves
+    swipe(page.box, 10, 7)  # 10 swipes finish by themselves
+    settle(qapp)
+    assert c.calls == [("begin", "event9"), ("end",)]
     assert page.result.text() == "Your swipes tilt 7° up-right. Straighten them?"
     assert not page.apply_btn.isHidden() and not page.undo_btn.isHidden()
     page.apply_btn.click()
@@ -218,13 +228,41 @@ def test_swipe_test_offers_apply_and_undo(qapp):
     assert ("undo", "event9") in c.calls
 
 
+def test_the_move_to_the_edge_is_not_a_swipe(qapp):
+    page = make(qapp, FakeMouse())
+    start_test(qapp, page)
+    page.box.add_point(0, 500, 100)
+    page.box.add_point(5, 0, 300)   # wide and steep, but only getting into place
+    page.box.add_point(10, 400, 300)
+    assert page.box.swipes() == [(400, 0)]
+
+
+def test_leaving_the_box_keeps_the_last_swipe(qapp):
+    c = FakeMouse()
+    page = make(qapp, c)
+    start_test(qapp, page)
+    for t, x in ((0, 200), (5, 0), (10, 400), (20, 0)):
+        page.box.add_point(t, x, 100)
+    assert len(page.box.swipes(finished=True)) == 1
+    page.box.leaveEvent(None)
+    assert len(page.box.swipes(finished=True)) == 2
+    # the 10th swipe runs out of the box: that finishes the test
+    start = make(qapp, c)
+    start_test(qapp, start)
+    swipe(start.box, 9, 7)
+    start.box.leaveEvent(None)
+    settle(qapp)
+    assert not start.testing and "7° up-right" in start.result.text()
+
+
 def test_a_second_click_finishes_an_unsteady_test(qapp):
     c = FakeMouse()
     page = make(qapp, c)
     c.calls.clear()
-    page.box.clicked.emit()
+    start_test(qapp, page)
     swipe(page.box, 3, 7)
     page.box.clicked.emit()
+    settle(qapp)
     assert c.calls == [("begin", "event9"), ("end",)]
     assert page.result.text() == RETRY and page.apply_btn.isHidden()
 
@@ -235,10 +273,104 @@ def test_leaving_the_page_ends_the_test(qapp):
     page.show()
     settle(qapp)
     c.calls.clear()
-    page.box.clicked.emit()
+    start_test(qapp, page)
     page.hide()
+    settle(qapp)
     assert c.calls == [("begin", "event9"), ("end",)]
     assert not page.testing
+
+
+class Slow(FakeMouse):
+    """test-begin and test-apply wait until the gate opens."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.gate = threading.Event()
+
+    def mouse_test_begin(self, device):
+        self.gate.wait(5)
+        return super().mouse_test_begin(device)
+
+    def mouse_test_apply(self, deg, device):
+        self.gate.wait(5)
+        return super().mouse_test_apply(deg, device)
+
+
+def test_a_second_apply_is_ignored_while_one_is_in_flight(qapp):
+    c = Slow()
+    page = make(qapp, c)
+    c.calls.clear()
+    page.slider.setValue(5)
+    for w in (page.slider, page.apply_btn, page.undo_btn, page.box, *page.accel_btns.values()):
+        assert not w.isEnabled()
+    page.slider.setValue(6)
+    page._apply_suggested()
+    page.undo()
+    page.box.clicked.emit()
+    c.gate.set()
+    settle(qapp)
+    assert c.calls == [("apply", 5, "event9")]
+    assert page.slider.isEnabled() and page.box.isEnabled()
+
+
+def test_left_while_starting_ends_the_test_when_begin_returns(qapp):
+    c = Slow()
+    page = make(qapp, c)
+    page.show()
+    settle(qapp)
+    c.calls.clear()
+    page.box.clicked.emit()  # returns at once: the UI is not blocked
+    assert not page.testing and not page.box.isEnabled()
+    page.box.clicked.emit()
+    page.hide()
+    assert c.calls == []
+    c.gate.set()
+    settle(qapp)
+    assert c.calls == [("begin", "event9"), ("end",)] and not page.testing
+
+
+@pytest.mark.parametrize("starting", [True, False])
+def test_closing_the_window_ends_the_test(qapp, starting):
+    c = Slow()
+    page = make(qapp, c)
+    c.calls.clear()
+    if not starting:
+        c.gate.set()
+        start_test(qapp, page)
+    else:
+        page.box.clicked.emit()
+        threading.Timer(0.1, c.gate.set).start()
+    qapp.aboutToQuit.emit()  # no event processing afterwards
+    assert c.calls == [("begin", "event9"), ("end",)]
+
+
+def test_a_failed_begin_is_followed_by_test_end(qapp):
+    class Failing(FakeMouse):
+        def mouse_test_begin(self, device):
+            super().mouse_test_begin(device)
+            return "a swipe test could not start"
+
+    c = Failing()
+    page = make(qapp, c)
+    c.calls.clear()
+    page.box.clicked.emit()
+    settle(qapp)
+    assert c.calls == [("begin", "event9"), ("end",)]
+    assert not page.testing and "could not start" in page.status.text()
+
+
+def test_piper_button_off_while_piper_runs(qapp, monkeypatch):
+    import bass_cc.pages.mouse as m
+    finish = []
+    monkeypatch.setattr(m, "run_process", lambda argv, done, parent: finish.append(done))
+    page = make(qapp, FakeMouse(piper=True))
+    page.piper_btn.click()
+    page.accel_btns["flat"].click()
+    settle(qapp)
+    assert not page.piper_btn.isEnabled()
+    finish[0](0, "")
+    settle(qapp)
+    assert page.piper_btn.isEnabled()
 
 
 def test_slider_applies_the_angle(qapp):

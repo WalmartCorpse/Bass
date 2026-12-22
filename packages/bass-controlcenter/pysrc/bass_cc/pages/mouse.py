@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QThreadPool, Signal
+from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
 
 from ..bg import call_async, run_process
 from ..swipe import MIN_WIDTH, split_swipes, tilt
@@ -14,6 +14,7 @@ IGNORED_TEXT = "Your system ignored the straightening for this mouse"
 NO_MOUSE_TEXT = "No mouse found. Plug it in, then open this page again."
 SWIPE_TEXT = "Hold the mouse the way you play, then swipe left and right across this box 10 times."
 BOX_IDLE = "Click here to start"
+BOX_STARTING = "Getting ready..."
 BOX_BUSY = "Swipe left and right. {n} of 10 wide swipes. Click when you are done."
 NOTE_TEXT = ("Most shooters read the mouse directly (raw input), so the speed curve mostly changes the desktop "
              "and has little effect in CS2 or Deadlock.")
@@ -48,8 +49,16 @@ class SwipeBox(QFrame):
         self._segments[-1].append((t, x, y))
         self.moved.emit()
 
-    def swipes(self) -> list:
-        return [s for seg in self._segments for s in split_swipes(seg)]
+    def swipes(self, finished: bool = False) -> list:
+        """Swipes so far, from the first change of direction on: the movement
+        right after the click only takes the pointer to an edge. finished:
+        leave out the one still going."""
+        parts = [split_swipes(seg) for seg in self._segments]
+        if finished:
+            parts[-1] = parts[-1][:-1]
+        out = [s for part in parts for s in part]
+        turn = next((i for i, s in enumerate(out) if (s[0] > 0) != (out[0][0] > 0)), len(out))
+        return out[turn:]
 
     def mouseMoveEvent(self, e):
         p = e.position()
@@ -60,6 +69,7 @@ class SwipeBox(QFrame):
 
     def leaveEvent(self, _e):
         self._segments.append([])
+        self.moved.emit()  # the swipe that left the box is finished
 
 
 def _wide(swipes: list) -> list:
@@ -82,7 +92,10 @@ class MousePage(Page):
         super().__init__(client, parent)
         self.device: str | None = None  # picked by the owner (several mice)
         self.st = None
-        self.testing = False
+        self._test: str | None = None  # "starting" | "running" | "ending"
+        self._abandoned = False  # the page was left while test-begin ran
+        self._pending = 0        # bass mouse actions and reads not finished
+        self._piper_open = False
         self._suggested = 0
 
         def label(text=""):
@@ -159,6 +172,20 @@ class MousePage(Page):
         self.slider.sliderMoved.connect(lambda v: self.angle.setText(f"{v}°"))
         self.slider.valueChanged.connect(self._slid)
         self.piper_btn.clicked.connect(self.piper)
+        QApplication.instance().aboutToQuit.connect(self._quit)
+
+    @property
+    def testing(self) -> bool:
+        return self._test == "running"
+
+    def _sync_enabled(self):
+        """One thing at a time: two bass mouse commands running together can
+        read back each other's values."""
+        idle = self._test is None and not self._pending
+        for w in (*self.accel_btns.values(), self.setup_btn, self.slider, self.apply_btn, self.undo_btn, self.picker):
+            w.setEnabled(idle)
+        self.box.setEnabled(idle or self.testing)
+        self.piper_btn.setEnabled(idle and not self._piper_open)
 
     # -- reading ------------------------------------------------------------
     def refresh(self):
@@ -169,7 +196,10 @@ class MousePage(Page):
 
     def _load(self, end_first: bool = False):
         want = self.device
-        self.box.setEnabled(False)
+        # our own test ends itself; two test-ends at once would trip each other
+        end_first = end_first and self._test is None
+        self._pending += 1
+        self._sync_enabled()
 
         def read():
             error = self.client.mouse_test_end() if end_first else ""
@@ -182,7 +212,8 @@ class MousePage(Page):
             return error, st, mice
 
         def done(res, err):
-            self.box.setEnabled(True)
+            self._pending -= 1
+            self._sync_enabled()
             if err or res is None:
                 self.say(f"Could not read the mouse: {err}")
                 return
@@ -242,10 +273,17 @@ class MousePage(Page):
 
     # -- actions --------------------------------------------------------------
     def _act(self, fn):
-        """Run a bass mouse action; show what it says if it did not work."""
+        """Run a bass mouse action; show what it says if it did not work.
+        Ignored while another one, or a read, is still going."""
+        if self._pending or self._test:
+            return
+        self._pending += 1
+        self._sync_enabled()
+
         def done(message, err):
             self.say(f"That did not work: {err}" if err else message or "")
-            self._load()
+            self._load()  # counts itself before this one is taken off
+            self._pending -= 1
         call_async(fn, done, self)
 
     def prepare(self):
@@ -270,17 +308,16 @@ class MousePage(Page):
         self._act(lambda: self.client.mouse_undo(dev))
 
     def piper(self):
-        self.piper_btn.setEnabled(False)
+        self._piper_open = True
+        self._sync_enabled()
 
         def done(code, _out):
-            self.piper_btn.setEnabled(True)
+            self._piper_open = False
             self.say("" if code == 0 else "Piper closed with an error, or could not be opened.")
             self._load()
         self._piper_proc = run_process(self.client.mouse_piper_argv(), done, self)
 
     # -- swipe test -------------------------------------------------------------
-    # test-begin and test-end run directly (they take a moment), so the mouse is
-    # never left flat by a start that finishes after the page was left.
     def _offer(self, degrees: int):
         self._suggested = degrees
         self.apply_btn.setVisible(bool(degrees))
@@ -288,33 +325,55 @@ class MousePage(Page):
     def _box_clicked(self):
         if self.testing:
             self._finish_test()
-            return
-        try:
-            error = self.client.mouse_test_begin(self.st.device)
-        except Exception as e:  # noqa: BLE001 - shown, never crashes the page
-            error = str(e)
-        if error:
-            self.say(error)
-            return
-        self.testing = True
+        elif self._test is None and not self._pending:
+            self._begin_test()
+
+    def _begin_test(self):
+        self._test, self._abandoned = "starting", False
         self.say("")
         self.result.setText("")
         self._offer(0)
-        self.box.clear()
-        self.box.label.setText(BOX_BUSY.format(n=0))
-        self._enable_while_testing(False)
+        self.box.label.setText(BOX_STARTING)
+        self._sync_enabled()
+        dev = self.st.device
+
+        def done(error, err):
+            if self._test != "starting":
+                return  # the window closed meanwhile: _quit ended it
+            error = str(err) if err else error
+            if error or self._abandoned:  # a failed start may still have set flat
+                self._end_test(error)
+                return
+            self.box.clear()  # nothing from before the curve was flat
+            self._test = "running"
+            self.box.label.setText(BOX_BUSY.format(n=0))
+            self._sync_enabled()
+        call_async(lambda: self.client.mouse_test_begin(dev), done, self)
+
+    def _end_test(self, message: str = ""):
+        self._test = "ending"
+        self.box.label.setText(BOX_IDLE)
+        self._sync_enabled()
+
+        def done(error, err):
+            self._test = None
+            text = " ".join(m for m in (message, str(err) if err else error) if m)
+            if text:
+                self.say(text)
+            self._sync_enabled()
+        call_async(self.client.mouse_test_end, done, self)
 
     def _moved(self):
         if not self.testing:
             return
-        swipes = self.box.swipes()
-        self.box.label.setText(BOX_BUSY.format(n=min(len(_wide(swipes)), SWIPES)))
-        if len(_wide(swipes[:-1])) >= SWIPES:  # the last one is still going
-            self._finish_test(swipes[:-1])
+        self.box.label.setText(BOX_BUSY.format(n=min(len(_wide(self.box.swipes())), SWIPES)))
+        finished = self.box.swipes(finished=True)
+        if len(_wide(finished)) >= SWIPES:
+            self._finish_test(finished)
 
     def _finish_test(self, swipes=None):
         swipes = self.box.swipes() if swipes is None else swipes
-        self.cancel_test()
+        self._end_test()
         r = tilt(_wide(swipes))
         if not r.ok:
             self.result.setText(r.reason)
@@ -325,22 +384,23 @@ class MousePage(Page):
                             if deg else "Your swipes are straight. Nothing to change.")
 
     def cancel_test(self):
-        """Always ends a running test: the owner's speed curve comes back."""
-        if not self.testing:
-            return
-        self.testing = False
-        self.box.label.setText(BOX_IDLE)
-        self._enable_while_testing(True)
-        try:
-            error = self.client.mouse_test_end()
-        except Exception as e:  # noqa: BLE001
-            error = str(e)
-        if error:
-            self.say(error)
+        """Always ends a test: the owner's speed curve comes back."""
+        if self._test == "starting":
+            self._abandoned = True  # ended as soon as test-begin returns
+        elif self.testing:
+            self._end_test()
 
-    def _enable_while_testing(self, on: bool):
-        for w in (*self.accel_btns.values(), self.slider, self.undo_btn, self.piper_btn, self.picker):
-            w.setEnabled(on)
+    def _quit(self):
+        """The window is closing: no callback will run any more, so wait for
+        the command in flight and end the test here."""
+        if self._test is None:
+            return
+        QThreadPool.globalInstance().waitForDone()
+        self._test = None
+        try:
+            self.client.mouse_test_end()
+        except Exception:  # noqa: BLE001 - the next open of the page tries again
+            pass
 
     def hideEvent(self, e):
         self.cancel_test()
