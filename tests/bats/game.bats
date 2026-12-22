@@ -1192,3 +1192,31 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   [ "$status" -eq 0 ]
   grep -qx 'PROTON_NO_NTSYNC=1' "$BASS_ROOT/game-env"
 }
+
+@test "show lists proton_run and winclass in plain text" {
+  run "$BASS" game show 730
+  [[ "$output" =~ proton_run\ +\(none\) ]] && [[ "$output" =~ winclass\ +\(none\) ]]
+  "$BASS" game set 730 proton_run=GE-Proton11-18 winclass=cs2
+  run "$BASS" game show 730
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ proton_run\ +GE-Proton11-18 ]] && [[ "$output" =~ winclass\ +cs2 ]]
+}
+
+@test "show --json names the Proton that Bass chose" {
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.proton_run_label == ""'
+  # not installed: the folder name, " - " as one space
+  "$BASS" game set 730 proton_run="Proton - Experimental"
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.proton_run_label == "Proton Experimental"'
+  # installed GE: the same label the crash notification uses
+  local d="$BASS_ROOT/usr/share/steam/compatibilitytools.d/proton-ge-custom"
+  mkdir -p "$d"
+  printf '1766000000 GE-Proton10-26\n' >"$d/version"
+  printf '"manifest"\n{\n}\n' >"$d/toolmanifest.vdf"
+  printf '#!/bin/sh\n' >"$d/proton"
+  chmod +x "$d/proton"
+  "$BASS" game set 730 proton_run=proton-ge-custom
+  run "$BASS" game show 730 --json
+  echo "$output" | jq -e '.proton_run_label == "Proton-GE"'
+}

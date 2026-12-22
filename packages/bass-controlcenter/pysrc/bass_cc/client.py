@@ -155,6 +155,7 @@ class SpeedStatus:
     items: list[SpeedItem] = field(default_factory=list)
     shader_bytes: int = 0
     shader_note: bool = False  # so large that cleaning is worth offering
+    tearing_supported: str = "unknown"  # yes | no | unknown (the graphics driver)
 
 
 @dataclass
@@ -222,6 +223,7 @@ class GameProfile:
     ntsync: bool = True
     priority: bool = True
     proton_run: str = ""      # the Proton tool Bass found working (written by Bass)
+    proton_run_label: str = ""  # its name for the owner
     winclass: str = ""        # the game's window class (written by Bass)
     ntsync_last: str = ""     # "in use" | "not in use" | "" (last run)
     effective: dict = field(default_factory=dict)  # what auto resolves to: sched, gpu_lock, tearing (bool)
@@ -515,7 +517,8 @@ class BassClient:
                            sched=str(d.get("sched") or "auto"), gpu_lock=str(d.get("gpu_lock") or "auto"),
                            tearing=str(d.get("tearing") or "auto"), ntsync=str(d.get("ntsync", "1")) != "0",
                            priority=str(d.get("priority", "1")) != "0", proton_run=str(d.get("proton_run") or ""),
-                           winclass=str(d.get("winclass") or ""), ntsync_last=str(d.get("ntsync_last") or ""),
+                           winclass=str(d.get("winclass") or ""),
+                           proton_run_label=str(d.get("proton_run_label") or ""), ntsync_last=str(d.get("ntsync_last") or ""),
                            effective=dict(d.get("effective") or {}))
 
     def set_game(self, appid: str, **values) -> None:
@@ -536,6 +539,33 @@ class BassClient:
         if not str(appid).isdigit():
             raise ValueError(appid)
         self._do_strict("game", "add", str(appid))
+
+    # -- 1.4 bench ------------------------------------------------------------
+    def bench_show(self, appid: str) -> dict:
+        """Saved runs before and after, the verdict and the runs still to play."""
+        if not str(appid).isdigit():
+            raise ValueError(appid)
+        rc, d = self._json("bench", "show", str(appid))
+        return d if rc == 0 else {}
+
+    def bench_arm(self, appid: str) -> str:
+        """Measure the next 3 plays. "" on success, else what bass said."""
+        if not str(appid).isdigit():
+            raise ValueError(appid)
+        return self._bench_do(str(appid), "--runs", "3")
+
+    def bench_clear(self, appid: str) -> str:
+        """Drop the request and every saved run of the game."""
+        if not str(appid).isdigit():
+            raise ValueError(appid)
+        return self._bench_do("clear", str(appid))
+
+    def _bench_do(self, *args: str) -> str:
+        rc, err = self._run_err([BASS, "bench", *args])
+        if rc == 0:
+            return ""
+        lines = [ln.strip().removeprefix("bass: ") for ln in err.splitlines() if ln.strip()]
+        return " ".join(lines) or f"bass bench failed (exit {rc})"
 
     @staticmethod
     def game_add_all_argv() -> list[str]:
@@ -650,7 +680,8 @@ class BassClient:
         if rc == 3:
             return SpeedStatus()
         items = [SpeedItem(str(i["id"]), i.get("on") is True, str(i.get("text", ""))) for i in d.get("items", [])]
-        return SpeedStatus(items, int(d.get("shader_bytes") or 0), d.get("shader_note") is True)
+        return SpeedStatus(items, int(d.get("shader_bytes") or 0), d.get("shader_note") is True,
+                           str(d.get("tearing_supported") or "unknown"))
 
     def net_shape(self) -> ShapeStatus:
         rc, d = self._json("net", "shape", "status")

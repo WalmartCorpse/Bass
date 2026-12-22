@@ -9,7 +9,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
 
-from bass_cc.client import (BassClient, BassError, CleanItem, CleanReport, DiscordStatus, FanStatus, ShapeStatus,
+from bass_cc.client import (BassClient, BassError, CleanItem, CleanReport, DiscordStatus, FanStatus, GameProfile, ShapeStatus,
                             SpeedItem, SpeedStatus)
 from test_gui_smoke import FakeClient, _page, _py_exit, _wait, qapp  # noqa: F401
 
@@ -299,3 +299,203 @@ def test_every_page_still_refreshes_without_errors(qapp):
         _wait(qapp, lambda: False, 0.2)
         said = w.pages[i].status.text()
         assert "Could not" not in said and "did not work" not in said, w.pages[i].title
+
+
+# -- Games: speed switches, Proton line, Measure ---------------------------------------
+
+TEARING_NO = "Tearing isn't supported by the graphics driver yet"
+PLAY3 = "Play this game 3 times, the same map or route each time"
+
+
+def group(low, date):
+    return {"date": date, "runs": 3, "avg_fps": low + 40.0, "low_1_fps": low, "low_01_fps": low - 9.0,
+            "spikes": 2.5, "spread_pct": 3.0, "settings": {}}
+
+
+NO_RUNS = {"appid": "1422450", "pending": 0, "before": None, "after": None, "verdict": "need_runs",
+           "text": "Needs 3 runs of each to judge"}
+RESULTS = {"appid": "1422450", "pending": 0, "before": group(100.0, "2026-12-01"), "after": group(112.0, "2026-12-02"),
+           "verdict": "better", "text": "Better: 1% low +12% (beyond the usual \u00b14% between runs)"}
+
+
+class Games(FakeClient):
+    profile: dict = {}
+    tearing = "yes"
+    bench = NO_RUNS
+
+    def speed(self): return SpeedStatus(tearing_supported=self.tearing)
+
+    def game(self, appid):
+        return GameProfile(appid, **{"boost": True, **self.profile})
+
+    def set_game(self, appid, **values):
+        self.calls.append(("set", appid, values))
+        if values["proton"] != self.profile.get("proton", ""):   # what bass game set does
+            self.profile = {**self.profile, "proton": values["proton"], "proton_run": "", "proton_run_label": ""}
+
+    def bench_show(self, appid): return self.bench
+
+    def bench_arm(self, appid):
+        self.calls.append(("arm", appid))
+        self.bench = {**self.bench, "pending": 3}
+        return ""
+
+    def bench_clear(self, appid):
+        self.calls.append(("clear", appid))
+        self.bench = NO_RUNS
+        return ""
+
+
+def _games(qapp, client, row=0):
+    from bass_cc.pages.games import GamesPage
+    w, page = _page(qapp, client, GamesPage)
+    _wait(qapp, lambda: page.list.count() == 2)
+    page.list.setCurrentRow(row)
+    _wait(qapp, lambda: page.save_btn.isEnabled())
+    _wait(qapp, lambda: False, 0.1)
+    return w, page
+
+
+def test_client_bench_and_tearing_support():
+    c, _ = _client({"items": [], "tearing_supported": "no"})
+    assert c.speed().tearing_supported == "no"
+    c, calls = _client(RESULTS)
+    assert c.bench_show("570") == RESULTS
+    assert calls == [["bass", "bench", "show", "570", "--json"]]
+    calls = []
+    c = BassClient(error_runner=lambda argv: calls.append(argv) or (0, ""))
+    assert c.bench_arm("570") == "" and c.bench_clear("570") == ""
+    assert calls == [["bass", "bench", "570", "--runs", "3"], ["bass", "bench", "clear", "570"]]
+    c = BassClient(error_runner=lambda argv: (1, "bass: a game is saving a run right now; try again in a moment\n"))
+    assert c.bench_clear("570") == "a game is saving a run right now; try again in a moment"
+    with pytest.raises(ValueError):
+        c.bench_arm("../1")
+    c, _ = _client({"proton_run": "GE-Proton10-25", "proton_run_label": "Proton-GE"})
+    assert c.game("570").proton_run_label == "Proton-GE"
+
+
+def test_games_speed_group_names_what_automatic_chose(qapp):
+    from PySide6.QtWidgets import QCheckBox, QGroupBox
+    Comp = type("Comp", (Games,), {"profile": {"competitive": True}})
+    _w, page = _games(qapp, Comp())
+    assert page.speed_group.title() == "Speed" and isinstance(page.speed_group, QGroupBox)
+    texts = [x.text() for x in page.speed_group.findChildren(QLabel)]
+    assert all(t in texts for t in ("Gaming scheduler", "Steady GPU clocks", "Allow tearing"))
+    assert isinstance(page.ntsync, QCheckBox) and page.ntsync.text() == "Fast Windows sync (NTSync)"
+    for combo in (page.sched, page.gpu_lock, page.tearing):
+        assert [combo.itemData(i) for i in range(3)] == ["auto", "on", "off"]
+        assert [combo.itemText(1), combo.itemText(2)] == ["On", "Off"]
+        assert combo.isEnabled()
+    assert page.sched.itemText(0) == "Automatic (on: Bass default)"
+    for combo in (page.gpu_lock, page.tearing):
+        assert combo.itemText(0) == "Automatic (on: Bass default for competitive games)"
+    _w, page = _games(qapp, Games())   # not on the competitive list
+    assert page.sched.itemText(0) == "Automatic (on: Bass default)"
+    for combo in (page.gpu_lock, page.tearing):
+        assert combo.itemText(0) == "Automatic (off: Bass default for this game)"
+
+
+def test_games_speed_values_load_and_save(qapp):
+    Set = type("Set", (Games,), {"profile": {"sched": "off", "gpu_lock": "on", "tearing": "off", "ntsync": False}})
+    w, page = _games(qapp, Set())
+    assert not page.ntsync.isChecked()
+    page.save_btn.click()
+    _wait(qapp, lambda: any(c[0] == "set" for c in w.client.calls))
+    v = next(c for c in w.client.calls if c[0] == "set")[2]
+    assert (v["sched"], v["gpu_lock"], v["tearing"], v["ntsync"]) == ("off", "on", "off", False)
+    assert "priority" not in v and "proton_run" not in v   # not on this page: left as they are
+
+
+def test_games_scheduler_and_clocks_need_boost(qapp):
+    Off = type("Off", (Games,), {"profile": {"boost": False, "competitive": True, "gpu_lock": "on"}})
+    _w, page = _games(qapp, Off())
+    assert not page.sched.isEnabled() and not page.gpu_lock.isEnabled() and page.tearing.isEnabled()
+    assert page.boost_note.isVisibleTo(page) and "needs Bass Boost" in page.boost_note.text()
+    assert page.sched.itemText(0) == "Automatic (needs Bass Boost)"
+    assert page.values()["gpu_lock"] == "on"   # the saved choice is kept
+    page.boost.click()
+    assert page.sched.isEnabled() and page.gpu_lock.isEnabled() and not page.boost_note.isVisibleTo(page)
+    assert page.sched.itemText(0) == "Automatic (on: Bass default)"
+
+
+def test_games_tearing_off_limits_without_driver_support(qapp):
+    No = type("No", (Games,), {"tearing": "no", "profile": {"competitive": True}})
+    _w, page = _games(qapp, No())
+    _wait(qapp, lambda: not page.tearing.isEnabled())
+    assert not page.tearing.isEnabled() and page.tearing_note.isVisibleTo(page)
+    assert page.tearing_note.text() == TEARING_NO and page.tearing.itemText(0) == "Automatic"
+    Unknown = type("Unknown", (Games,), {"tearing": "unknown"})
+    _w, page = _games(qapp, Unknown())
+    assert page.tearing.isEnabled() and not page.tearing_note.isVisibleTo(page)
+
+
+@pytest.mark.parametrize("last", ["in use", "not in use", ""])
+def test_games_ntsync_last_run(qapp, last):
+    C = type("C", (Games,), {"profile": {"ntsync_last": last}})
+    _w, page = _games(qapp, C())
+    assert page.ntsync_note.isVisibleTo(page) == bool(last)
+    if last:
+        assert page.ntsync_note.text() == f"NTSync: {last} (last run)"
+
+
+def test_games_proton_line_goes_when_the_version_is_changed(qapp):
+    C = type("C", (Games,), {"profile": {"proton_run": "Proton - Experimental",
+                                          "proton_run_label": "Proton Experimental"}})
+    w, page = _games(qapp, C())
+    assert page.proton_note.isVisibleTo(page)
+    assert page.proton_note.text() == "Proton version: Proton Experimental (chosen by Bass after a crash)"
+    page.proton.setText("GE-Proton11-18")
+    page.save_btn.click()
+    _wait(qapp, lambda: not page.proton_note.isVisibleTo(page) and page.save_btn.isEnabled())
+    assert not page.proton_note.isVisibleTo(page) and page.proton.text() == "GE-Proton11-18"
+    assert page.status.text().startswith("Saved.")
+
+
+def test_games_measure_arms_three_runs_and_can_be_deleted(qapp):
+    w, page = _games(qapp, Games())
+    assert page.measure_btn.text() == "Measure" and not page.bench_clear_btn.isVisibleTo(page)
+    assert not page.bench_table.isVisibleTo(page)
+    assert "FPS overlay" in page.overlay_note.text() and "new before/after" in page.overlay_note.text()
+    page.measure_btn.click()
+    assert not page.measure_btn.isEnabled() and not page.save_btn.isEnabled()   # one at a time
+    page.measure_btn.click()
+    _wait(qapp, lambda: page.bench_clear_btn.isVisibleTo(page) and page.measure_btn.isEnabled())
+    assert w.client.calls.count(("arm", "1422450")) == 1
+    assert page.status.text() == PLAY3
+    assert "Still to play: 3 runs" in page.bench_table.text()
+    assert page.bench_clear_btn.text() == "Stop measuring and delete all results"
+    page.bench_clear_btn.click()
+    _wait(qapp, lambda: not page.bench_clear_btn.isVisibleTo(page) and page.measure_btn.isEnabled())
+    assert ("clear", "1422450") in w.client.calls and not page.bench_table.isVisibleTo(page)
+
+
+def test_games_measure_says_why_it_failed(qapp):
+    class Broken(Games):
+        def bench_arm(self, appid): return "could not save the bench request"
+    _w, page = _games(qapp, Broken())
+    page.measure_btn.click()
+    _wait(qapp, lambda: "did not work" in page.status.text())
+    assert page.status.text() == "That did not work: could not save the bench request"
+
+
+def test_games_results_table(qapp):
+    C = type("C", (Games,), {"bench": RESULTS})
+    _w, page = _games(qapp, C())
+    assert page.bench_table.isVisibleTo(page) and page.bench_clear_btn.isVisibleTo(page)
+    text = page.bench_table.text()
+    for part in ("Before", "After", "Average", "140.0 FPS", "152.0 FPS", "1% low", "100.0", "112.0", "Spikes", "2.5",
+                 "Verdict", RESULTS["text"]):
+        assert part in text
+    assert "Still to play" not in text and "0.1%" not in text
+
+
+def test_games_reset_form_clears_the_speed_controls(qapp):
+    Set = type("Set", (Games,), {"bench": RESULTS, "profile": {
+        "boost": False, "sched": "off", "gpu_lock": "on", "tearing": "on", "ntsync": False, "ntsync_last": "in use",
+        "proton_run": "x", "proton_run_label": "x"}})
+    _w, page = _games(qapp, Set())
+    page._reset_form()
+    assert [c.currentData() for c in (page.sched, page.gpu_lock, page.tearing)] == ["auto"] * 3
+    assert page.ntsync.isChecked() and page.sched.isEnabled()
+    for w in (page.ntsync_note, page.proton_note, page.boost_note, page.bench_table, page.bench_clear_btn):
+        assert not w.isVisibleTo(page)

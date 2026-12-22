@@ -415,6 +415,13 @@ _game_show() {
       v="G_$k"
       out+="${out:+,}\"${k,,}\":$(jq -Rn --arg v "${!v}" '$v')"
     done
+    # the label for the Games page's Proton line (the crash notification's rule)
+    v=""
+    if [[ -n "$G_PROTON_RUN" ]]; then
+      # shellcheck disable=SC1091
+      v="$(. "$BASS_LIB/game-proton.sh" && bass_proton_run_label "$G_PROTON_RUN")"
+    fi
+    out+=",\"proton_run_label\":$(jq -Rn --arg v "$v" '$v')"
     bass_game_resolve "$id"
     out+=",\"ntsync_last\":$(jq -Rn --arg v "$(_game_ntsync_last "$id")" '$v')"
     out+=",\"effective\":{\"sched\":$(_game_bool "$GE_SCHED"),\"gpu_lock\":$(_game_bool "$GE_GPU_LOCK"),\"tearing\":$(_game_bool "$GE_TEARING")}"
@@ -424,7 +431,7 @@ _game_show() {
     printf '{"appid":"%s",%s}\n' "$id" "$out"
   else
     echo "Game $id ${G_NAME:+($G_NAME)}"
-    for k in "${BASS_GAME_KEYS[@]:1}"; do
+    for k in "${BASS_GAME_KEYS[@]:1}" "${BASS_GAME_AUTO_KEYS[@]}"; do
       v="G_$k"
       printf '  %-14s %s\n' "${k,,}" "${!v:-(none)}"
     done
