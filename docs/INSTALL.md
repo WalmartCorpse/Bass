@@ -194,7 +194,7 @@ This happens for games that start through Bass (Control Center, **Games**, *Put 
 
 - **Gaming scheduler:** the processor favours the game.
 - **Steady GPU clocks:** competitive games only (CS2, Deadlock, ...).
-- **Tearing allowed:** competitive games only, and only shows when FPS is above the screen's refresh rate.
+- **Tearing allowed:** competitive games only, and only shows when FPS is above the screen's refresh rate. Bass can check your driver with `drm_info`, which is optional; without it Bass assumes tearing works.
 - **Background tasks paused:** file search, backups, reminders and cleanup wait until you quit.
 - **Ping stabiliser:** only if your line needs it.
 - **Case fans** ramp up earlier, then return to your BIOS curve.
@@ -207,7 +207,7 @@ The scheduler, GPU clocks, paused tasks, ping stabiliser and fans are part of **
 ### New in the Control Center
 
 - **Speed & screens**, *While you play*: one line per item above, with a green dot for on. A *Clean up* button appears if shader caches pass 20 GB.
-- **Network**, *Ping while you play*: what the ping stabiliser will do and your last line test. Bass tests the line once by itself, when it is quiet (about 1 GB of data). *Measure again* repeats it.
+- **Network**, *Ping while you play*: what the ping stabiliser will do and your last line test. Bass tests the line by itself, when it is quiet, and again after 90 days or if the link speed changes. A test uses up to about 1.25 GB of data. *Measure again* repeats it.
 - **Games**, pick a game, *Speed*: Gaming scheduler, Steady GPU clocks, Allow tearing (Automatic, On, Off) and Fast Windows sync.
 - **Games**, *Measure*: play the game 3 times, the same map or route each time. You get a Before and After table and an honest verdict ("No clear difference" means exactly that).
 - **Extras:** the Discord answer and what the fans do.

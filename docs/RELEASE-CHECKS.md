@@ -387,7 +387,7 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   cat /sys/kernel/sched_ext/state /sys/kernel/sched_ext/root/ops
   ```
   Pass: `enabled`, then a name starting with `lavd`. After quitting, `cat /sys/kernel/sched_ext/state` says `disabled`.
-  Then `bass game set 730 sched=off`, start CS2 again: it stays `disabled`. Put it back with `bass game set 730 sched=auto`.
+  Then `bass game set 730 sched=off`, start CS2 again: it stays `disabled`. Put it back with `bass game reset 730`. (Using `game set` leaves a saved profile behind, and the game-start window then stops appearing for that game. `reset` removes it, along with any other Bass settings you saved for CS2.)
   If not: the scheduler is not switching on (or off) with the game. **Record** both lines.
 
 - [ ] **D14c. Steady GPU clocks.** During CS2, in the main menu:
@@ -433,6 +433,7 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   ```
   mkdir -p ~/.config/bass && echo NET_SHAPE=on >> ~/.config/bass/bass.conf
   ```
+  Steam pauses downloads while a game runs, so first turn on Steam, **Settings**, **Downloads**, **Allow downloads during gameplay**. Turn it off again after this check.
   During the game:
   ```
   nic=$(ip route get 1.1.1.1 | awk '{print $5; exit}')
@@ -456,11 +457,11 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
 - [ ] **D14h. Measure (bench).** Control Center, **Games**, Deadlock, *Measure*. Play Deadlock three times, the same map or route, each at least 90 seconds. Then change one thing (for example Gaming scheduler: Off), Save, *Measure*, and play three more.
   Pass: after each game a "Measured Deadlock" popup says how many are left. No FPS overlay appears (unless you had it on). The page shows a Before/After table with a verdict, and:
   ```
-  bass bench show 1422450
+  bass bench show 1422450 --json
   ls ~/.local/share/bass/bench/1422450
   ```
-  shows two groups of 3 runs. **Record** the output, including the "spread" numbers.
-  The spread should be under about 5%. If it is bigger, three runs are too few on this game: tell Claude. In a terminal you can already use 5 (`bass bench 1422450 --runs 5`, or add `BENCH_RUNS=5` to `~/.config/bass/bass.conf`); the *Measure* button always asks for 3.
+  shows two groups of 3 runs. **Record** the output. The spread of each group of runs is the number after `spread_pct`.
+  Each `spread_pct` should be under 5. If one is over 5, three runs are too few on this game: tell Claude, and use `BENCH_RUNS=5` in `~/.config/bass/bass.conf` (or `bass bench 1422450 --runs 5`). That only applies to the `bass bench` command in a terminal; the *Measure* button on the Games page always asks for 3.
   Also start a game and quit within 30 seconds of a Measure: the count left does not change.
   If no popup ever appears, MangoHud did not log: **Record** `ls -R ~/.local/share/bass/bench`. (`bass game report` may say "too few frames" right after a measurement; that is a known rough edge.)
 
@@ -468,7 +469,7 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   ```
   ls -l /dev/ntsync
   ```
-  Play a Proton game for a minute, quit, then `bass game show <app id>`. Pass: `/dev/ntsync` exists and `ntsync_last` says `in use`. Then `bass game set <app id> ntsync=0`, play a minute again: it says `not in use`. Put it back with `ntsync=1`.
+  Play a Proton game for a minute, quit, then `bass game show <app id>`. Pass: `/dev/ntsync` exists and `ntsync_last` says `in use`. Then `bass game set <app id> ntsync=0`, play a minute again: it says `not in use`. Put it back with `bass game reset <app id>`. (`game set` leaves a saved profile behind, which stops the game-start window for that game. `reset` removes it, along with any other Bass settings you saved for the game.)
   If it says `not in use` both times, the game is not using NTSync: **Record** which Proton it uses. Nothing breaks.
 
 - [ ] **D14j. Game first (priority).** During a game:
@@ -483,6 +484,7 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
 - [ ] **D14k. Discord screen share (watch item).** Stream your screen to your friend while playing. In Vesktop's share window pick **1080p, 30 fps** once; next time it should still be picked (Vesktop remembers it). Then press Ctrl+Shift+I in Vesktop, click **Console**, type `navigator.userAgent`, press Enter.
   **Record** the number after `Chrome/`, and whether `nvidia-smi -q -d UTILIZATION` shows the **Encoder** above 0% while streaming.
   Expected today: the encoder stays at 0% (the card is not used), and the game stays smooth even if the stream drops frames. An encoder above 0% would be good news: tell Claude.
+  If the game stutters while you stream, Discord is taking time from the game: **Record** the game and what you saw. If the quality is not remembered, pick it each time you share and tell Claude.
 
 - [ ] **D14l. Game fans (hardware check).** During a game:
   ```
@@ -512,12 +514,13 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   printf '"compatibilitytools"\n{\n "compat_tools"\n {\n  "bass-test-broken"\n  {\n   "install_path" "."\n   "display_name" "Bass test: broken"\n   "from_oslist" "windows"\n   "to_oslist" "linux"\n  }\n }\n}\n' > "$d/compatibilitytool.vdf"
   ```
   Restart Steam. For the small Proton game: Properties, Compatibility, force **Bass test: broken**. Start it.
-  Pass: it starts anyway, a popup says it crashed with `bass-test-broken` and Bass started it again with Proton-GE, **Games** shows "Proton version: Proton-GE (chosen by Bass after a crash)", and `bass game show <app id>` lists `proton_run`. Start it again and press Steam's **Stop**: it stops.
+  Pass: it starts anyway. Leave it running: after it has run for 30 seconds a popup says it crashed with `bass-test-broken` and Bass started it again with Proton-GE. **Games** shows "Proton version: Proton-GE (chosen by Bass after a crash)", and `bass game show <app id>` lists `proton_run`. Start it again and press Steam's **Stop**: it stops.
   Then clean up: in Steam set Compatibility back, and
   ```
-  bass game set <app id> proton_run=
+  bass game reset <app id>
   rm -rf ~/.steam/steam/compatibilitytools.d/bass-test-broken
   ```
+  `reset` forgets the Proton choice and also resets that game's saved Bass profile.
   Last: start a game normally and quit it within 30 seconds. Pass: it does **not** start a second time.
   If the retry does not happen, **Record** the popups and `journalctl --user -b | grep bass-game | tail`.
 
@@ -541,7 +544,7 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   systemctl --user list-units --type=service --state=running | grep -iE 'bass|scx|ratbag'
   ```
   Pass: both print nothing. (In the first 15 minutes after a start, `bass-net-measure` may show once while it tests the line.)
-  If something is listed: **Record** it.
+  If something is listed, part of Bass is still running when it should not be, using memory or changing how the PC behaves: **Record** it. Restarting the PC clears it for now.
 
 - [ ] **D14p. Mouse.** First save how the system sees the mouse (install `libinput-tools` with `sudo pacman -S libinput-tools` if the command is missing):
   ```
@@ -559,7 +562,13 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   - **In games:** set 10 degrees with the slider and check a straight swipe in CS2 (raw input on) and Deadlock. **Record** whether the aim tilts with it. If only the desktop tilts, straightening does not help in games.
   - **Speed curve:** choose *Gentle*, then `grep -A6 'Libinput' ~/.config/kcminputrc`. Pass: under your mouse's name, `PointerAcceleration` is `-0.5` (or `-0.500`) and `Rotation` is your angle. Put it back on *Flat*.
   - **Cable:** plug the cable in and open the page: set the angle and curve once for this connection too.
-  - **Unplug during the test:** click the swipe box, pull the receiver out, go to another page, plug it back in, open **Mouse**. Pass: your speed curve is as before.
+  - **Unplug during the test:** choose *Gentle*. Click the swipe box, pull the receiver out (cable unplugged too), and close the Control Center with Alt+F4 (the mouse is gone, so use the keyboard). Plug the receiver back in, then:
+    ```
+    bass mouse status --json
+    busctl --user -- get-property org.kde.KWin /org/kde/KWin/InputDevice/<device> org.kde.KWin.InputDevice pointerAccelerationProfileFlat
+    ```
+    Put the `"device"` name from the first command in place of `<device>`. Pass: it says `b false`, and the pointer feels like *Gentle* (slow movements and quick flicks travel differently). Log out and back in, run both commands again: still `b false`.
+    `b true` means the flat curve from the swipe test stuck. If it is `true` only before the log-out, KWin was still holding the old setting; if it is `true` after it too, your curve was not saved back. Either way **Record** which, and choose *Gentle* again to fix it. Put it back on *Flat* when done.
   - **Piper:** *Open Piper*, check it shows the G703, change the DPI, close it. `systemctl is-active ratbagd` says `inactive`. Try once more, closing the Control Center first and Piper second: still `inactive`. Switch the mouse off and on: the DPI stays.
 
   If the page says "Rotation stopped working after an update" or "Your system ignored the straightening", or names look wrong, **Record** `bass mouse status --json` and:
