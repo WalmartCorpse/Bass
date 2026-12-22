@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
-# Bass 1.3 archiso profile. Build: ../build-iso.sh (local, podman) or the `iso`
-# job in .github/workflows/packages.yml. Output: bass-1.3-x86_64.iso
+# Bass 1.4 archiso profile. Build: ../build-iso.sh (local, podman) or the `iso`
+# job in .github/workflows/packages.yml. Output: bass-1.4-x86_64.iso
 iso_name="bass"
-iso_label="BASS_1_3"
+iso_label="BASS_1_4"
 iso_publisher="Bass <https://github.com/WalmartCorpse/bass>"
-iso_application="Bass 1.3 Live/Install"
-iso_version="1.3"
+iso_application="Bass 1.4 Live/Install"
+iso_version="1.4"
 # Calamares' unpackfs config (airootfs/etc/calamares/modules/unpackfs-bass.conf)
 # reads /run/archiso/bootmnt/<install_dir>/...: keep the two in step.
 install_dir="arch"

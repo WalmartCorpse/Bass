@@ -14,6 +14,7 @@ required=(
   linux-firmware bluez bluez-utils joycond-git steam-devices qrencode pyside6
   coolercontrol coolercontrold it87-dkms-git dkms linux-cachyos-headers lm_sensors cameractrls
   python-vosk bass-voice-model
+  scx-scheds piper libratbag
   bass-cli bass-settings bass-branding bass-controlcenter bass-welcome
 )
 # CurseForge is not packaged: upstream only serves an unversioned download

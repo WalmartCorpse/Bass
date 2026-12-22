@@ -1,10 +1,10 @@
-# Bass 1.3 release checks (on the real PC)
+# Bass 1.4 release checks (on the real PC)
 
 Do these in order, on your own PC. Tick each box as you go.
 
 **If anything fails:** take a photo of the screen, or copy the command output, and send it to Claude. Don't try to fix it first. Write down which item number it was (for example "D4").
 
-**Don't tag v1.3 until everything in A to E passes** (or each failure has been fixed). Section F is optional and goes last.
+**Don't tag v1.4 until everything in A to E passes** (or each failure has been fixed). Section F is optional and goes last.
 
 Before you start, have these ready:
 
@@ -80,7 +80,7 @@ Log in.
   ```
   cat /etc/os-release | head -5
   ```
-  Pass: `NAME="Bass"`, `ID=bass`, and `PRETTY_NAME="Bass 1.3"`.
+  Pass: `NAME="Bass"`, `ID=bass`, and `PRETTY_NAME="Bass 1.4"`.
 - [ ] **C5. The GPU is set up correctly (NVIDIA early KMS).**
   ```
   cat /sys/module/nvidia_drm/parameters/modeset
@@ -304,11 +304,11 @@ Do this once the backup drive arrives.
 
 Have ready: a friend in a Discord call (for D13j), the small speaker, CS2 or Deadlock installed, and grandMA3 installed (D7f).
 
-- [ ] **D13a. Upgrade from 1.2** (only if you upgraded instead of installing the 1.3 ISO; steps in `docs/INSTALL.md`, section 10).
+- [ ] **D13a. Upgrade from 1.2** (only if you upgraded from 1.2 instead of installing the ISO; steps in `docs/INSTALL.md`, sections 10 and 11).
   ```
   bass version
   ```
-  Pass: it says `Bass 1.3`. After a restart the new boot splash shows (if not: `sudo limine-mkinitcpio`, restart, and record that you needed it). The **Bass Boost** button sits right after the Control Center in the taskbar, and is still there (only once) after you log out and in a second time.
+  Pass: it says `Bass 1.4`. After a restart the new boot splash shows (if not: `sudo limine-mkinitcpio`, restart, and record that you needed it). The **Bass Boost** button sits right after the Control Center in the taskbar, and is still there (only once) after you log out and in a second time.
   If 7.1 was on in 1.2: before you log out, Control Center, **Sound** says "7.1 was updated for Bass 1.3: it switches over next time you log in". After logging out and in, that line is gone and D13g's sink check shows three lines.
 - [ ] **D13b. Boot splash on both screens.** Restart. Pass: the Bass logo and the moving sound-wave bars are in the middle of the MSI (2560x1080) and in the middle of the Philips (1920x1080), not cut off or squashed.
 - [ ] **D13c. Boot report from the initramfs.** Restart. In the Limine menu press `e` on the Bass entry, change `root=` to something wrong (for example add `x` to the end of the UUID), and boot it once (nothing is saved).
@@ -365,6 +365,208 @@ Have ready: a friend in a Discord call (for D13j), the small speaker, CS2 or Dea
     ```
     prints nothing.
 - [ ] **D13l. Owner questions** (no pass or fail, just tell Claude): Is it right that Boost switched on by a game makes **no** sound (only Meta+Shift+B and the button do)? Is it right that Show Mode plays a sound when it turns on but **not** when it turns off?
+
+### D14. Bass 1.4
+
+This section checks the 1.4 speed pieces. CI has no graphics card, network shaping, fan chip or mouse, so only your PC can.
+
+Have ready: the Ethernet cable, CS2 (app id 730) and Deadlock (1422450) installed and started through Bass (Control Center, **Games**, *Put every game through Bass*), one story game, one DX12 game, a small single-player Proton game, the G703 mouse (receiver and cable), and a friend in a Discord call.
+
+Commands go in a terminal (Konsole). `sudo` asks for your password. "During a game" means: start the game, wait a minute, then Alt+Tab to the terminal. Send Claude everything marked **Record**.
+
+- [ ] **D14a. Upgrade and version.** Get 1.4 (`docs/INSTALL.md`, section 11), restart, then:
+  ```
+  bass version
+  systemctl --user is-enabled bass-net-measure.timer
+  ```
+  Pass: `Bass 1.4` and `enabled`. The Control Center has a **Mouse** page.
+  If not: the upgrade did not finish. Copy the output of the upgrade command.
+
+- [ ] **D14b. Gaming scheduler.** During CS2:
+  ```
+  cat /sys/kernel/sched_ext/state /sys/kernel/sched_ext/root/ops
+  ```
+  Pass: `enabled`, then a name starting with `lavd`. After quitting, `cat /sys/kernel/sched_ext/state` says `disabled`.
+  Then `bass game set 730 sched=off`, start CS2 again: it stays `disabled`. Put it back with `bass game set 730 sched=auto`.
+  If not: the scheduler is not switching on (or off) with the game. **Record** both lines.
+
+- [ ] **D14c. Steady GPU clocks.** During CS2, in the main menu:
+  ```
+  nvidia-smi -q -d CLOCK
+  ```
+  Pass: the "Graphics" clock under "Clocks" stays near the one under "Max Clocks". During a story game it goes up and down freely, and after quitting CS2 it drops again when the PC is idle.
+  Also run `bass boost on`, read what it prints, then `bass boost off`. If it prints "could not lock NVIDIA clocks", this driver refuses `nvidia-smi -lgc`: the switch then does nothing, and games are otherwise fine. **Record** which it was.
+
+- [ ] **D14d. Tearing.** Open Control Center, **Speed & screens**. **Record** whether it says "Tearing allowed: competitive games" or "Tearing isn't supported by the graphics driver yet".
+  Bass reads this with `drm_info`, which does not come with Bass. Without it Bass assumes it is supported. To check for real:
+  ```
+  paru -S drm_info
+  drm_info -j | jq '.[].driver.caps.ATOMIC_ASYNC_PAGE_FLIP'
+  rm -f "$XDG_RUNTIME_DIR/bass/tearing-supported"
+  ```
+  Pass: the second command prints a number for each graphics card (1 = supported, 0 = not). If it prints `null`, Bass is looking in the wrong place: **Record** the output of `drm_info -j`.
+  Then play CS2 (no FPS cap, MangoHud on) for two minutes, quit, and start it again. CS2's window name is learned on the first start and used from the second.
+  ```
+  bass game show 730
+  grep -A6 bass-tearing ~/.config/kwinrulesrc
+  ```
+  Pass during the second start: `bass game show` lists a `winclass`, the rule is there, FPS goes above 200 and you can see a thin tear line in fast turns. After quitting, the `grep` prints nothing.
+  Also during Deadlock the rule says `steam_app_1422450`.
+  If `winclass` stays empty: Bass could not ask KWin for the name, so CS2 simply gets no tearing. **Record** `journalctl --user -b -u plasma-kwin_wayland.service | tail -n 50`.
+
+- [ ] **D14e. Background tasks pause.** Before a game, and again during one:
+  ```
+  systemctl --user is-active bass-backup.timer bass-update-reminder.timer bass-clean-reminder.timer kde-baloo.service
+  systemctl is-active snapper-cleanup.timer fstrim.timer man-db.timer paccache.timer plocate-updatedb.timer
+  systemctl --user list-unit-files 'kde-baloo*'
+  ```
+  Pass: whatever said `active` before says `inactive` during the game, and `active` again after quitting. The last command lists `kde-baloo.service` (the file search service on Plasma 6).
+  If `kde-baloo.service` is not listed, the name is different and file search is not paused: **Record** `systemctl --user list-units '*baloo*'`.
+
+- [ ] **D14f. Ping stabiliser.** With no game running:
+  ```
+  bass net measure --force
+  bass net shape status
+  ```
+  Pass: after about half a minute it shows your download and upload speed and three ping numbers that look sensible for your line. (This also shows that Cloudflare takes the upload test, `__up`.) If it stores nothing, **Record** what it printed.
+  Force it on for this test, then start a game:
+  ```
+  mkdir -p ~/.config/bass && echo NET_SHAPE=on >> ~/.config/bass/bass.conf
+  ```
+  During the game:
+  ```
+  nic=$(ip route get 1.1.1.1 | awk '{print $5; exit}')
+  tc qdisc show dev "$nic"
+  tc qdisc show dev ifb-bass
+  ```
+  Pass: both show `cake`. Start a big Steam download and run `ping -c 30 1.1.1.1` with the game running, then quit the game and ping again while it still downloads. Pass: the times are steadier with the game running. While it downloads at full speed, open `top`, press `1`: **Record** the highest `si` number (the CPU cost).
+  After quitting: the first `tc` command shows `fq` again and the second says the device does not exist. Then undo the forcing:
+  ```
+  sed -i '/^NET_SHAPE=/d' ~/.config/bass/bass.conf
+  ```
+  If `cake` never appears, the kernel is missing a network piece (CAKE, IFB or mirred): **Record** `journalctl -b | grep -iE 'cake|ifb|mirred' | tail`.
+
+- [ ] **D14g. Shader caches.** During Deadlock:
+  ```
+  p=$(pgrep -f -n -i 'deadlock.exe|project8.exe'); tr '\0' '\n' </proc/$p/environ | grep -E '__GL_SHADER|VKD3D_SHADER'
+  ```
+  Pass: two `__GL_SHADER...` lines and a `VKD3D_SHADER_CACHE_PATH` line. After playing a DX12 game for a few minutes, `ls -R ~/.cache/bass/vkd3d` shows a file in the folder with that game's app id. **Speed & screens** shows a "Shader cache" line with a size.
+  If not: shaders still go to the old places, so stutter after reinstalls stays as before.
+
+- [ ] **D14h. Measure (bench).** Control Center, **Games**, Deadlock, *Measure*. Play Deadlock three times, the same map or route, each at least 90 seconds. Then change one thing (for example Gaming scheduler: Off), Save, *Measure*, and play three more.
+  Pass: after each game a "Measured Deadlock" popup says how many are left. No FPS overlay appears (unless you had it on). The page shows a Before/After table with a verdict, and:
+  ```
+  bass bench show 1422450
+  ls ~/.local/share/bass/bench/1422450
+  ```
+  shows two groups of 3 runs. **Record** the output, including the "spread" numbers.
+  The spread should be under about 5%. If it is bigger, three runs are too few on this game: tell Claude. In a terminal you can already use 5 (`bass bench 1422450 --runs 5`, or add `BENCH_RUNS=5` to `~/.config/bass/bass.conf`); the *Measure* button always asks for 3.
+  Also start a game and quit within 30 seconds of a Measure: the count left does not change.
+  If no popup ever appears, MangoHud did not log: **Record** `ls -R ~/.local/share/bass/bench`. (`bass game report` may say "too few frames" right after a measurement; that is a known rough edge.)
+
+- [ ] **D14i. Fast Windows sync (NTSync).**
+  ```
+  ls -l /dev/ntsync
+  ```
+  Play a Proton game for a minute, quit, then `bass game show <app id>`. Pass: `/dev/ntsync` exists and `ntsync_last` says `in use`. Then `bass game set <app id> ntsync=0`, play a minute again: it says `not in use`. Put it back with `ntsync=1`.
+  If it says `not in use` both times, the game is not using NTSync: **Record** which Proton it uses. Nothing breaks.
+
+- [ ] **D14j. Game first (priority).** During a game:
+  ```
+  systemctl --user status bass-game.slice
+  systemctl --user show -p CPUWeight bass.slice bass-game.slice
+  cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers
+  ```
+  Pass: the first lists a `bass-game-...scope` with the game inside, the second shows `CPUWeight=1000` for `bass.slice`, and the third includes `cpu`. Steam still says "Running", Shift+Tab opens the Steam overlay, Steam's **Stop** button stops the game, and Bass Boost turns off afterwards (`bass boost status`).
+  If not: games start as they did in 1.3. **Record** the output.
+
+- [ ] **D14k. Discord screen share (watch item).** Stream your screen to your friend while playing. In Vesktop's share window pick **1080p, 30 fps** once; next time it should still be picked (Vesktop remembers it). Then press Ctrl+Shift+I in Vesktop, click **Console**, type `navigator.userAgent`, press Enter.
+  **Record** the number after `Chrome/`, and whether `nvidia-smi -q -d UTILIZATION` shows the **Encoder** above 0% while streaming.
+  Expected today: the encoder stays at 0% (the card is not used), and the game stays smooth even if the stream drops frames. An encoder above 0% would be good news: tell Claude.
+
+- [ ] **D14l. Game fans (hardware check).** During a game:
+  ```
+  sensors
+  bass fan status
+  systemctl is-active bass-fan-game
+  ```
+  Pass: `sensors` has an `it8688` section, status says "case fans ramp earlier while you play", and the loop is `active`. The case fans speed up as the PC warms.
+  - **Which fan is the CPU fan:** Bass leaves `fan1` alone because it expects that to be the CPU_FAN header (`BASS_FAN_CPU_HEADER=1`). In the BIOS (Smart Fan 5) note the CPU fan's speed and compare it with `fan1` in `sensors`. **Record** all the fan speeds and which is which.
+  - After quitting, the fans settle back to the BIOS curve and `bass fan status` does **not** say "the fan loop stopped". This shows that a normal stop counts as clean (`SERVICE_RESULT=success`). If it does say that after every game, **Record** `journalctl -b -u bass-fan-game | tail`.
+  - During a game run `sudo systemctl kill -s KILL bass-fan-game`. Pass: within 2 seconds the fans are on the BIOS curve again (speed follows temperature), and `bass fan status` says the loop stopped.
+  - During a game, hold the power button until the PC is off (save your work first). Pass: after the next start the fans behave as the BIOS set them.
+
+  **If any part of this check fails**, the game fan profile must be off. Switch it off on your PC now:
+  ```
+  mkdir -p ~/.config/bass && echo FAN_GAME=off >> ~/.config/bass/bass.conf
+  ```
+  and tell Claude, who then changes the default for good: the one line `BASS_FAN_GAME_DEFAULT=auto` in `packages/bass-cli/lib/fan.sh` becomes `BASS_FAN_GAME_DEFAULT=off`.
+
+- [ ] **D14m. Proton fallback.** Make a broken test Proton (copy the whole block):
+  ```
+  d=~/.steam/steam/compatibilitytools.d/bass-test-broken
+  mkdir -p "$d"
+  printf '#!/bin/sh\nexit 1\n' > "$d/proton"; chmod +x "$d/proton"
+  cp /usr/share/steam/compatibilitytools.d/proton-ge-custom/toolmanifest.vdf "$d/"
+  echo '1 bass-test-broken' > "$d/version"
+  printf '"compatibilitytools"\n{\n "compat_tools"\n {\n  "bass-test-broken"\n  {\n   "install_path" "."\n   "display_name" "Bass test: broken"\n   "from_oslist" "windows"\n   "to_oslist" "linux"\n  }\n }\n}\n' > "$d/compatibilitytool.vdf"
+  ```
+  Restart Steam. For the small Proton game: Properties, Compatibility, force **Bass test: broken**. Start it.
+  Pass: it starts anyway, a popup says it crashed with `bass-test-broken` and Bass started it again with Proton-GE, **Games** shows "Proton version: Proton-GE (chosen by Bass after a crash)", and `bass game show <app id>` lists `proton_run`. Start it again and press Steam's **Stop**: it stops.
+  Then clean up: in Steam set Compatibility back, and
+  ```
+  bass game set <app id> proton_run=
+  rm -rf ~/.steam/steam/compatibilitytools.d/bass-test-broken
+  ```
+  Last: start a game normally and quit it within 30 seconds. Pass: it does **not** start a second time.
+  If the retry does not happen, **Record** the popups and `journalctl --user -b | grep bass-game | tail`.
+
+- [ ] **D14n. Crash safety.** During CS2 (with `NET_SHAPE=on` added as in D14f, so there is shaping to undo):
+  ```
+  pkill -9 -f '^[^ ]*bash [^ ]*bass-game /'; pkill -9 -f 'linuxsteamrt64/cs2'
+  sleep 8
+  cat /sys/kernel/sched_ext/state
+  systemctl is-active bass-fan-game
+  tc qdisc show dev "$(ip route get 1.1.1.1 | awk '{print $5; exit}')"
+  grep bass-tearing ~/.config/kwinrulesrc
+  systemctl --user is-active bass-backup.timer kde-baloo.service
+  nvidia-smi -q -d CLOCK
+  ```
+  Pass: `disabled`, `inactive`, `fq` (no `cake`), no tearing rule, the timer and file search back as before the game, and clocks free. Remove the `NET_SHAPE` line afterwards.
+  If something stays on: **Record** which, then restart the PC (that clears all of it). If `bass boost off` seems to hang, look for a password window behind other windows.
+
+- [ ] **D14o. Nothing runs when you are not playing.** With no game running and Piper closed:
+  ```
+  systemctl list-units --type=service --state=running | grep -iE 'bass|scx|ratbag'
+  systemctl --user list-units --type=service --state=running | grep -iE 'bass|scx|ratbag'
+  ```
+  Pass: both print nothing. (In the first 15 minutes after a start, `bass-net-measure` may show once while it tests the line.)
+  If something is listed: **Record** it.
+
+- [ ] **D14p. Mouse.** First save how the system sees the mouse (install `libinput-tools` with `sudo pacman -S libinput-tools` if the command is missing):
+  ```
+  sudo libinput list-devices > ~/mouse-before.txt
+  bass mouse status
+  ```
+  Then Control Center, **Mouse**, *Set up straightening*, **log out and back in**, and:
+  ```
+  sudo libinput list-devices > ~/mouse-after.txt
+  diff ~/mouse-before.txt ~/mouse-after.txt
+  cat /etc/libinput/local-overrides.quirks
+  ```
+  Pass: the only difference is that `Rotation:` for the G703 is no longer `n/a` (event numbers may also change). The mouse appears once, as `046d:4086` over the receiver. KWin reports rotation as supported (`supportsRotation`): the page shows the swipe box.
+  - **Swipe test:** swipe 10 times, *Apply*. Pass: it suggests a believable angle and side swipes now run straight on the desktop. *Undo* puts it back.
+  - **In games:** set 10 degrees with the slider and check a straight swipe in CS2 (raw input on) and Deadlock. **Record** whether the aim tilts with it. If only the desktop tilts, straightening does not help in games.
+  - **Speed curve:** choose *Gentle*, then `grep -A6 'Libinput' ~/.config/kcminputrc`. Pass: under your mouse's name, `PointerAcceleration` is `-0.5` (or `-0.500`) and `Rotation` is your angle. Put it back on *Flat*.
+  - **Cable:** plug the cable in and open the page: set the angle and curve once for this connection too.
+  - **Unplug during the test:** click the swipe box, pull the receiver out, go to another page, plug it back in, open **Mouse**. Pass: your speed curve is as before.
+  - **Piper:** *Open Piper*, check it shows the G703, change the DPI, close it. `systemctl is-active ratbagd` says `inactive`. Try once more, closing the Control Center first and Piper second: still `inactive`. Switch the mouse off and on: the DPI stays.
+
+  If the page says "Rotation stopped working after an update" or "Your system ignored the straightening", or names look wrong, **Record** `bass mouse status --json` and:
+  ```
+  busctl --user call org.kde.KWin /org/kde/KWin/InputDevice org.freedesktop.DBus.Properties Get ss org.kde.KWin.InputDeviceManager devicesSysNames
+  busctl --user introspect org.kde.KWin /org/kde/KWin/InputDevice/<the device name from bass mouse status --json>
+  ```
 
 ## E. Safety checks
 
@@ -466,4 +668,5 @@ This test makes the boot fail on purpose, using a reversible change, then undoes
 - [ ] Everything in A to E passed, or each failure has a fix from Claude and was re-tested.
 - [ ] Results of the "record either way" items are sent to Claude: MA3 install (D7f/D7g) and CurseForge AppImage (D1d).
 - [ ] Results of D13 (Bass 1.3) and the two owner questions in D13l are sent to Claude.
-- [ ] Then tag the release: `git tag v1.3 && git push --tags`.
+- [ ] Results of D14 (Bass 1.4), with everything marked **Record**, are sent to Claude.
+- [ ] Then tag the release: `git tag v1.4 && git push --tags`.

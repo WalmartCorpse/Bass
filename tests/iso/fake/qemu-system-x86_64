@@ -14,7 +14,7 @@ out.write(b"\x1b[2J\x1b[01;01HBdsDxe: loading Boot0001\r\n[  1.0] Linux version\
 out.flush()
 prelude = r'''
 cat() { if [ "$1" = /etc/os-release ]; then command cat "$FAKE_OSREL"; else command cat "$@"; fi; }
-bass() { echo "${FAKE_BASS_VERSION:-Bass 1.3}"; }
+bass() { echo "${FAKE_BASS_VERSION:-Bass 1.4}"; }
 systemctl() { [ "$1" = poweroff ] && exit 99; return 0; }
 ldd() { echo "	libQt6Core.so.6 => /usr/lib/libQt6Core.so.6 (0x7f00)"; [ -n "${FAKE_LDD_MISSING:-}" ] && echo "	$FAKE_LDD_MISSING => not found"; return 0; }
 dmesg() { :; }; stty() { :; }; flatpak() { :; }; lsmod() { :; }; uname() { echo 6.18-cachyos; }

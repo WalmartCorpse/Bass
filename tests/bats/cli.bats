@@ -25,20 +25,20 @@ teardown() { teardown_bass_env; }
   [ "$status" -eq 2 ]
 }
 
-@test "bass version prints Bass 1.3" {
+@test "bass version prints Bass 1.4" {
   run "$BASS" version
   [ "$status" -eq 0 ]
-  [ "$output" = "Bass 1.3" ]
+  [ "$output" = "Bass 1.4" ]
 }
 
-@test "every Bass package is version 1.3 (the packages/aur mirrors keep their upstream versions)" {
+@test "every Bass package is version 1.4 (the packages/aur mirrors keep their upstream versions)" {
   local p n=0
   for p in "$BASS_REPO_DIR"/packages/bass-*/PKGBUILD; do
-    grep -qx 'pkgver=1.3' "$p" || { echo "not 1.3: $p" >&2; return 1; }
+    grep -qx 'pkgver=1.4' "$p" || { echo "not 1.4: $p" >&2; return 1; }
     n=$((n + 1))
   done
   [ "$n" -ge 6 ]
-  grep -qx "pkgdesc='Bass 1.3 - meta package (dependency list only)'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
+  grep -qx "pkgdesc='Bass 1.4 - meta package (dependency list only)'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
   grep -qx 'pkgver=0.15' "$BASS_REPO_DIR/packages/aur/bass-voice-model/PKGBUILD"
 }
 
@@ -234,6 +234,15 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   if command -v zsh >/dev/null; then zsh -n "$c"; fi
 }
 
+@test "zsh completion knows the 1.4 commands" {
+  local c="$BASS_REPO_DIR/packages/bass-cli/completion/_bass" m
+  for m in bench speed mouse; do
+    grep -qE "^modules=\(.*\b$m\b" "$c" || { echo "no module $m" >&2; return 1; }
+  done
+  grep -qF 'net "status measure shape"' "$c"
+  grep -qF '"mouse accel" "flat gentle classic"' "$c"
+}
+
 @test "every action the zsh completion offers is one its module handles" {
   local c="$BASS_REPO_DIR/packages/bass-cli/completion/_bass" m a f
   while read -r m a; do
@@ -259,9 +268,9 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
     grep -qF -- "*$l*" "$D" || { echo "INSTALL.md does not name: $l" >&2; return 1; }
     cat "$P"/*.py | grep -qF -- "$l" || { echo "no Control Center label: $l" >&2; return 1; }
   done
-  grep -q '^# Bass 1.3 release checks' "$R"
+  grep -q '^# Bass 1.4 release checks' "$R"
   grep -q '^### D13. Bass 1.3$' "$R"
-  grep -qF 'git tag v1.3' "$R"
+  grep -qF 'git tag v1.4' "$R"
   ! grep -q 'v1\.0' "$R" || false
   for l in 'bass_hear_game_stereo' 'speaker-test -t pink' 'Meta+Shift+B' 'Enter' '"Bass, good night"' \
     '"Bass, kill frequency"' '"Bass, cancel"' 'bass ma3 launch' 'pacman -Q kwin' 'pacman -Qo /etc/xdg/kwinrulesrc' \
@@ -269,6 +278,27 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
     'cannot hear you' 'SDL_AUDIODRIVER=pulseaudio' 'bass voice listen' 'root account is locked' '1920x1080' '2560x1080' 'Check sounds'; do
     grep -qF -- "$l" "$R" || { echo "RELEASE-CHECKS.md lacks: $l" >&2; return 1; }
   done
+}
+
+@test "docs: the 1.4 guide and D14 release checks" {
+  local D="$BASS_REPO_DIR/docs/INSTALL.md" R="$BASS_REPO_DIR/docs/RELEASE-CHECKS.md" l d14
+  grep -q '^## 11. New in Bass 1.4$' "$D"
+  for l in 'bass-1.4-x86_64.iso' '1.3.6' 'While you play' 'Speed & screens' 'Network' 'Mouse' 'G703' \
+    'Measure' '1080p' 'Vesktop remembers it' 'What to try first'; do
+    grep -qF -- "$l" "$D" || { echo "INSTALL.md lacks: $l" >&2; return 1; }
+  done
+  d14="$(sed -n '/^### D14. Bass 1.4$/,/^## E. /p' "$R")"
+  [ -n "$d14" ]
+  for l in a b c d e f g h i j k l m n o p; do
+    grep -q "^- \[ \] \*\*D14$l\. " <<<"$d14" || { echo "no D14$l" >&2; return 1; }
+  done
+  for l in 'BASS_FAN_CPU_HEADER' 'BASS_FAN_GAME_DEFAULT=auto' 'SERVICE_RESULT=success' 'ATOMIC_ASYNC_PAGE_FLIP' \
+    'kde-baloo.service' 'steam_app_1422450' 'BENCH_RUNS=5' 'chrome' 'supportsRotation' 'log out and back in' \
+    '046d:4086' 'bass-test-broken' 'ntsync' 'CPUWeight' '__up' 'ifb-bass' 'nvidia-smi -q -d CLOCK'; do
+    grep -qiF -- "$l" <<<"$d14" || { echo "D14 lacks: $l" >&2; return 1; }
+  done
+  # F18: the one line that switches the game fan profile off is really there
+  grep -qx 'BASS_FAN_GAME_DEFAULT=auto' "$BASS_REPO_DIR/packages/bass-cli/lib/fan.sh"
 }
 
 @test "1.1 modules print usage and exit 2 on a bad action" {

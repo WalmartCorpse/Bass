@@ -5,7 +5,7 @@
 1. Open **https://github.com/WalmartCorpse/bass/actions** (signed in to GitHub).
 2. Click the newest run with a **green check** on branch `bass-1.0`.
 3. Scroll to **Artifacts** and download **bass-iso**. You get a .zip, about 4–6 GB.
-4. Unzip it. Inside are `bass-1.3-x86_64.iso` and a `.sha256` file.
+4. Unzip it. Inside are `bass-1.4-x86_64.iso` and a `.sha256` file.
 5. Optional check, on Nobara, in the folder you unzipped to:
    ```
    sha256sum -c *.sha256
@@ -21,7 +21,7 @@ You need a USB stick of **8 GB or more**. Everything on it gets erased.
 - **Easiest:** use **Fedora Media Writer** or **balenaEtcher**. Pick "custom image", choose the .iso, pick the USB stick, and write it.
 - **Terminal (Nobara):** find the stick with `lsblk`. Be sure: it's the one the size of your USB stick. Then run:
   ```
-  sudo dd if=bass-1.3-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+  sudo dd if=bass-1.4-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync
   ```
   Replace `sdX` with the stick, e.g. `sdb`. **Never** use your main drive here.
 
@@ -128,16 +128,8 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 ### Getting 1.3
 
-- **Fresh install:** download the newest ISO (`bass-1.3-x86_64.iso`) and follow steps 1 to 6.
-- **Upgrade a PC that runs 1.2** (keeps everything):
-  - If you set up the signing key (`docs/SIGNING.md`): Control Center, **Updates**, *Update now*. Then the steps under "After upgrading" below.
-  - If not: download **bass-packages** from the newest green run (like step 1, but the **bass-packages** artifact), unzip it, then in that folder:
-    ```
-    mkdir pkgs && tar -C pkgs -xf bass-packages.tar
-    sudo pacman -Syu
-    sudo pacman -U pkgs/bass-meta-*.pkg.tar.zst pkgs/bass-cli-*.pkg.tar.zst pkgs/bass-settings-*.pkg.tar.zst pkgs/bass-branding-*.pkg.tar.zst pkgs/bass-controlcenter-*.pkg.tar.zst pkgs/bass-welcome-*.pkg.tar.zst pkgs/bass-voice-model-*.pkg.tar.zst
-    ```
-    Answer **Y** when pacman asks to proceed (it also installs `python-vosk` for voice control).
+1.3 is part of Bass 1.4 now: get 1.4 (section 11). If your PC ran 1.2, also do this once after the upgrade.
+
 - **After upgrading:**
   1. Restart the PC. The boot image is rebuilt by itself during the upgrade, so the new boot splash shows. If you still see the old one, run this once and restart again:
      ```
@@ -178,7 +170,79 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 - **Check sounds:** Control Center, **Extras**, *Check sounds* (or `bass sound check`) plays every sound once, in turn, and shows which file each one comes from. Swap any of them with `bass sound set <event> ~/my-sound.ogg`; `bass sound reset` undoes it.
 - **New look:** Bass icons in the Control Center and popups, a new boot splash, login screen, lock screen and Plasma start-up.
 
-## 11. Ultrawide: smoothest and sharpest
+## 11. New in Bass 1.4
+
+1.4 is about performance. Extra speed settings switch on when a game starts and off when it ends. Nothing new runs all the time.
+
+### Getting 1.4
+
+- **Fresh install:** download the newest ISO (`bass-1.4-x86_64.iso`) and follow steps 1 to 6.
+- **Upgrade a PC that runs 1.2 or 1.3** (keeps everything). This also replaces the test builds 1.3.5 and 1.3.6.
+  - If you set up the signing key (`docs/SIGNING.md`): Control Center, **Updates**, *Update now*.
+  - If not: download **bass-packages** from the newest green run (like step 1, but the **bass-packages** artifact), unzip it, then in that folder:
+    ```
+    mkdir pkgs && tar -C pkgs -xf bass-packages.tar
+    sudo pacman -Syu
+    sudo pacman -U pkgs/bass-meta-*.pkg.tar.zst pkgs/bass-cli-*.pkg.tar.zst pkgs/bass-settings-*.pkg.tar.zst pkgs/bass-branding-*.pkg.tar.zst pkgs/bass-controlcenter-*.pkg.tar.zst pkgs/bass-welcome-*.pkg.tar.zst pkgs/bass-voice-model-*.pkg.tar.zst
+    ```
+    Answer **Y** when pacman asks (it also installs `scx-scheds`, `piper` and `libratbag`).
+- Then **restart** the PC.
+
+### While you play
+
+This happens for games that start through Bass (Control Center, **Games**, *Put every game through Bass*):
+
+- **Gaming scheduler:** the processor favours the game.
+- **Steady GPU clocks:** competitive games only (CS2, Deadlock, ...).
+- **Tearing allowed:** competitive games only, and only shows when FPS is above the screen's refresh rate.
+- **Background tasks paused:** file search, backups, reminders and cleanup wait until you quit.
+- **Ping stabiliser:** only if your line needs it.
+- **Case fans** ramp up earlier, then return to your BIOS curve.
+- **Game first:** Discord, the browser and updaters give way to the game.
+- **Fast Windows sync (NTSync)** and a bigger shader cache that survives game reinstalls.
+- **Proton retry:** if a game crashes right at start, Bass tries the other Proton once, keeps it if that works, and always tells you.
+
+The scheduler, GPU clocks, paused tasks, ping stabiliser and fans are part of **Bass Boost**, so they need it on for that game.
+
+### New in the Control Center
+
+- **Speed & screens**, *While you play*: one line per item above, with a green dot for on. A *Clean up* button appears if shader caches pass 20 GB.
+- **Network**, *Ping while you play*: what the ping stabiliser will do and your last line test. Bass tests the line once by itself, when it is quiet (about 1 GB of data). *Measure again* repeats it.
+- **Games**, pick a game, *Speed*: Gaming scheduler, Steady GPU clocks, Allow tearing (Automatic, On, Off) and Fast Windows sync.
+- **Games**, *Measure*: play the game 3 times, the same map or route each time. You get a Before and After table and an honest verdict ("No clear difference" means exactly that).
+- **Extras:** the Discord answer and what the fans do.
+- **Mouse:** straighten your swipe, pick a speed curve, open Piper.
+
+### Mouse tuning (G703)
+
+1. Control Center, **Mouse**, *Set up straightening*. **Log out and back in once.**
+2. Open **Mouse** again, click the box, and swipe left and right 10 times. *Apply*, or *Undo* if it feels wrong.
+3. Speed curve: **Flat** (recommended), **Gentle** or **Classic**. Most shooters read the mouse directly, so this changes the desktop more than CS2 or Deadlock.
+4. *Open Piper* sets DPI and polling rate. It is stored in the mouse.
+
+Set it once over the receiver and once with the cable. The angle and curve are fixed and the same in every game; Bass never reads the game or moves the mouse for you. Whether straightening also reaches games that read the mouse directly is one of the things to check on your PC.
+
+### Discord screen share
+
+It can't use the graphics card on Linux yet, so there is no switch for it. Bass lets the stream drop frames before your game does. Pick **1080p / 30 fps** once in the share window (720p / 30 fps without Nitro); Vesktop remembers it. For real streaming or recording use OBS.
+
+### Choices Bass made for you
+
+- Steady GPU clocks used to be on for every game. Now only competitive games get them, because in story games they just add heat and noise. You can change it per game.
+- The ping stabiliser can't stop someone else in the house from raising your ping; only the router can.
+- Only the case fans change. The CPU and graphics card fans keep their own curves.
+- Some first-run stutter still comes back after an NVIDIA driver update. No setting stops that.
+- Mouse straightening uses a setting meant for trackballs, on your mouse only. A future update could take it away; Bass will say so, and what to do then is your call.
+
+### What to try first
+
+1. Open **Speed & screens** and look at *While you play*.
+2. Play your usual game. If anything feels worse, switch that one item off on the **Games** page.
+3. *Measure* Deadlock or CS2 to see if it helped.
+4. Try the **Mouse** swipe test.
+5. Go through check **D14** in `docs/RELEASE-CHECKS.md` when you have an evening.
+
+## 12. Ultrawide: smoothest and sharpest
 
 For the MSI MAG301CR2 (2560×1080, 200 Hz, FreeSync Premium 48–200 Hz).
 
@@ -213,7 +277,7 @@ The Wallpaper Engine plugin and `joycond` on the PC were first built on the PC i
    They replace the hand-built ones (same package names).
 4. Log out and back in. If a wallpaper misbehaves afterwards, run `bass wallpaper reset`.
 
-## 12. If something goes wrong
+## 13. If something goes wrong
 
 - **It won't boot:** the **Bass Boot Report** screen appears. Take a photo and send it to Claude. Press **3** for a repair terminal.
 - **It stops very early and says "root account is locked":** the boot stopped before Bass started (in the initramfs). The Bass Boot Report is printed just above that line: take a photo and send it to Claude. To repair, boot the USB stick and run `bass rescue list` (or `bass rescue chroot`).

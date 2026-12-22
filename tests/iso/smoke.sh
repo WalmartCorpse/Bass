@@ -3,7 +3,7 @@
 # Boot test of the Bass ISO in QEMU with OVMF (UEFI) and KVM, over the serial
 # console (the ISO's boot entry has console=ttyS0). Driver: qemu_serial.py.
 #   (default)  live boot: login prompt within 15 min, then
-#              /etc/os-release has NAME="Bass" and `bass version` = "Bass 1.3".
+#              /etc/os-release has NAME="Bass" and `bass version` = "Bass 1.4".
 #   --install  best effort: replay the Calamares install onto a blank 64 GB
 #              disk, reboot it, require a snapper snapshot and ntsync.
 # Needs qemu-system-x86_64, qemu-img, OVMF and /dev/kvm (SMOKE_ALLOW_TCG=1

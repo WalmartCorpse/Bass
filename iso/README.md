@@ -1,6 +1,6 @@
 # Bass ISO (archiso profile)
 
-Builds `bass-1.3-x86_64.iso`: a live USB that boots into Plasma as `liveuser`
+Builds `bass-1.4-x86_64.iso`: a live USB that boots into Plasma as `liveuser`
 (no password) so Bass can be tried first, with an **Install Bass** icon on the
 desktop (Calamares). The USB stick doubles as the rescue drive (`bass rescue`).
 

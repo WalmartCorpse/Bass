@@ -64,3 +64,85 @@ _shipping_files() {
   [[ "$output" == *"ananicy-cpp.service: ananicy-cpp (file name)"* ]]
   [[ "$output" != *"files.manifest"* ]]
 }
+
+# ---- enabled units and WantedBy= (Bass 1.4) --------------------------------
+
+# What Bass 1.3 already enabled (presets, install scripts, the ISO's .wants
+# links, and `bass fan on`'s coolercontrold). 1.4 adds one timer to it.
+ENABLED_BEFORE_14=(
+  apparmor.service bass-backup.timer bass-boost-reset.service bass-boost-restore.service
+  bass-boot-begin.service bass-boot-ok.timer bass-boot-reached.service bass-boot-session-ok.service
+  bass-clean-reminder.timer bass-steam-compat.service bass-update-reminder.timer bluetooth.service
+  coolercontrold.service firewalld.service joycond.service
+  limine-snapper-sync.service NetworkManager.service snapper-cleanup.timer nvidia-hibernate.service
+  nvidia-resume.service nvidia-suspend-then-hibernate.service nvidia-suspend.service
+  pacman-init.service systemd-resolved.service
+)
+# The units from before 1.4 that hang on another target than timers.target.
+WANTED_BEFORE_14=(
+  bass-boost-restore.service:graphical-session.target
+  bass-boost-reset.service:multi-user.target
+  bass-boot-session-ok.service:graphical-session.target
+  bass-steam-compat.service:default.target
+  bass-boot-begin.service:sysinit.target
+  bass-boot-reached.service:graphical.target
+  pacman-init.service:multi-user.target
+)
+
+# enabled_units <repo>: every unit name the repo enables, one per line.
+enabled_units() {
+  {
+    find "$1/packages" \( -name src -o -name pkg \) -prune -o -type f -name '*.preset' -exec sed -n 's/^enable //p' {} + 
+    find "$1/packages" "$1/iso/airootfs" "$1/scripts" \( -name src -o -name pkg \) -prune -o -type f -print0 |
+      xargs -0 grep -IhE '^[^#]*systemctl[^|;&]* (enable|preset) ' 2>/dev/null |
+      sed -E 's/.*systemctl[^|;&]* (enable|preset) //; s/[>|;&].*//'
+    find "$1/iso/airootfs" -path '*.wants/*' -printf '%f\n'
+  } | tr ' ' '\n' | grep -E '\.(service|timer|socket|path|target|mount)$' | LC_ALL=C sort -u
+}
+
+# new_enabled <repo>: enabled units that 1.3 did not enable.
+new_enabled() {
+  LC_ALL=C comm -23 <(enabled_units "$1") <(printf '%s\n' "${ENABLED_BEFORE_14[@]}" | LC_ALL=C sort -u)
+}
+
+# odd_wantedby <dir>...: "<unit>:<target>" for every WantedBy= that is neither
+# timers.target nor a known one from before 1.4.
+odd_wantedby() {
+  local f t u
+  while IFS= read -r f; do
+    u="${f##*/}"
+    for t in $(sed -n 's/^WantedBy=//p' "$f"); do
+      [ "$t" = timers.target ] && continue
+      [[ " ${WANTED_BEFORE_14[*]} " == *" $u:$t "* ]] || echo "$u:$t"
+    done
+  done < <(find "$@" \( -name src -o -name pkg \) -prune -o -type f \
+    \( -name '*.service' -o -name '*.timer' -o -name '*.socket' -o -name '*.path' -o -name '*.slice' \) -print)
+}
+
+@test "the only newly enabled unit is bass-net-measure.timer" {
+  local new
+  [ "$(enabled_units "$BASS_REPO_DIR" | wc -l)" -ge 15 ]
+  new="$(new_enabled "$BASS_REPO_DIR")"
+  [ "$new" = bass-net-measure.timer ] || { echo "newly enabled: $new" >&2; return 1; }
+}
+
+@test "no new unit file has WantedBy= other than timers.target" {
+  local odd
+  odd="$(odd_wantedby "$BASS_REPO_DIR/packages" "$BASS_REPO_DIR/iso/airootfs")"
+  [ -z "$odd" ] || { echo "$odd" >&2; return 1; }
+}
+
+@test "the enabled and WantedBy checks find planted units" {
+  local d="$BASS_ROOT/repo"
+  mkdir -p "$d/packages/x" "$d/iso/airootfs/etc/systemd/system/multi-user.target.wants" "$d/scripts"
+  printf 'enable planted-a.service\n' >"$d/packages/x/90-x.preset"
+  printf 'post_install() {\n  systemctl --global preset planted-b.timer >/dev/null 2>&1 || true\n}\n' >"$d/packages/x/x.install"
+  printf 'systemctl enable --now planted-c.service || exit 1\n# systemctl enable ignored.service\n' >"$d/scripts/s.sh"
+  : >"$d/iso/airootfs/etc/systemd/system/multi-user.target.wants/planted-d.service"
+  printf '[Install]\nWantedBy=default.target\n' >"$d/packages/x/planted-e.service"
+  printf '[Install]\nWantedBy=timers.target\n' >"$d/packages/x/planted-f.timer"
+  run new_enabled "$d"
+  [ "$output" = "$(printf 'planted-%s\n' a.service b.timer c.service d.service)" ]
+  run odd_wantedby "$d/packages" "$d/iso/airootfs"
+  [ "$output" = planted-e.service:default.target ]
+}

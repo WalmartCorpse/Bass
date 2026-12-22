@@ -51,12 +51,12 @@ manifest_src() { awk -v d="$1" '$2==d {print $1}' "$MAN"; }
   f="$BR/os-release"
   run bash -c 'set -a; . "$1"; echo "$NAME|$ID|$ID_LIKE|$PRETTY_NAME|$VERSION_ID|$HOME_URL|$LOGO"' _ "$f"
   [ "$status" -eq 0 ]
-  [ "$output" = 'Bass|bass|cachyos arch|Bass 1.3|1.3|https://github.com/WalmartCorpse/bass|bass' ]
+  [ "$output" = 'Bass|bass|cachyos arch|Bass 1.4|1.4|https://github.com/WalmartCorpse/bass|bass' ]
   grep -qx 'NAME="Bass"' "$f"
   grep -qx 'ID=bass' "$f"
   grep -qx 'ID_LIKE="cachyos arch"' "$f"
-  grep -qx 'PRETTY_NAME="Bass 1.3"' "$f"
-  grep -qx 'VERSION_ID=1.3' "$f"
+  grep -qx 'PRETTY_NAME="Bass 1.4"' "$f"
+  grep -qx 'VERSION_ID=1.4' "$f"
 }
 
 @test "os-release installs to /usr/share/bass and the hook script is wired" {
