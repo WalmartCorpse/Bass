@@ -1,14 +1,22 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QPushButton
+import html
 
-from ..bg import call_async
-from .base import Page
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+
+from ..bg import call_async, run_process
+from .base import Page, bass_said
+
+GREEN, GREY = "#22c55e", "#6b7280"
+SHADER_NOTE = ("Shader caches take a lot of space. They rebuild while you play, "
+               "so after cleaning, first runs stutter again.")
+CLEAN_QUESTION = "Delete all shader caches? They rebuild while you play, so first runs stutter again."
 
 
 class SpeedPage(Page):
-    """BIOS speed check (bass hw check): read only, Bass never changes BIOS.
+    """While you play (bass speed status): what Bass does, nothing to set.
+    BIOS speed check (bass hw check): read only, Bass never changes BIOS.
     Screens (bass display): refresh rate, adaptive sync, primary screen."""
 
     title = "Speed & screens"
@@ -16,6 +24,26 @@ class SpeedPage(Page):
 
     def __init__(self, client, parent=None):
         super().__init__(client, parent)
+        self._busy = False  # the screen settings or the cleanup is running
+        self.lay.addWidget(QLabel("<b>While you play</b>"))
+        self.play = QLabel("Checking...")
+        self.play.setWordWrap(True)
+        self.lay.addWidget(self.play)
+        self.items: list[QLabel] = []
+        self.items_lay = QVBoxLayout()
+        self.lay.addLayout(self.items_lay)
+        self.shader_note = QWidget()
+        note = QHBoxLayout(self.shader_note)
+        note.setContentsMargins(0, 0, 0, 0)
+        words = QLabel(SHADER_NOTE)
+        words.setWordWrap(True)
+        note.addWidget(words, 1)
+        self.clean_btn = QPushButton("Clean up")
+        self.clean_btn.clicked.connect(self.clean_shaders)
+        note.addWidget(self.clean_btn)
+        self.shader_note.hide()
+        self.lay.addWidget(self.shader_note)
+        self.lay.addWidget(QLabel("<b>Memory</b>"))
         self.report = QLabel("Checking...")
         self.report.setWordWrap(True)
         self.report.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -33,6 +61,8 @@ class SpeedPage(Page):
         self.finish_layout()
 
     def refresh(self):
+        self._play()
+
         def done(text, err):
             self.report.setText(f"Could not check: {err}" if err or text is None else text)
         call_async(self.client.hw_report, done, self)
@@ -43,8 +73,55 @@ class SpeedPage(Page):
             self.screens.setText(f"Could not check: {err}" if err or text is None else text)
         call_async(self.client.display_report, done, self)
 
+    def _play(self):
+        def done(st, err):
+            if err or st is None:
+                self.play.setText(f"Could not check: {err}")
+                self.play.show()
+                return
+            self.play.hide()
+            while len(self.items) < len(st.items):
+                label = QLabel("")
+                label.setWordWrap(True)
+                label.setTextFormat(Qt.TextFormat.RichText)
+                self.items.append(label)
+                self.items_lay.addWidget(label)
+            for label, item in zip(self.items, st.items):
+                label.setText(f'<span style="color:{GREEN if item.on else GREY}">\u25cf</span> '
+                              f'{html.escape(item.text)}')
+            self.shader_note.setVisible(st.shader_note)
+        call_async(self.client.speed, done, self)
+
+    def _set_busy(self, busy: bool):
+        self._busy = busy
+        self.best_btn.setEnabled(not busy)
+        self.clean_btn.setEnabled(not busy)
+
+    def clean_shaders(self):
+        if self._busy:
+            return
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        if QMessageBox.question(self, "Clean up shader caches", CLEAN_QUESTION, yes | no, no) != yes:
+            return
+        self._set_busy(True)
+        self.say("Cleaning up...")
+
+        def done(code, out):
+            self._set_busy(False)
+            if code == 0:
+                self.say("Shader caches cleaned.")
+            else:
+                self.say("That did not work: " + bass_said(out, "bass clean", f"exit {code}"))
+            self._play()
+        self._clean_proc = run_process(self.client.clean_shaders_argv(), done, self, merged=True)
+
     def best(self):
+        if self._busy:
+            return
+        self._set_busy(True)
+
         def done(_r, err):
+            self._set_busy(False)
             self.say(f"That did not work: {err}" if err else
                      "Done. Change it back any time in System Settings > Display.")
             self._screens()

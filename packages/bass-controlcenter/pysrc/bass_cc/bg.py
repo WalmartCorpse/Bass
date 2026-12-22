@@ -44,9 +44,13 @@ def start_detached(argv: list[str]) -> bool:
     return QProcess.startDetached(argv[0], argv[1:])
 
 
-def run_process(argv: list[str], on_finished: Callable[[int, str], None], parent: QObject | None = None) -> QProcess:
-    """Run argv in the background; on_finished(exit_code, stdout)."""
+def run_process(argv: list[str], on_finished: Callable[[int, str], None], parent: QObject | None = None,
+                merged: bool = False) -> QProcess:
+    """Run argv in the background; on_finished(exit_code, stdout). merged: stderr
+    is in the output too, for commands whose message the page shows."""
     p = QProcess(parent)
+    if merged:
+        p.setProcessChannelMode(QProcess.MergedChannels)
     fired = []
 
     def once(code: int, out: str):

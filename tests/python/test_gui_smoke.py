@@ -6,7 +6,8 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication
 
-from bass_cc.client import (AudioStatus, BackupStatus, BassClient, BassError, BootReportStatus,
+from bass_cc.client import (AudioStatus, BackupStatus, BassClient, BassError, BootReportStatus, DiscordStatus,
+                            ShapeStatus, SpeedStatus,
                             FanStatus, GameInfo, GameProfile, HearStatus, MouseStatus, NetStatus, SecurityStatus,
                             Snapshot, SoundStatus, StartupApp, SteamNotSetUp, SteamOpen, VoiceStatus)
 
@@ -47,7 +48,9 @@ class FakeClient(BassClient):
     def hw_report(self): return "RAM: 3600 MT/s. Good."
     def display_report(self): return "DP-1 (game screen): 2560x1080 @ 200 Hz, adaptive sync automatic, primary"
     def display_best(self): self.best_called = True
-    def discord_rpc(self): return True
+    def discord(self): return DiscordStatus(True, "")
+    def speed(self): return SpeedStatus()
+    def net_shape(self): return ShapeStatus()
     def fan(self): return FanStatus(control=True, boost_link=True)
     def startup(self): return [StartupApp("steam", "Steam", False), StartupApp("goxlr", "GoXLR Utility", True)]
 

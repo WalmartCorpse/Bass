@@ -133,6 +133,36 @@ class FanStatus:
     daemon: bool = False
     driver: bool = False
     boost_link: bool = False
+    game: str = ""         # the game fan profile: ready | coolercontrol | off | failed
+    game_reason: str = ""
+
+
+@dataclass
+class DiscordStatus:
+    rpc: bool = False
+    nvenc_text: str = ""
+
+
+@dataclass
+class SpeedItem:
+    id: str
+    on: bool  # green dot, else grey
+    text: str
+
+
+@dataclass
+class SpeedStatus:
+    items: list[SpeedItem] = field(default_factory=list)
+    shader_bytes: int = 0
+    shader_note: bool = False  # so large that cleaning is worth offering
+
+
+@dataclass
+class ShapeStatus:
+    """The ping stabiliser (bass net shape status)."""
+    measured: bool = False
+    line: dict | None = None
+    text: str = ""
 
 
 @dataclass
@@ -147,6 +177,7 @@ class CleanItem:
     id: str
     bytes: int
     detail: str
+    in_total: bool = True  # False: a "start over" item, not extra space
 
 
 @dataclass
@@ -404,9 +435,12 @@ class BassClient:
     def set_boot_sound(self, on: bool) -> None:
         self._do("sound", "boot", "on" if on else "off")
 
-    def discord_rpc(self) -> bool:
+    def discord(self) -> DiscordStatus:
         rc, d = self._json("discord", "status")
-        return rc == 0 and bool(d.get("rpc", False))
+        return DiscordStatus(bool(d.get("rpc", False)), str(d.get("nvenc_text") or "")) if rc == 0 else DiscordStatus()
+
+    def discord_rpc(self) -> bool:
+        return self.discord().rpc
 
     def set_discord_rpc(self, on: bool) -> None:
         """Raises BassError while Vesktop runs (it would overwrite the setting)."""
@@ -449,7 +483,8 @@ class BassClient:
         rc, d = self._json("clean", "check")
         if rc == 3:
             return CleanReport()
-        items = [CleanItem(str(i["id"]), int(i.get("bytes", 0)), str(i.get("detail", "")))
+        items = [CleanItem(str(i["id"]), int(i.get("bytes", 0)), str(i.get("detail", "")),
+                           i.get("in_total") is not False)
                  for i in d.get("items", [])]
         return CleanReport(items, int(d.get("total_bytes", 0)))
 
@@ -608,6 +643,33 @@ class BassClient:
     def display_best(self) -> None:
         """Native resolution, highest refresh rate, adaptive sync, ultrawide primary."""
         self._do_strict("display", "best")
+
+    # -- 1.4 speed and network ------------------------------------------------
+    def speed(self) -> SpeedStatus:
+        rc, d = self._json("speed", "status")
+        if rc == 3:
+            return SpeedStatus()
+        items = [SpeedItem(str(i["id"]), i.get("on") is True, str(i.get("text", ""))) for i in d.get("items", [])]
+        return SpeedStatus(items, int(d.get("shader_bytes") or 0), d.get("shader_note") is True)
+
+    def net_shape(self) -> ShapeStatus:
+        rc, d = self._json("net", "shape", "status")
+        if rc == 3:
+            return ShapeStatus()
+        line = d.get("line")
+        return ShapeStatus(d.get("measured") is True, line if isinstance(line, dict) else None,
+                           str(d.get("text") or ""))
+
+    @staticmethod
+    def net_measure_argv() -> list[str]:
+        """Measuring takes about half a minute: a QProcess, not the runner."""
+        return [BASS, "net", "measure", "--force"]
+
+    @staticmethod
+    def clean_shaders_argv() -> list[str]:
+        """Deleting many GB can pass the runner's 60 s: a QProcess. --yes: the
+        page has already asked."""
+        return [BASS, "clean", "run", "--yes", "shaderall"]
 
     # -- 1.4 mouse ------------------------------------------------------------
     @staticmethod

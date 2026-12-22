@@ -15,6 +15,16 @@ def keys_text(key: str) -> str:
     return html.escape(key.replace("\t", " or ")) if key and key != "none" else "off"
 
 
+# bass fan status "game" -> the texts of _fan_game_text (lib/fan.sh)
+FAN_GAME_TEXT = {
+    "ready": "Fans: case fans ramp earlier while you play",
+    "coolercontrol": "Fans: CoolerControl decides (bass fan link)",
+    "off": "Fans: BIOS curve (Bass fan profile switched off)",
+    "failed": "Fans: BIOS curve (fan check failed)",
+}
+DISCORD_TIP = "In the share window, pick 1080p and 30 fps once; Vesktop remembers it."
+
+
 def human(n: int) -> str:
     size = float(n)
     for unit in ("B", "KiB", "MiB", "GiB"):
@@ -58,12 +68,17 @@ class ExtrasPage(Page):
         sounds.addWidget(self.sounds_label, 1)
         self.discord = QCheckBox("Discord game status in Vesktop (quit Vesktop first)")
         self.fan = QCheckBox("Fan control with CoolerControl (off = BIOS fan curves)")
+        self.nvenc = QLabel("")
+        self.nvenc_tip = QLabel(DISCORD_TIP)
+        self.fan_game = QLabel("")
         self.fan_link = QLabel("")
+        for w in (self.nvenc, self.nvenc_tip, self.fan_game):
+            w.setWordWrap(True)
         self.fan_link.setWordWrap(True)
         self.show_quiet = QCheckBox("Show Mode keeps quieter (Balanced) fans")
         self.lay.addWidget(self.boot_sound)
         self.lay.addLayout(sounds)
-        for w in (self.discord, self.fan, self.fan_link, self.show_quiet):
+        for w in (self.discord, self.nvenc, self.nvenc_tip, self.fan_game, self.fan, self.fan_link, self.show_quiet):
             self.lay.addWidget(w)
 
         self.startup_box = QGroupBox("Start at login (minimized)")
@@ -73,6 +88,9 @@ class ExtrasPage(Page):
 
         self.clean_label = QLabel("")
         self.clean_label.setWordWrap(True)
+        self.start_over = QLabel("")
+        self.start_over.setWordWrap(True)
+        self.start_over.hide()
         buttons = [
             ("Make Bass Boost switch the fan curve (needs Modes named Quiet, Balanced, Performance)",
              lambda: self._run(self.client.fan_link, "Linked: Bass Boost now uses your Performance fan curve.",
@@ -94,6 +112,7 @@ class ExtrasPage(Page):
             b.clicked.connect(lambda _=False, f=fn: f())
             self.lay.addWidget(b)
         self.lay.addWidget(self.clean_label)
+        self.lay.addWidget(self.start_over)
         self.lay.addWidget(self.status)
         self.finish_layout()
 
@@ -118,13 +137,19 @@ class ExtrasPage(Page):
 
     def check_clean(self):
         self.clean_label.setText("Checking...")
+        self.start_over.hide()
 
         def done(rep, err):
             if err or rep is None:
                 self.clean_label.setText(f"Could not check: {err}")
                 return
-            lines = [f"{i.id}: {human(i.bytes)} ({i.detail})" for i in rep.items]
+            def row(i):
+                return f"{i.id}: {human(i.bytes)} ({i.detail})"
+            lines = [row(i) for i in rep.items if i.in_total]
             self.clean_label.setText("\n".join(lines) + f"\nTotal: {human(rep.total_bytes)}. Nothing was deleted.")
+            apart = [row(i) for i in rep.items if not i.in_total]
+            self.start_over.setText("\n".join(["Start over (not part of the total):", *apart]))
+            self.start_over.setVisible(bool(apart))
         call_async(self.client.clean_check, done, self)
 
     def check_sounds(self):
@@ -160,7 +185,7 @@ class ExtrasPage(Page):
             if err or res is None:
                 self.say(f"Could not read status: {err}")
                 return
-            snd, rpc, fan, apps, voice, power, boost_key = res
+            snd, discord, fan, apps, voice, power, boost_key = res
             on = voice is not None and voice.available and voice.enabled
             self.voice.setEnabled(voice is not None)
             talk = keys_text(voice.key) if on else "off"
@@ -170,18 +195,25 @@ class ExtrasPage(Page):
                                     f"Bass Boost on/off: <b>{keys_text(boost_key)}</b>"
                                     "<br><small>Change keys in System Settings &gt; Shortcuts.</small>")
             self.voice_note.setVisible(voice is not None and voice.available and not voice.ready)
-            for box, v in ((self.boot_sound, snd.boot_sound), (self.discord, rpc), (self.fan, fan.control),
+            for box, v in ((self.boot_sound, snd.boot_sound), (self.discord, discord.rpc), (self.fan, fan.control),
                            (self.voice, on), (self.show_quiet, power == "balanced")):
                 box.blockSignals(True)
                 box.setChecked(bool(v))
                 box.blockSignals(False)
-            if not fan.control:
-                self.fan_link.setText("")
-            elif fan.boost_link:
+            self.nvenc.setText(discord.nvenc_text)
+            self.nvenc.setVisible(bool(discord.nvenc_text))
+            text = FAN_GAME_TEXT.get(fan.game, "")
+            if fan.game == "failed" and fan.game_reason:
+                text += f" - {fan.game_reason}"
+            self.fan_game.setText(text)
+            self.fan_game.setVisible(bool(text))
+            if fan.boost_link and fan.control:
                 self.fan_link.setText("Bass Boost switches the fans to your Performance curve.")
-            else:
+            elif not fan.boost_link and (fan.control or fan.game == "coolercontrol"):
                 self.fan_link.setText("Bass Boost does not change the fan curve yet: make Modes in CoolerControl, "
-                                      "then use the button below.")
+                                      "then use the button below (bass fan link).")
+            else:
+                self.fan_link.setText("")
             for a in apps:
                 box = self.startup.get(a.name)
                 if box is None:
@@ -198,6 +230,6 @@ class ExtrasPage(Page):
                     return fn()
                 except BassError:
                     return fallback
-            return (self.client.sound(), self.client.discord_rpc(), self.client.fan(), self.client.startup(),
+            return (self.client.sound(), self.client.discord(), self.client.fan(), self.client.startup(),
                     soft(self.client.voice, None), self.client.show_power(), soft(self.client.boost_key, "none"))
         call_async(read, done, self)
