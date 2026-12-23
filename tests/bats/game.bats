@@ -1232,3 +1232,25 @@ user_profile() { [ -f "$BASS_ROOT/home/tester/.config/bass/games/$1.conf" ]; }
   run "$BASS" game show 730 --json
   echo "$output" | jq -e '.proton_run_label == "Proton-GE"'
 }
+
+@test "a surround game starts the stereo helper; comp and stereo games do not" {
+  hear_on
+  SteamAppId=730 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  ! grep -q -- '--helper stereo' "$BASS_TEST_LOG" || false
+  "$BASS" game set 292030 surround=0
+  SteamAppId=292030 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  ! grep -q -- '--helper stereo' "$BASS_TEST_LOG" || false
+  "$BASS" game set 292030 surround=1
+  SteamAppId=292030 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  grep -q -- '^systemd-run .*-stereo -- .* --helper stereo [0-9]* 3$' "$BASS_TEST_LOG"
+  # it cannot start: a note, and the game starts anyway
+  echo '1 *--helper stereo*' >"$FX/systemd-run.rc"
+  : >"$BASS_TEST_LOG"
+  SteamAppId=292030 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not start the stereo sound helper; starting without it"* ]]
+  grep -q '^fakegame' "$BASS_TEST_LOG"
+}

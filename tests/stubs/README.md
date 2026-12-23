@@ -26,6 +26,12 @@ of a command both run under bats.
 `ethtool` prints `ethtool` (link info) or `ethtool.eee` (for `--show-eee`),
 `resolvectl <verb>` prints `resolvectl.<verb>`; `ethtool.rc` works as above.
 
+`pactl` picks a fixture by its first two words, skipping options (and the
+argument of `-f`, `--format`, `-s`, `--server`, `-n`, `--client-name`):
+`pactl -f json list sink-inputs` prints `pactl.list.sink-inputs`,
+`pactl list short sinks` prints `pactl.list.short`; without such a file
+`pactl.<first>`, else `pactl`. `pactl.rc` works as above.
+
 `wine` and `winetricks` also log a second line, `wine-env WINEPREFIX=... WINEARCH=...`
 (`winetricks-env ...`). `wine --version` prints `wine-9.22 (Staging)` (or the
 `wine.version` fixture). `systemd-inhibit` stays alive as a process of that name

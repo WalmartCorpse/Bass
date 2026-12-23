@@ -1031,3 +1031,120 @@ sinks_live() { # the sinks pactl lists (real format: id, name, driver, spec, sta
   run "$BASS" audio hear status --json
   echo "$output" | jq -e '.hear == false and .live == false'
 }
+
+# --- stereo-only games (1.5) ------------------------------------------------
+# A game-scoped helper moves 2-channel streams of a 7.1 game off the 7.1 sink.
+
+# stereo_fx <surround id> <stereo id> <input json>...: what pactl lists.
+stereo_fx() {
+  printf '%s\tbass_hear_game\tPipeWire\tfloat32le 8ch 48000Hz\tRUNNING\n%s\tbass_hear_game_stereo\tPipeWire\tfloat32le 2ch 48000Hz\tIDLE\n61\tbass_hear_game_comp\tPipeWire\tfloat32le 2ch 48000Hz\tIDLE\n' \
+    "$1" "$2" >"$FX/pactl.list.short"
+  cp "$FX/pactl.list.short" "$FX/pactl"
+  shift 2
+  local IFS=,
+  printf '[%s]\n' "$*" >"$FX/pactl.list.sink-inputs"
+}
+# input <index> <sink> <channels> [<bass.game.sound>]
+input() {
+  printf '{"index":%s,"sink":%s,"sample_specification":"float32le %sch 48000Hz","properties":{%s}}' \
+    "$1" "$2" "$3" "${4:+\"bass.game.sound\":\"$4\"}"
+}
+moves() { grep '^pactl move-sink-input' "$BASS_TEST_LOG" || true; }
+# stereo_scan: one pass of the helper, as bass-game has it
+stereo_scan() {
+  bash -c 'source "$BASS_LIB/common.sh"; source "$BASS_LIB/audio-hear.sh"; bass_hear_stereo_scan'
+}
+# hear_launch <hear-on parts...>: a game started through bass-game
+hear_launch() {
+  install -Dm644 /dev/null "$BASS_ROOT/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa"
+  "$BASS" audio hear on "$@" >/dev/null
+}
+play() {
+  SteamAppId=292030 XDG_RUNTIME_DIR=/run/user/1000 run "$BASS_REPO_DIR/packages/bass-cli/bin/bass-game" true
+}
+helper_started() { grep -q '^systemd-run .*--helper stereo' "$BASS_TEST_LOG"; }
+
+@test "a stereo stream of a 7.1 game moves to the stereo sink" {
+  stereo_fx 50 52 "$(input 7 50 2 surround)" "$(input 9 50 2 surround)"
+  run stereo_scan
+  [ "$status" -eq 0 ]
+  [ "$output" = 2 ]
+  assert_called "pactl list short sinks"
+  assert_called "pactl -f json list sink-inputs"
+  assert_called "pactl move-sink-input 7 bass_hear_game_stereo"
+  assert_called "pactl move-sink-input 9 bass_hear_game_stereo"
+}
+
+@test "the stereo helper never moves 7.1 streams, streams on another sink, or anything with hear-better off or 7.1 off" {
+  stereo_fx 50 52 "$(input 1 50 8 surround)" "$(input 2 50 6 surround)" "$(input 3 52 2 surround)" \
+    "$(input 4 61 2 surround)" "$(input 5 50 2)" "$(input 6 50 2 comp)" "$(input 8 50 12 surround)"
+  run stereo_scan
+  [ "$status" -eq 0 ]
+  [ "$output" = 0 ]
+  [ -z "$(moves)" ]
+  # hear-better off: no helper
+  play
+  [ "$status" -eq 0 ]
+  ! helper_started || false
+  # "on eq": the game sink is stereo already, no helper
+  hear_launch eq
+  play
+  [ "$status" -eq 0 ]
+  ! helper_started || false
+  # and with 7.1 on it is started
+  hear_launch surround
+  play
+  [ "$status" -eq 0 ]
+  helper_started
+}
+
+@test "the stereo helper ends when the game ends" {
+  stereo_fx 50 52 "$(input 7 50 2 surround)"
+  local rec="$BASS_ROOT/run/user/1000/bass/game-run" game helper how
+  mkdir -p "$rec"
+  # the game's bass-game dies, or the teardown removes the record
+  for how in dies record; do
+    sleep 30 3>&- & game=$!
+    echo APPID=292030 >"$rec/$game"
+    : >"$BASS_TEST_LOG"
+    XDG_RUNTIME_DIR=/run/user/1000 BASS_HEAR_STEREO_POLL=0.05 timeout 20 \
+      "$BASS_REPO_DIR/packages/bass-cli/bin/bass-game" --helper stereo "$game" 0 >/dev/null 2>&1 3>&- &
+    helper=$!
+    # it keeps scanning while the game runs
+    for _ in $(seq 100); do
+      (($(moves | wc -l) >= 2)) && break
+      sleep 0.05
+    done
+    (($(moves | wc -l) >= 2))
+    if [[ "$how" == dies ]]; then
+      kill "$game"
+      wait "$game" || true
+    else
+      rm "$rec/$game"
+    fi
+    wait "$helper" # 124 = still running when timeout ended it
+    kill "$game" 2>/dev/null || true
+  done
+}
+
+@test "a pactl that fails or hangs never stops the game" {
+  hear_launch
+  echo '1 *' >"$FX/pactl.rc"
+  run stereo_scan
+  [ "$status" -eq 0 ]
+  [ "$output" = 0 ]
+  play
+  [ "$status" -eq 0 ]
+  # hangs: every call is cut off after 2 s
+  mkdir -p "$FX/bin"
+  printf '#!/bin/sh\nexec sleep 30\n' >"$FX/bin/pactl"
+  chmod +x "$FX/bin/pactl"
+  PATH="$FX/bin:$PATH"
+  local t=$SECONDS
+  run stereo_scan
+  [ "$status" -eq 0 ]
+  [ "$output" = 0 ]
+  play
+  [ "$status" -eq 0 ]
+  ((SECONDS - t < 15))
+}

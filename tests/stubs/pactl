@@ -1,20 +1,37 @@
 #!/usr/bin/env bash
-# Test stub: logs "<basename> <args>" to $BASS_TEST_LOG; prints fixture if any.
-# See README.md. Fixture dir: $BASS_STUB_FIXTURES or ./fixtures.
-name="$(basename "$0")"
+# Test stub: logs "pactl <args>" to $BASS_TEST_LOG; prints a fixture if any:
+# pactl.<first>.<second word that is not an option>, else pactl.<first>, else
+# pactl. See README.md. Fixture dir: $BASS_STUB_FIXTURES or ./fixtures.
 args="${*}"
-printf '%s\n' "$name${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
+printf '%s\n' "pactl${args:+ $args}" >>"${BASS_TEST_LOG:-/dev/null}"
 fxdir="${BASS_STUB_FIXTURES:-$(dirname "$(readlink -f "$0")")/fixtures}"
-[ -f "$fxdir/$name" ] && cat "$fxdir/$name"
-# Optional exit codes: $fxdir/<name>.rc, one rule per line: "<rc> [glob]".
+words=() skip=0
+for a in "$@"; do
+  if ((skip)); then
+    skip=0
+    continue
+  fi
+  case "$a" in
+    -f | --format | -s | --server | -n | --client-name) skip=1 ;;
+    -*) ;;
+    *) words+=("$a") ;;
+  esac
+done
+for fx in "pactl.${words[0]:-}.${words[1]:-}" "pactl.${words[0]:-}" pactl; do
+  if [ -f "$fxdir/$fx" ]; then
+    cat "$fxdir/$fx"
+    break
+  fi
+done
+# Optional exit codes: $fxdir/pactl.rc, one rule per line: "<rc> [glob]".
 # First rule whose glob matches the joined args wins (no glob = any args).
-if [ -f "$fxdir/$name.rc" ]; then
+if [ -f "$fxdir/pactl.rc" ]; then
   while read -r rc glob; do
     [ -z "$rc" ] && continue
     # shellcheck disable=SC2254
     case "$args" in
       $glob) exit "$rc" ;;
     esac
-  done <"$fxdir/$name.rc"
+  done <"$fxdir/pactl.rc"
 fi
 exit 0

@@ -14,6 +14,8 @@
 #                         -1 dBFS -> GoXLR Game (Line1)
 #       bass_hear_game_comp    the same plus competitive tuning
 #       bass_hear_game_stereo  correction and limiter only (see "Game sinks")
+#                         (also takes the stereo streams of a 7.1 game, moved
+#                         there by the game's helper, bass_helper_stereo)
 #       bass_hear_chat    voice clarity (high-pass 90 Hz, +3 dB at 3 kHz) and
 #                         correction -> GoXLR Chat (Headphones)
 #       bass_hear_music   correction only -> GoXLR Music (Line2)
@@ -546,6 +548,47 @@ bass_hear_live() {
   out="$(printf '%s\n' "$out" | cut -f2)"
   grep -qx bass_hear_game <<<"$out" && grep -qx bass_hear_game_comp <<<"$out" &&
     grep -qx bass_hear_game_stereo <<<"$out"
+}
+
+# --- Stereo-only games ------------------------------------------------------
+# A game that only sends stereo would go through the 7.1 sink's head model as
+# two virtual front speakers. No stream rule can tell: pipewire-pulse applies
+# them before the stream's format is known. So while such a game runs, a
+# helper unit (bass_run_helper stereo, started by bass-game) moves its
+# 2-channel streams to bass_hear_game_stereo. A game that opens a 7.1 stream
+# and fills only the fronts cannot be told apart.
+_hear_pactl() { env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 2 pactl "$@" 2>/dev/null </dev/null; }
+
+# bass_hear_stereo_scan: one pass; print the number of streams moved. Moved:
+# a game's stream (bass.game.sound=surround) with 2 channels that is on
+# bass_hear_game. 7.1 streams and streams on any other sink are left alone.
+bass_hear_stereo_scan() {
+  local sinks inputs from i n=0
+  sinks="$(_hear_pactl list short sinks)" || sinks=""
+  from="$(awk -F'\t' '$2 == "bass_hear_game" { print $1; exit }' <<<"$sinks")"
+  if [[ "$from" =~ ^[0-9]+$ ]] && cut -f2 <<<"$sinks" | grep -qx bass_hear_game_stereo &&
+    inputs="$(_hear_pactl -f json list sink-inputs)"; then
+    while IFS= read -r i; do
+      [[ "$i" =~ ^[0-9]+$ ]] || continue
+      _hear_pactl move-sink-input "$i" bass_hear_game_stereo >/dev/null && n=$((n + 1))
+    done < <(jq -r --argjson from "$from" '.[]
+      | select(.sink == $from and .properties."bass.game.sound" == "surround"
+          and (.sample_specification | tostring | test("^\\S+ 2ch")))
+      | .index' <<<"$inputs" 2>/dev/null)
+  fi
+  echo "$n"
+}
+
+# bass_helper_stereo <pid>: the helper's body: scan every
+# BASS_HEAR_STEREO_POLL seconds (2) while bass-game <pid> runs and its record
+# exists.
+bass_helper_stereo() {
+  local pid="$1" poll="${BASS_HEAR_STEREO_POLL:-2}"
+  [[ "$poll" =~ ^[0-9]+([.][0-9]+)?$ && "$poll" =~ [1-9] ]] || poll=2
+  while kill -0 "$pid" 2>/dev/null && bass_run_get "$pid" APPID >/dev/null; do
+    bass_hear_stereo_scan >/dev/null
+    sleep "$poll"
+  done
 }
 
 # _hear_parts: "<surround> <eq>" (0/1) of the hear-better that is on: from

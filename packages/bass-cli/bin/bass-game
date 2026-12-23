@@ -313,6 +313,9 @@ fi
 # all three game sinks, the game goes where 1.2 sent it: bass_hear_game, with
 # no property (never a sink that does not exist).
 snd="$(bass_game_sound "${appid:-0}")"
+# stereo_watch: a 7.1 game on a real 7.1 sink ("on eq" alone has none) gets
+# the stereo helper below, for a game that turns out to send only stereo.
+stereo_watch=0
 case "$snd" in
   surround | comp | stereo)
     (bass_hear_migrate) </dev/null >/dev/null 2>&1 3>&- || true
@@ -323,6 +326,9 @@ case "$snd" in
         comp) export PULSE_SINK=bass_hear_game_comp ;;
         stereo) export PULSE_SINK=bass_hear_game_stereo ;;
       esac
+      if [[ "$snd" == surround && "$(_hear_parts)" == "1 "* ]]; then
+        stereo_watch=1
+      fi
     else
       export PULSE_SINK=bass_hear_game
     fi
@@ -626,6 +632,11 @@ start_game
 # Stutter detective: its helper unit samples from now until the game ends.
 if ((watch)) && ! bass_run_helper detective "$$" 0; then
   echo "bass-game: could not start the stutter detective; starting without it" >&2
+fi
+# Stereo-only games (lib/audio-hear.sh): 3 s in, and then while the game runs,
+# its 2-channel streams are moved off the 7.1 sink.
+if ((stereo_watch)) && ! bass_run_helper stereo "$$" 3; then
+  echo "bass-game: could not start the stereo sound helper; starting without it" >&2
 fi
 # NTSync: 30 s in, note whether the game's processes hold /dev/ntsync open.
 if [[ -n "$appid" ]] && ((10#$appid > 0)) && ! bass_run_helper ntsync "$$" 30; then
