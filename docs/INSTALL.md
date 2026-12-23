@@ -208,7 +208,7 @@ The scheduler, GPU clocks, paused tasks, ping stabiliser and fans are part of **
 
 The login screen after a restart now looks like the lock screen: the same picture, font and mouse pointer.
 
-7.1 surround sounds cleaner: loud scenes are mixed more gently so they are not squashed, and the deep rumble channel is no longer bent through the virtual head. Stereo games are no longer spread into the back speakers, but a game that only makes stereo sound sounds best with 7.1 turned off for that game (in the game-start window, or Control Center, **Games**). If 7.1 was already on, the change arrives the next time you log in.
+7.1 surround sounds cleaner: loud scenes are mixed more gently so they are not squashed, and the deep rumble channel is no longer bent through the virtual head. Stereo games are no longer spread into the back speakers, but a game that only makes stereo sounds best with 7.1 turned off for that game (in the game-start window, or Control Center, **Games**). If 7.1 was already on, the change arrives the next time you log in.
 
 Scene wallpapers (Wallpaper Engine) render better: 3D objects, glow and moving characters now show properly. Your wallpaper carries over by itself at the next login; if it didn't, pick your wallpaper again (right-click the desktop, *Configure Desktop and Wallpaper*). The new wallpaper plugin pauses only for fullscreen games, so play in fullscreen or borderless mode to save the graphics card.
 
