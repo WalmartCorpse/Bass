@@ -1,5 +1,8 @@
 [Unit]
 Description=Bass: check after boot whether the internet line needs measuring
+# Not on the live USB (its boot entries pass archisobasedir=): a measurement
+# there would download about 1 GB into RAM for nothing.
+ConditionKernelCommandLine=!archisobasedir
 
 [Timer]
 OnBootSec=10min

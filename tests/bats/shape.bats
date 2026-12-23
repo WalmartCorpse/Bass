@@ -572,22 +572,39 @@ SH
   grep -qx 'systemd-user/bass-net-measure.service /usr/lib/systemd/user/bass-net-measure.service 644' "$SETTINGS/files.manifest"
 }
 
-@test "bass-settings.install presets the measure timer on install and on the upgrade to 1.4" {
+@test "bass-settings.install presets the measure timer on install and on the upgrade from before 1.3.5" {
   local i="$SETTINGS/bass-settings.install"
   sed -n '/^post_install()/,/^}/p' "$i" | grep -q 'systemctl --global preset .*bass-net-measure.timer'
-  sed -n '/^post_upgrade()/,/^}/p' "$i" | grep -A2 'vercmp "${2:-0}" 1.4' | grep -q 'systemctl --global preset bass-net-measure.timer'
+  sed -n '/^post_upgrade()/,/^}/p' "$i" | grep -A2 'vercmp "${2:-0}" 1.3.5' | grep -q 'systemctl --global preset bass-net-measure.timer'
   bash -n "$i"
 }
 
-@test "upgrading to 1.4 presets the measure timer once; later upgrades leave it alone" {
+@test "the measure timer is preset once: upgrades from 1.3.5/1.3.6 (which preset it already) and later leave it alone" {
   vercmp() { python3 -c 'import sys; a,b=[tuple(map(int,x.split("-")[0].split("."))) for x in sys.argv[1:]]; print((a>b)-(a<b))' "$1" "$2"; }
   # shellcheck disable=SC1091
   . "$SETTINGS/bass-settings.install"
   post_upgrade 1.4-1 1.3-1
   assert_called "systemctl --global preset bass-net-measure.timer"
-  : >"$BASS_TEST_LOG"
-  post_upgrade 1.4.1-1 1.4-1
-  ! grep -q preset "$BASS_TEST_LOG" || false
+  local from
+  for from in 1.3.5-1 1.3.6-1 1.4-1; do
+    : >"$BASS_TEST_LOG"
+    post_upgrade 1.4.1-1 "$from"
+    ! grep -q 'preset bass-net-measure' "$BASS_TEST_LOG" || { echo "preset again from $from" >&2; return 1; }
+  done
+}
+
+@test "the measure timer never runs on the live ISO (it would download about 1 GB there)" {
+  local t="$SETTINGS/systemd-user/bass-net-measure.timer" e n=0
+  # in [Unit], before [Timer]
+  sed -n '/^\[Unit\]/,/^\[Timer\]/p' "$t" | grep -qx 'ConditionKernelCommandLine=!archisobasedir'
+  # every live ISO boot entry has archisobasedir= on its command line
+  for e in "$BASS_REPO_DIR"/iso/efiboot/loader/entries/*.conf; do
+    grep -q '^options .*\barchisobasedir=' "$e" || { echo "no archisobasedir in $e" >&2; return 1; }
+    n=$((n + 1))
+  done
+  [ "$n" -ge 1 ]
+  # and the ISO boots only through those entries
+  grep -qx "bootmodes=('uefi.systemd-boot')" "$BASS_REPO_DIR/iso/profiledef.sh"
 }
 
 @test "zsh completion knows net measure and net shape" {

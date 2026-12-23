@@ -26,7 +26,10 @@ post_upgrade() {
   if [[ "$(vercmp "${2:-0}" 1.2)" -lt 0 ]]; then
     systemctl preset nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service nvidia-suspend-then-hibernate.service >/dev/null 2>&1 || true
   fi
-  if [[ "$(vercmp "${2:-0}" 1.4)" -lt 0 ]]; then
+  # The measure timer came with the interim 1.3.5 build (pkgver 1.3.5 and
+  # 1.3.6), which already preset it: an upgrade from those keeps the owner's
+  # choice.
+  if [[ "$(vercmp "${2:-0}" 1.3.5)" -lt 0 ]]; then
     systemctl --global preset bass-net-measure.timer >/dev/null 2>&1 || true
   fi
 }
