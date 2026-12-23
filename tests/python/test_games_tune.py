@@ -83,6 +83,16 @@ def test_games_find_best_settings_needs_bass_and_saved_settings(qapp):
     assert not any(c[0] == "tune" for c in w.client.calls)
 
 
+def test_cli_tune_refuses_with_the_control_centers_words():
+    """`bass tune <id>` for a game that doesn't start through Bass says what
+    the Games page says (the CLI has no import of the page's text)."""
+    from pathlib import Path
+    from bass_cc.pages.games import NOT_THROUGH_TEXT
+    tune_sh = Path(__file__).resolve().parents[2] / "packages" / "bass-cli" / "lib" / "tune.sh"
+    assert NOT_THROUGH_TEXT == NOT_THROUGH
+    assert f'bass_die 1 "{NOT_THROUGH_TEXT} (Or: bass game add $id, with Steam closed.)"' in tune_sh.read_text()
+
+
 def test_games_tune_running_shows_plays_left_and_stop(qapp):
     C = type("C", (Tune,), {"status": {APPID: RUNNING}})
     _w, page = _games(qapp, C())

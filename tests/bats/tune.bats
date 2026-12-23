@@ -22,6 +22,14 @@ setup() {
   printf '"AppState"\n{\n\t"appid"\t\t"292030"\n\t"name"\t\t"The Witcher 3"\n}\n' >"$STEAM/steamapps/appmanifest_292030.acf"
   printf '"AppState"\n{\n\t"appid"\t\t"570"\n\t"name"\t\t"Dota 2"\n}\n' >"$STEAM/steamapps/appmanifest_570.acf"
   install -Dm644 "$BASS_REPO_DIR/packages/bass-settings/games/competitive.list" "$BASS_ROOT/usr/share/bass/games/competitive.list"
+  # both games start through Bass (the launch option) and have a profile, as
+  # Find best settings needs; PROFILE0 is The Witcher 3's as tune found it
+  export BASS_STEAM_EDIT="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-steam-edit"
+  through 292030 570
+  "$BASS" game set 292030 boost=1 >/dev/null
+  "$BASS" game set 570 boost=1 >/dev/null
+  PROFILE0="$BASS_ROOT/profile0"
+  cp "$PROFILE" "$PROFILE0"
   NRUN=0
   unset SteamAppId SteamGameId MANGOHUD_CONFIG STEAM_COMPAT_TOOL_PATHS PROTON_NO_NTSYNC
   GAME="$BASS_REPO_DIR/packages/bass-cli/bin/bass-game"
@@ -50,6 +58,20 @@ teardown() {
   [ -z "$SLEEPER" ] || kill "$SLEEPER" 2>/dev/null || true
   teardown_bass_env
 }
+
+# through <appid>...: Steam's localconfig.vdf (one user) with the launch
+# option bass-game %command% for exactly these games
+through() {
+  local a apps=""
+  for a in "$@"; do apps+="\t\t\t\t\t\"$a\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"bass-game %%command%%\"\n\t\t\t\t\t}\n"; done
+  mkdir -p "$STEAM/userdata/123/config"
+  # shellcheck disable=SC2059
+  printf "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n$apps\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n" \
+    >"$STEAM/userdata/123/config/localconfig.vdf"
+}
+
+# untouched: The Witcher 3's profile is as tune found it
+untouched() { cmp -s "$PROFILE" "$PROFILE0"; }
 
 # play [<slow ms>]: one play of The Witcher 3 through bass-game; with a slow
 # frame time it leaves a full 60 s log (1% low = 1000 / ms)
@@ -120,7 +142,7 @@ notified() {
   [ "$(st ORIG_FPS_CAP)" = off ]
   [[ "$(st STARTED)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
   # tune never writes the profile when it starts
-  [ ! -e "$PROFILE" ]
+  untouched
 }
 
 @test "tune empties the game's old tune runs when it starts" {
@@ -187,6 +209,37 @@ notified() {
   [ -n "$(ls "$TUNE")" ]
 }
 
+@test "tune refuses a game without a profile, or one that doesn't start through Bass" {
+  "$BASS" game reset 292030 >/dev/null
+  run "$BASS" tune 292030
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The Witcher 3 has no Bass settings yet. Press 'Save for this game' first (or: bass game set 292030 <key>=<value>)."* ]]
+  [ ! -e "$STATE/292030" ]
+  "$BASS" game set 292030 boost=1 >/dev/null
+  through 570
+  run "$BASS" tune 292030
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"This game doesn't start through Bass yet. Press 'Use these settings in Steam' first, or nothing gets measured. (Or: bass game add 292030, with Steam closed.)"* ]]
+  [ ! -e "$STATE/292030" ]
+  through 292030
+  run "$BASS" tune 292030
+  [ "$status" -eq 0 ]
+  [ -e "$STATE/292030" ]
+}
+
+@test "a new tune clears the last one's result: start, then stop, shows no old Kept: text" {
+  mkdir -p "$STATE"
+  printf 'DATE=2026-12-20\nTEXT=Kept: gaming scheduler off (1%% low +12%%). Unchanged: NTSync, FPS cap.\n' >"$STATE/292030.done"
+  "$BASS" tune 292030 >/dev/null
+  [ ! -e "$STATE/292030.done" ]
+  "$BASS" tune cancel 292030 >/dev/null
+  run "$BASS" tune status
+  [ "$status" -eq 0 ]
+  [ "$output" = "Bass is not finding settings for any game." ]
+  run "$BASS" tune status --json
+  [ "$output" = '{"games":[]}' ]
+}
+
 @test "bad app ids are usage errors" {
   run "$BASS" tune abc
   [ "$status" -eq 2 ]
@@ -226,10 +279,10 @@ notified() {
   trun base 100
   trun base 101
   [ "$(st STEP)" = sched ]
-  [ ! -e "$PROFILE" ]
+  untouched
   trun sched 112
   trun sched 113
-  [ ! -e "$PROFILE" ]
+  untouched
   trun sched 112
   grep -qx 'SCHED=off' "$PROFILE"
   [ "$(st BASE)" = sched ]
@@ -266,7 +319,7 @@ notified() {
   trun sched 112 150 70
   [ "$(st RESULT_sched)" = unchanged ]
   [ "$(st BASE)" = base ]
-  [ ! -e "$PROFILE" ]
+  untouched
 }
 
 @test "a losing step writes nothing and the next step is tested" {
@@ -280,7 +333,7 @@ notified() {
   [ "$(st RESULT_sched)" = unchanged ]
   [ "$(st BASE)" = base ]
   [ "$(st STEP)" = gpu_lock ]
-  [ ! -e "$PROFILE" ]
+  untouched
   [[ "$(notified)" == *"Find best settings for The Witcher 3: 12 more plays to go."* ]]
 }
 
@@ -353,6 +406,7 @@ notified() {
   grep -qx 'TEXT=Kept: nothing (your settings were already the best). Unchanged: gaming scheduler, steady GPU clocks, NTSync, FPS cap.' "$STATE/292030.done"
   # everything: Boost on, every step wins in turn
   "$BASS" game reset 292030 >/dev/null
+  "$BASS" game set 292030 boost=1 >/dev/null
   "$BASS" tune 292030 >/dev/null
   for _ in 1 2 3; do trun base 100; done
   for _ in 1 2 3; do trun sched 110; done
@@ -385,7 +439,7 @@ notified() {
   rm -f "$TUNE"/*.json
   for _ in 1 2 3; do trun sched 120; done
   [ "$(st RESULT_sched)" = unchanged ]
-  [ ! -e "$PROFILE" ]
+  untouched
 }
 
 @test "cancel removes the queue; kept settings stay" {
@@ -458,7 +512,7 @@ notified() {
   grep -qx 'PROTON_NO_NTSYNC=1' "$BASS_ROOT/game-env"
   grep -qx 'TUNE_STEP=ntsync' "$BASS_ROOT/game-record"
   # the profile was never written
-  [ ! -e "$PROFILE" ]
+  untouched
   # base: the settings as they are
   step base
   run play
@@ -468,7 +522,7 @@ notified() {
   step cap_r10
   run play
   grep -q '^MANGOHUD_CONFIG=no_display,fps_limit=190,autostart_log=20,log_duration=60,output_folder=' "$BASS_ROOT/game-env"
-  [ ! -e "$PROFILE" ]
+  untouched
   # no tune: nothing measured, nothing applied
   "$BASS" tune cancel 292030 >/dev/null
   run play
@@ -507,7 +561,7 @@ notified() {
   FAKEGAME_FRAMES=3000 run play 9
   [ -z "$(find "$TUNE" -name '*.json' 2>/dev/null)" ]
   cmp "$STATE/292030" "$BASS_ROOT/before"
-  [ ! -e "$PROFILE" ]
+  untouched
   # a killed bass-game: the watcher's teardown finds no saved run either
   mkdir -p "$RUN"
   printf '%s\n' APPID=292030 "BENCH_START=$(($(date +%s) - 30))" 'BENCH_SNAP={}' TUNE_STEP=sched >"$RUN/4343"
@@ -593,25 +647,79 @@ notified() {
   [ "$(notified)" = "$msg" ]
 }
 
-@test "a profile with Boost off never tests the scheduler or GPU clocks steps" {
+@test "Boost turned off during tune: the scheduler and GPU clocks steps count as unchanged, the next step runs at once" {
   "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do trun base 100; done
+  [ "$(st STEP)" = sched ]
   "$BASS" game set 292030 boost=0 >/dev/null
-  step sched
+  : >"$BASS_TEST_LOG"
   run play 9
-  ! grep -q TUNE_STEP "$BASS_ROOT/game-record" || false
-  step ntsync
+  [ "$status" -eq 0 ]
+  # this very launch tests NTSync
+  grep -qx 'TUNE_STEP=ntsync' "$BASS_ROOT/game-record"
+  grep -qx 'PROTON_NO_NTSYNC=1' "$BASS_ROOT/game-env"
+  [ "$(st RESULT_sched)" = unchanged ]
+  [ "$(st RESULT_gpu_lock)" = unchanged ]
+  [ "$(st STEP)" = ntsync ]
+  [ "$(find "$TUNE" -name '*.json' | wc -l)" -eq 4 ]
+  [[ "$(notified)" == *"Find best settings for The Witcher 3: 8 more plays to go."* ]]
+  # from the GPU clocks step alike; a step already judged keeps its result
+  "$BASS" tune cancel 292030 >/dev/null
+  "$BASS" game set 292030 boost=1 >/dev/null
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do trun base 100; done
+  for _ in 1 2 3; do trun sched 112; done
+  [ "$(st STEP)" = gpu_lock ]
+  "$BASS" game set 292030 boost=0 >/dev/null
   run play 9
   grep -qx 'TUNE_STEP=ntsync' "$BASS_ROOT/game-record"
+  [ "$(st RESULT_sched)" = "kept 12 low_1" ]
+  [ "$(st RESULT_gpu_lock)" = unchanged ]
+  [ "$(st STEP)" = ntsync ]
+}
+
+@test "a tune play where Boost could not turn on is dropped: not saved, not counted" {
+  "$BASS" tune 292030 >/dev/null
+  # bass boost on fails (a lock timeout or an error)
+  cat >"$BASS_ROOT/bin/bass" <<SH
+#!/usr/bin/env bash
+printf 'bass %s\n' "\$*" >>"$BASS_TEST_LOG"
+[ "\$1 \${2:-}" != "boost on" ]
+SH
+  chmod +x "$BASS_ROOT/bin/bass"
+  cp "$STATE/292030" "$BASS_ROOT/before"
+  run play 9
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  [[ "$output" == *"bass-game: could not turn on Bass Boost; starting the game anyway"* ]]
+  grep -qx 'BOOST_FAILED=1' "$BASS_ROOT/game-record"
+  [ -z "$(find "$TUNE" -name '*.json' 2>/dev/null)" ]
+  [ -z "$(ls -A "$BASS_ROOT/home/tester/.local/share/bass/bench/292030/incoming")" ]
+  cmp "$STATE/292030" "$BASS_ROOT/before"
+  # the tune hook drops such a run even if it was saved
+  mkdir -p "$RUN" "$TUNE"
+  start=$(($(date +%s) - 200))
+  printf '%s\n' APPID=292030 "BENCH_START=$start" 'BENCH_SNAP={}' TUNE_STEP=base "TUNE_ID=$(st ID)" BOOST_FAILED=1 >"$RUN/7171"
+  printf '{"avg_fps":150,"low_1_fps":100,"low_01_fps":60,"spikes":2,"start":%s,"tune_step":"base"}\n' "$start" \
+    >"$TUNE/$(lib "bass_run_stamp $start 7171").json"
+  run lib '_tune_teardown 7171'
+  cmp "$STATE/292030" "$BASS_ROOT/before"
+  rm -f "$TUNE"/*.json
+  # Boost works again: the play counts
+  rm "$BASS_ROOT/bin/bass"
+  run play 9
+  ! grep -q BOOST_FAILED "$BASS_ROOT/game-record" || false
+  [ "$(find "$TUNE" -name '*.json' | wc -l)" -eq 1 ]
 }
 
 @test "the third run of a step through bass-game judges it" {
   "$BASS" tune 292030 >/dev/null
   for _ in 1 2 3; do play 9 >/dev/null 2>&1; done
   [ "$(st STEP)" = sched ]
-  [ ! -e "$PROFILE" ]
+  untouched
   play 8 >/dev/null 2>&1
   play 8 >/dev/null 2>&1
-  [ ! -e "$PROFILE" ]
+  untouched
   [ "$(st STEP)" = sched ]
   play 8 >/dev/null 2>&1
   grep -qx 'SCHED=off' "$PROFILE"

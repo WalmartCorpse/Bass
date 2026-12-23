@@ -219,10 +219,18 @@ do_sched_on() {
   return 0
 }
 
-# sched-off: stop bass-scx only if sched-on recorded it.
+# sched-off: stop bass-scx only if sched-on recorded it. The record goes once
+# the stop worked or the unit is no longer active; otherwise it stays, so the
+# next Boost off (do_boost_off calls this) tries again.
 do_sched_off() {
   [[ -n "$(bass_state_get sched)" ]] || return 0
-  systemctl stop bass-scx >/dev/null 2>&1 || note "the gaming scheduler had already stopped"
+  if ! systemctl stop bass-scx >/dev/null 2>&1; then
+    if systemctl is-active -q bass-scx >/dev/null 2>&1; then
+      note "could not stop the gaming scheduler; Bass tries again at the next Boost off"
+      return 0
+    fi
+    note "the gaming scheduler had already stopped"
+  fi
   rm -f "$(bass_path /run/bass)/sched"
 }
 

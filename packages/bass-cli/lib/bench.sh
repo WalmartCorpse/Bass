@@ -262,7 +262,8 @@ _bench_others_logging() {
 # _bench_save <pid> <appid> <start> <snap> <data dir> [<tune step> <tune
 # id>]: under the lock. Save the newest full log of this run (if the run is
 # not saved yet) to runs/, or with a tune step to tune/ (with "tune_step";
-# only while the tune it was started under, <tune id>, still runs), delete
+# only while the tune it was started under, <tune id>, still runs, and only
+# if Boost did not fail for it: BOOST_FAILED=1 in the run record), delete
 # the rest; a bench run (not a tune run) counts down once.
 _bench_save() {
   local pid="$1" id="$2" start="$3" snap="$4" d="$5" step="${6:-}" tid="${7:-}" sub=runs stamp f s left name fs
@@ -272,6 +273,8 @@ _bench_save() {
     sub=tune
     # a run of a cancelled or older tune never counts in this one
     [[ -e "$(_bench_tune_statefile "$id")" && "$(_bench_tune_id "$id")" == "$tid" ]] || keep=0
+    # nor one whose Boost failed (another setup than the other runs)
+    [[ "$(bass_run_get "$pid" BOOST_FAILED 2>/dev/null)" != 1 ]] || keep=0
   fi
   stamp="$(bass_run_stamp "$start" "$pid")" || return 1
   fs="$(bass_framestats_path)"

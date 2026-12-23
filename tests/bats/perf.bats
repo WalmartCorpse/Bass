@@ -128,6 +128,33 @@ line_of() {
   assert_called "systemctl stop bass-scx"
 }
 
+@test "sched-off keeps its record while bass-scx still runs after a failed stop, so the next Boost off retries" {
+  mkdir -p "$BASS_ROOT/run/bass"
+  echo bass-scx >"$BASS_ROOT/run/bass/sched"
+  # the stop fails and the unit is still active (the stub's is-active: 0)
+  echo '1 stop bass-scx' >"$FX/systemctl.rc"
+  run "$ROOT" sched-off
+  [ "$status" -eq 0 ]
+  assert_called "systemctl stop bass-scx"
+  assert_called "systemctl is-active -q bass-scx"
+  [[ "$output" == *"could not stop the gaming scheduler; Bass tries again at the next Boost off"* ]]
+  [ "$(cat "$BASS_ROOT/run/bass/sched")" = bass-scx ]
+  # the stop fails but the unit is gone: the record goes
+  printf '1 stop bass-scx\n3 is-active*\n' >"$FX/systemctl.rc"
+  run "$ROOT" sched-off
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"the gaming scheduler had already stopped"* ]]
+  [ ! -e "$BASS_ROOT/run/bass/sched" ]
+  # a stop that works: the record goes, no is-active needed
+  echo bass-scx >"$BASS_ROOT/run/bass/sched"
+  rm -f "$FX/systemctl.rc"
+  : >"$BASS_TEST_LOG"
+  run "$ROOT" sched-off
+  [ "$status" -eq 0 ]
+  [ ! -e "$BASS_ROOT/run/bass/sched" ]
+  ! grep -q 'is-active' "$BASS_TEST_LOG" || false
+}
+
 @test "no /sys/kernel/sched_ext or no scx_lavd: note, exit 0" {
   fake_scx_starts
   run "$ROOT" sched-on

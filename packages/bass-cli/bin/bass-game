@@ -482,7 +482,10 @@ fi
 # not switch it off under each other). The watcher above does the same if
 # this wrapper is killed. Boost also resets at reboot. Without its marker a
 # game never turns Boost on (nothing could turn it off again).
+# A tune play whose Boost failed is recorded (BOOST_FAILED=1): it ran in
+# another setup than the other runs, so bench and tune drop it.
 d="$(_gb_dir)"
+boost_failed=0
 if [[ "$G_BOOST" == 1 ]] && ! { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; then
   if mkdir -p "$d" 2>/dev/null && : 2>/dev/null >"$d/$$"; then
     # .owned comes first, so a kill during `bass boost on` still turns it off
@@ -495,14 +498,21 @@ if [[ "$G_BOOST" == 1 ]] && ! { bass_boost_is_on && [[ ! -f "$d.owned" ]]; }; th
         read -r -a bflags <<<"$(bass_game_boost_flags)"
         if ! BASS_SOUND_QUIET=1 env -u LD_PRELOAD -u LD_LIBRARY_PATH bass boost on "${bflags[@]}" >/dev/null 2>&1; then
           echo "bass-game: could not turn on Bass Boost; starting the game anyway" >&2
+          boost_failed=1
         fi
       else
         echo "bass-game: Bass Boost; starting without it" >&2
+        boost_failed=1
       fi
     fi
   else
     echo "bass-game: could not mark the game for Bass Boost; starting without it" >&2
+    boost_failed=1
   fi
+fi
+if ((boost_failed && bench)) && [[ -n "$tune_step" ]]; then
+  bass_run_record "$$" BOOST_FAILED=1 ||
+    echo "bass-game: could not record that Boost failed; this play may count for Find best settings" >&2
 fi
 
 # Tearing (TEARING, auto = competitive games; lib/game-tearing.sh): the KWin
