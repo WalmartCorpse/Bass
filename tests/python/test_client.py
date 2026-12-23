@@ -364,3 +364,20 @@ def test_set_game_accepts_1_4_keys():
     c.set_game("730", sched="off", gpu_lock="on", tearing="auto", ntsync=False, priority=True, proton_run="GE-Proton11-18")
     assert ["bass", "game", "set", "730", "sched=off", "gpu_lock=on", "tearing=auto", "ntsync=0", "priority=1",
             "proton_run=GE-Proton11-18"] in run.calls
+
+
+def test_game_profile_reads_stutter_and_tuned():
+    run = fake({("bass", "game", "show", "730", "--json"): (0, J({"appid": "730", "stutter": "1", "tuned": "2026-12-23"}))})
+    p = BassClient(run).game("730")
+    assert p.stutter is True and p.tuned == "2026-12-23"
+    off = BassClient(fake({("bass", "game", "show", "730", "--json"): (0, J({"appid": "730"}))})).game("730")
+    assert off.stutter is False and off.tuned == ""
+
+
+def test_set_game_accepts_stutter():
+    run = fake({})
+    c = BassClient(run)
+    c.set_game("730", stutter=True)
+    assert ["bass", "game", "set", "730", "stutter=1"] in run.calls
+    with pytest.raises(ValueError):    # only tune writes it
+        c.set_game("730", tuned="2026-12-23")

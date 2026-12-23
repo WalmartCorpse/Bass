@@ -28,8 +28,10 @@
 # stamp comes from BENCH_START and the pid, and a .<stamp>.counted marker,
 # written before the count goes down, makes the count go down once at most.
 #
-# Settings snapshot: the profile keys in effect (BASS_GAME_KEYS without NAME,
-# after the game-start window's choices), GE_SCHED, GE_GPU_LOCK, GE_TEARING,
+# Settings snapshot: the profile keys in effect, after the game-start window's
+# choices: BASS_GAME_KEYS without those in _BENCH_SNAP_SKIP (NAME, STUTTER,
+# TUNED), so MANGOHUD counts and turning the overlay on starts a new group.
+# Then GE_SCHED, GE_GPU_LOCK, GE_TEARING,
 # kernel (uname -r), nvidia (/sys/module/nvidia/version, null without it) and
 # proton (the Proton tool's version name, or "native"). All values strings.
 #
@@ -46,6 +48,9 @@ declare -F bass_game_load >/dev/null || . "$BASS_LIB/game.sh" || return 1
 # The teardown hook (lib/game-run.sh), added once even if sourced again.
 declare -p BASS_TEARDOWN_HOOKS >/dev/null 2>&1 || BASS_TEARDOWN_HOOKS=()
 [[ " ${BASS_TEARDOWN_HOOKS[*]} " == *" _bench_teardown "* ]] || BASS_TEARDOWN_HOOKS+=(_bench_teardown)
+
+# profile keys that do not count as a change of settings
+_BENCH_SNAP_SKIP=(NAME STUTTER TUNED)
 
 # Paths as the game sees them (no BASS_ROOT); bass_path for our own use.
 _bench_home_data() { printf '%s/bass/bench/%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}" "$1"; }
@@ -134,7 +139,7 @@ bass_bench_snapshot() {
   fi
   { read -r nv <"$(bass_path /sys/module/nvidia/version)"; } 2>/dev/null
   for k in "${BASS_GAME_KEYS[@]}"; do
-    [[ "$k" == NAME ]] && continue
+    [[ " ${_BENCH_SNAP_SKIP[*]} " == *" $k "* ]] && continue
     a="G_$k"
     args+=(--arg "$k" "${!a-}")
   done

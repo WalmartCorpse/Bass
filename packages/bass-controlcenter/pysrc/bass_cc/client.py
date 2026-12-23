@@ -190,7 +190,8 @@ class CleanReport:
 STARTUP_APPS = ("steam", "vesktop", "easyeffects", "goxlr")
 
 GAME_KEYS = ("args", "ultrawide", "mangohud", "boost", "surround", "sound", "framegen", "framegen_mult", "dlss",
-             "fps_cap", "proton", "sched", "gpu_lock", "tearing", "ntsync", "priority", "proton_run")
+             "fps_cap", "proton", "sched", "gpu_lock", "tearing", "ntsync", "priority", "proton_run",
+             "stutter")
 
 
 @dataclass
@@ -222,6 +223,8 @@ class GameProfile:
     tearing: str = "auto"
     ntsync: bool = True
     priority: bool = True
+    stutter: bool = False     # watch for stutter causes (1.5)
+    tuned: str = ""           # date `bass tune` last finished (written by tune only)
     proton_run: str = ""      # the Proton tool Bass found working (written by Bass)
     proton_run_label: str = ""  # its name for the owner
     winclass: str = ""        # the game's window class (written by Bass)
@@ -519,7 +522,8 @@ class BassClient:
                            priority=str(d.get("priority", "1")) != "0", proton_run=str(d.get("proton_run") or ""),
                            winclass=str(d.get("winclass") or ""),
                            proton_run_label=str(d.get("proton_run_label") or ""), ntsync_last=str(d.get("ntsync_last") or ""),
-                           effective=dict(d.get("effective") or {}))
+                           effective=dict(d.get("effective") or {}),
+                           stutter=on("stutter"), tuned=str(d.get("tuned") or ""))
 
     def set_game(self, appid: str, **values) -> None:
         if not str(appid).isdigit():

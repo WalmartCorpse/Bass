@@ -191,6 +191,13 @@ notified() {
   [ "$(find "$DATA/570/runs" -name '*.json' | wc -l)" -eq 3 ]
 }
 
+@test "the bench settings snapshot leaves out STUTTER and TUNED" {
+  run lib 'bass_game_load 570; G_STUTTER=1 G_TUNED=2026-12-23; bass_game_resolve 570; bass_bench_snapshot /x/GE'
+  [ "$status" -eq 0 ]
+  [ "$(echo "$output" | jq 'has("STUTTER") or has("TUNED") or has("NAME")')" = false ]
+  [ "$(echo "$output" | jq -r .FPS_CAP)" = off ]
+}
+
 @test "no log (game quit before 80 s) -> nothing saved, count unchanged" {
   "$BASS" bench 570
   SteamAppId=570 run "$GAME" fakegame

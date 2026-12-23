@@ -38,6 +38,8 @@
 #   TEARING     auto | on | off   tearing rule     competitive list, else off)
 #   NTSYNC      0|1   Wine's NTSync for the game. Default 1
 #   PRIORITY    0|1   game priority while it runs. Default 1
+#   STUTTER     0|1   watch for stutter causes while the game runs. Default 0
+#   TUNED       empty | YYYY-MM-DD  when `bass tune` last finished this game
 # Bass writes two more keys itself, to ~/.local/state/bass/games/<appid>.auto
 # and never to the profile (a profile file would close the game-start window,
 # which opens only for a game without one): PROTON_RUN (the Proton tool that
@@ -52,7 +54,7 @@
 # otherwise. Nothing here touches game files or memory.
 
 BASS_GAME_KEYS=(NAME ARGS ULTRAWIDE MANGOHUD BOOST SURROUND SOUND FRAMEGEN FRAMEGEN_MULT DLSS FPS_CAP PROTON
-  SCHED GPU_LOCK TEARING NTSYNC PRIORITY)
+  SCHED GPU_LOCK TEARING NTSYNC PRIORITY STUTTER TUNED)
 BASS_GAME_AUTO_KEYS=(PROTON_RUN WINCLASS)
 
 _game_dir() { bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/bass/games"; }
@@ -124,6 +126,7 @@ bass_game_load() {
   G_NAME="" G_ARGS="" G_ULTRAWIDE=off G_MANGOHUD=0 G_BOOST=1 G_SURROUND=1 G_SOUND=auto
   G_FRAMEGEN=0 G_FRAMEGEN_MULT=2 G_DLSS=0 G_FPS_CAP=off G_PROTON=""
   G_SCHED=auto G_GPU_LOCK=auto G_TEARING=auto G_NTSYNC=1 G_PRIORITY=1
+  G_STUTTER=0 G_TUNED=""
   G_PROTON_RUN="" G_WINCLASS=""
   f="$(_game_profile_file "$1")"
   if [[ -n "$f" ]]; then
@@ -277,7 +280,8 @@ _game_check() {
     FPS_CAP) [[ "$2" =~ ^(off|auto)$ ]] || { [[ "$2" =~ ^[1-9][0-9]{1,3}$ ]] && (($2 >= 30 && $2 <= 1000)); } ;;
     PROTON | PROTON_RUN) [[ -z "$2" || "$2" =~ ^[A-Za-z0-9._\ +-]{1,64}$ ]] ;;
     SCHED | GPU_LOCK | TEARING) [[ "$2" =~ ^(auto|on|off)$ ]] ;;
-    NTSYNC | PRIORITY) [[ "$2" =~ ^[01]$ ]] ;;
+    NTSYNC | PRIORITY | STUTTER) [[ "$2" =~ ^[01]$ ]] ;;
+    TUNED) [[ "$2" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})?$ ]] ;;
     WINCLASS) [[ "$2" =~ ^[A-Za-z0-9._-]{1,128}$ ]] ;;
     *) return 1 ;;
   esac || { echo "bass game: bad value for $1: $2" >&2; return 1; }
@@ -673,7 +677,7 @@ bass_game_main() {
 Usage: bass game list [--json]
        bass game show <appid> [--json]
        bass game set <appid> key=value ...   (args ultrawide mangohud boost surround sound framegen framegen_mult dlss fps_cap proton
-                                           sched gpu_lock tearing ntsync priority proton_run winclass)
+                                           sched gpu_lock tearing ntsync priority stutter tuned proton_run winclass)
        bass game reset <appid>
        bass game add|remove <appid>          (the Steam launch option; Steam must be closed)
        bass game add --all                   (every installed game not yet through Bass; Steam must be closed)

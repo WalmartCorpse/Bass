@@ -176,6 +176,18 @@ SH
   echo "$output" | jq -e '.boost == "1"'
 }
 
+@test "1.5 keys: stutter defaults to 0, tuned to empty; bad values refused" {
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.stutter == "0" and .tuned == ""'
+  run "$BASS" game set 570 stutter=2
+  [ "$status" -eq 2 ]
+  run "$BASS" game set 570 tuned=yesterday
+  [ "$status" -eq 2 ]
+  "$BASS" game set 570 stutter=1 tuned=2026-12-23
+  run "$BASS" game show 570 --json
+  echo "$output" | jq -e '.stutter == "1" and .tuned == "2026-12-23"'
+}
+
 @test "a profile file is parsed, never run as code" {
   mkdir -p "$BASS_ROOT/home/tester/.config/bass/games"
   printf 'ARGS=$(touch %s/pwned)\nBOOST=0;touch %s/pwned2\nMANGOHUD=1\n' "$BASS_ROOT" "$BASS_ROOT" \
