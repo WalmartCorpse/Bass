@@ -348,7 +348,10 @@ SH
   } >"$d/game_2026.csv"
   run "$BASS" game report --json
   [ "$status" -eq 0 ]
-  [ "$output" = '{"frames": 1000, "avg_fps": 96.2, "low_1_fps": 20.0, "low_01_fps": 20.0, "spikes": 10, "worst_ms": 50.0}' ]
+  # the six numbers as before; the stutter report's keys beside them (no watcher saw this log)
+  echo "$output" | jq -e --arg log "$d/game_2026.csv" '{frames, avg_fps, low_1_fps, low_01_fps, spikes, worst_ms}
+    == {"frames": 1000, "avg_fps": 96.2, "low_1_fps": 20.0, "low_01_fps": 20.0, "spikes": 10, "worst_ms": 50.0}
+    and .watched == false and .causes == [] and .more == 0 and .log == $log'
   run "$FS" "$d/game_2026.csv"
   [ "$output" = '{"frames": 1000, "avg_fps": 96.2, "low_1_fps": 20.0, "low_01_fps": 20.0, "spikes": 10, "worst_ms": 50.0}' ]
   run "$BASS" game report
@@ -364,6 +367,37 @@ Stutters (frames over twice the usual time): 10   worst frame: 50.0 ms" ]
   # the game.sh heredoc is gone; the helper is installed
   ! grep -q "python3 - " "$BASS_REPO_DIR/packages/bass-cli/lib/game.sh" || false
   grep -qF 'libexec/bass-framestats" "$pkgdir/usr/lib/bass/bass-framestats"' "$BASS_REPO_DIR/packages/bass-cli/PKGBUILD"
+}
+
+@test "the saved run keeps the log's time, so causes still match after the move" {
+  local t0 start pid=4321 det saved
+  export TZ=UTC
+  t0=$(($(date +%s) - 300))
+  start=$((t0 - 5))
+  mkdir -p "$RUN" "$DATA/570/incoming"
+  printf '%s\n' APPID=570 "BENCH_START=$start" 'BENCH_SNAP={"SCHED":"off"}' >"$RUN/$pid"
+  "$BASS_REPO_DIR/tests/bats/stuttercsv.sh" 60 30:84 >"$DATA/570/incoming/dota2.csv"
+  touch -d "@$((t0 + 60))" "$DATA/570/incoming/dota2.csv"
+  # the watcher's notes of that play: the disk busy at the spike
+  det="$BASS_ROOT/home/tester/.local/state/bass/detective/570/$(date -d "@$start" +%Y%m%d-%H%M%S)-$pid"
+  mkdir -p "$det"
+  printf '%s\n' APPID=570 "PID=$pid" "START=$start" PROC_EVERY=2 >"$det/session"
+  python3 -I -c '
+import json, sys
+t0 = int(sys.argv[2])
+with open(sys.argv[1] + "/ring.0", "w") as f:
+    for i in range(-20, 61 * 4):
+        f.write(json.dumps({"t": t0 + i / 4, "cpu": 0, "io": 0.5 if i == 30 * 4 else 0, "mem": 0, "top": [],
+                            "fz": 0, "nv": 0, "vk": 0, "tm": []}) + "\n")
+' "$det" "$t0"
+  lib "_bench_teardown $pid"
+  rm -f "$RUN/$pid"
+  saved="$(ls "$DATA/570/runs/"*.csv)"
+  [ "$(stat -c %Y "$saved")" -eq $((t0 + 60)) ]
+  run "$BASS" game report 570 --json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e --arg log "$saved" --arg at "$(date -d "@$((t0 + 30))" +%T)" \
+    '.log == $log and .watched and .causes[0].time == $at and .causes[0].causes == ["disk busy"]'
 }
 
 @test "a broken bench never stops the game" {

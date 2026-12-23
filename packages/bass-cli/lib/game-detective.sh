@@ -13,8 +13,9 @@
 # touches the game.
 #
 # Storage: ~/.local/state/bass/detective/<appid>/<YYYYmmdd-HHMMSS>-<pid>/
-# holds `session` (APPID= PID= START=) and the ring segments ring.0 and ring.1
-# (bass-detective). The newest 10 sessions per game are kept. STUTTER=1 logs
+# holds `session` (APPID= PID= START= PROC_EVERY=) and the ring segments
+# ring.0 and ring.1 (bass-detective). PROC_EVERY is the scan period the
+# watcher uses; the stutter report (bass-framestats --causes) matches with it. The newest 10 sessions per game are kept. STUTTER=1 logs
 # go to ~/.local/share/bass/stutter/<appid>/ (the newest 10 per game kept).
 # Overhead knob: DETECTIVE_PROC_EVERY=1..4 in bass.conf (default 2: the
 # process scan every 2nd sample, the cache scan every 2 s).
@@ -31,9 +32,14 @@ bass_detective_path() {
   fi
 }
 
+# bass_detective_root: the folder of every game's detective sessions.
+bass_detective_root() {
+  bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/detective"
+}
+
 # bass_detective_dir <appid>: the game's detective sessions folder.
 bass_detective_dir() {
-  bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/detective/$1"
+  printf '%s/%s\n' "$(bass_detective_root)" "$1"
 }
 
 # _detective_id <appid>: the app id without leading zeros; 2 for anything but
@@ -44,8 +50,9 @@ _detective_id() {
 }
 
 # bass_detective_begin <pid> <appid>: keep the newest 9 sessions of the game,
-# make this run's session folder with its `session` file and record it as
-# DETECTIVE. 1 if that cannot be done.
+# make this run's session folder with its `session` file (with the scan
+# period the helper will use) and record it as DETECTIVE. 1 if that cannot be
+# done.
 bass_detective_begin() {
   local pid="$1" id d start s
   [[ "$pid" =~ ^[0-9]+$ ]] || return 2
@@ -56,7 +63,8 @@ bass_detective_begin() {
   start="$(date +%s)"
   s="$d/$(bass_run_stamp "$start" "$pid")" || return 1
   mkdir -p "$s" 2>/dev/null || return 1
-  printf '%s\n' "APPID=$id" "PID=$pid" "START=$start" 2>/dev/null >"$s/session" || return 1
+  printf '%s\n' "APPID=$id" "PID=$pid" "START=$start" "PROC_EVERY=$(_detective_proc_every)" 2>/dev/null \
+    >"$s/session" || return 1
   bass_run_record "$pid" "DETECTIVE=$s"
 }
 
@@ -74,17 +82,21 @@ _detective_proc_every() {
 # bass_helper_detective <pid>: the helper unit's body. Runs the watcher on the
 # recorded session folder with the game's shader cache folders: NVIDIA's own
 # cache, Steam's per-game NVIDIA cache in every library, and Bass's vkd3d
-# cache (bin/bass-game). 1 without a recorded session.
+# cache (bin/bass-game), and the session's PROC_EVERY (bass.conf's if the
+# session has none), so the report matches with the period really used. 1
+# without a recorded session.
 bass_helper_detective() {
-  local pid="$1" id dir lib
+  local pid="$1" id dir lib every
   local -a args=()
   id="$(bass_run_get "$pid" APPID)" && id="$(_detective_id "$id")" || return 1
   dir="$(bass_run_get "$pid" DETECTIVE)" && [[ -n "$dir" ]] || return 1
+  every="$(sed -n 's/^PROC_EVERY=//p' "$dir/session" 2>/dev/null | tail -n1)"
+  [[ "$every" =~ ^[1-4]$ ]] || every="$(_detective_proc_every)"
   args=(--pid "$pid" --out "$dir" --nv "$(bass_path "${XDG_CACHE_HOME:-$HOME/.cache}/nvidia")")
   while IFS= read -r lib; do
     [[ -n "$lib" ]] && args+=(--nv "$lib/shadercache/$id/nvidiav1")
   done < <(_game_libraries)
-  args+=(--vk "$(bass_path "$HOME/.cache/bass/vkd3d/$id")" --proc-every "$(_detective_proc_every)")
+  args+=(--vk "$(bass_path "$HOME/.cache/bass/vkd3d/$id")" --proc-every "$every")
   exec python3 -I "$(bass_detective_path)" "${args[@]}"
 }
 

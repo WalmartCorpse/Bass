@@ -198,7 +198,8 @@ _bench_save() {
     # save the newest full one, unless this run is saved already. Copied in
     # (csv, then json, which marks the run saved), removed from incoming/
     # below: a kill at any point leaves the log in incoming/ for the rerun,
-    # never a csv without its json.
+    # never a csv without its json. cp -p keeps the log's time: its start on
+    # the wall clock (for the stutter report) is the mtime - its last elapsed.
     if [[ ! -e "$d/runs/$stamp.json" ]]; then
       for f in "${logs[@]}"; do
         [[ "$f" == *_summary.csv ]] && continue
@@ -207,7 +208,7 @@ _bench_save() {
         mkdir -p "$d/runs" 2>/dev/null || return 1
         if ! { jq -c --arg date "$(date -d "@$start" +%F)" --argjson start "$start" --argjson settings "$snap" \
           '. + {date: $date, start: $start, settings: $settings}' <<<"$s" >"$d/runs/.$stamp.json.part" 2>/dev/null &&
-          cp -f -- "$f" "$d/runs/.$stamp.csv.part" 2>/dev/null &&
+          cp -fp -- "$f" "$d/runs/.$stamp.csv.part" 2>/dev/null &&
           mv -f "$d/runs/.$stamp.csv.part" "$d/runs/$stamp.csv" 2>/dev/null &&
           mv -f "$d/runs/.$stamp.json.part" "$d/runs/$stamp.json" 2>/dev/null; }; then
           rm -f "$d/runs/.$stamp.json.part" "$d/runs/.$stamp.csv.part"

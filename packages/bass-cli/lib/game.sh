@@ -634,18 +634,54 @@ bass_framestats_path() {
   fi
 }
 
-# _game_report [file]: frame-time summary of a MangoHud CSV log (newest by default).
+# _game_newest <dir>...: the newest MangoHud log in the folders (never its
+# _summary.csv, nor a hidden part-saved file).
+_game_newest() {
+  find "$@" -maxdepth 1 -type f -name '*.csv' ! -name '*_summary.csv' ! -name '.*' -printf '%T@ %p\n' 2>/dev/null |
+    sort -rn | head -n1 | cut -d' ' -f2-
+}
+
+# _game_report <json 0|1> [<appid>|<log.csv>]: frame-time summary of a
+# MangoHud CSV log, with the stutter causes when the detective watched that
+# play (bass-framestats --causes). An all-digit argument is an app id: its
+# newest log among its bench runs, tune runs and stutter logs. No argument:
+# the newest log in the MangoHud folder.
 _game_report() {
-  local json="$1" f="${2:-}"
-  if [[ -z "$f" ]]; then
-    f="$(find "$(_game_logdir)" -maxdepth 1 -name '*.csv' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n1 | cut -d' ' -f2-)"
+  local json="$1" a="${2:-}" f id det="" s c
+  local data="${XDG_DATA_HOME:-$HOME/.local/share}/bass"
+  # shellcheck source=packages/bass-cli/lib/game-detective.sh
+  declare -F bass_detective_root >/dev/null || . "$BASS_LIB/game-detective.sh" 2>/dev/null || true
+  declare -F bass_detective_root >/dev/null && det="$(bass_detective_root)"
+  if [[ "$a" =~ ^[0-9]+$ ]]; then
+    id="$a"
+    [[ "$id" =~ ^[0-9]{1,10}$ ]] && id="$((10#$id))"
+    f="$(_game_newest "$(bass_path "$data/bench/$id/runs")" "$(bass_path "$data/bench/$id/tune")" \
+      "$(bass_path "$data/stutter/$id")")"
+    [[ -n "$f" ]] || bass_die 3 'no log for this game yet: turn on "Find stutter causes" or press Measure, then play it'
+    [[ -n "$det" ]] && det="$det/$id"
+  elif [[ -z "$a" ]]; then
+    f="$(_game_newest "$(_game_logdir)")"
     [[ -n "$f" ]] || bass_die 3 "no MangoHud log yet: in a game with MangoHud on, press Shift_L+F2 to start and stop a log"
+  else
+    f="$a"
   fi
   [[ -f "$f" ]] || bass_die 2 "no such file: $f"
   if [[ "$json" == 1 ]]; then
-    python3 -I "$(bass_framestats_path)" "$f"
+    s="$(python3 -I "$(bass_framestats_path)" "$f")" || return $?
   else
-    python3 -I "$(bass_framestats_path)" --text "$f"
+    s="$(python3 -I "$(bass_framestats_path)" --text "$f")" || return $?
+  fi
+  # the causes are an extra: anything wrong there leaves the plain report
+  c=""
+  [[ -n "$det" ]] && c="$(python3 -I "$(bass_framestats_path)" --causes "$f" "$det" 2>/dev/null)"
+  jq -e '(.watched | type) == "boolean" and (.causes | type) == "array" and (.more | type) == "number"' \
+    <<<"$c" >/dev/null 2>&1 || c='{"watched":false,"causes":[],"more":0}'
+  if [[ "$json" == 1 ]]; then
+    jq -c --argjson c "$c" --arg log "$f" '. + $c + {log: $log}' <<<"$s"
+  else
+    printf '%s\n' "$s"
+    jq -r 'select(.watched) | if (.causes | length) == 0 then "Stutter causes: no stutters in this play."
+      else "Stutter causes:", (.causes[] | "  " + .text), (select(.more > 0) | "  (and \(.more) more spikes)") end' <<<"$c"
   fi
 }
 
@@ -684,7 +720,8 @@ Usage: bass game list [--json]
        bass game sound <appid>               (where its sound goes: surround|comp|stereo|none)
        bass game prompt [on|off]             (the game-start window for games without a profile)
        bass game proton <appid>              (apply the profile's Proton version; Steam must be closed)
-       bass game report [log.csv] [--json]   (stutter report from a MangoHud log)
+       bass game report [<appid>|log.csv] [--json]
+                                             (stutter report: a game's newest measured log, or a MangoHud log)
 USAGE
       return 2
       ;;

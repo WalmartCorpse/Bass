@@ -10,8 +10,12 @@ and saved runs are only data).
   bass-framestats --bench <log.csv>    the JSON plus "seconds" (the frame
                                        times added up), for bench
   bass-framestats --compare <runs dir> the bench comparison (bass bench show)
+  bass-framestats --causes <log.csv> <detective dir>
+                                       the stutter report's causes (below)
 
-A log with fewer than 10 frames: exit 3 with a message on stderr.
+A log that cannot be read ("the log could not be read (not a MangoHud log,
+or damaged)") or has fewer than 10 frames ("the log has too few frames to
+report"): exit 3 with that message on stderr. Usage errors: exit 2.
 
 Compare: every <stamp>.json in the folder is one saved run (the --bench
 numbers plus "date", "start" and "settings"). A group is the runs whose
@@ -21,12 +25,30 @@ its runs and spread_pct = (max - min) / mean * 100 of its 1% lows. Noise
 rule: a difference counts only if both groups have at least 3 runs and the
 1% low differs by more than the larger spread, with a floor of 1% (capped runs
 have none), and rounds to at least 1%.
+
+Causes: the detective dir is one game's session folder or the detective root
+(lib/game-detective.sh; its sessions hold `session` and ring.0/ring.1 of
+libexec/bass-detective). The log's start on the wall clock = its mtime - its
+last `elapsed` (ns since the log's start). A session watched the log when its
+samples cover the log's time span (within 1 s at each end). Spikes are frames
+over twice the median frame time; spikes less than 1 s apart are one event,
+shown at its worst frame. Each event takes the samples from 0.5 s before it:
+PSI (io, mem, cpu) up to 0.5 s after, the process notes (top, fz) and the
+cache growth (nv, vk) up to one scan period after (the session's PROC_EVERY
+seconds; 1 if it is not recorded), timers (tm) up to 1 s after (looked for
+once a second). The 10 worst events are listed in time order:
+  {"watched": bool, "causes": [{"time": "HH:MM:SS", "epoch": f, "ms": int,
+   "causes": [str...], "text": str}...], "more": <events not listed>}
+A log without a usable `elapsed` column, or one no session watched, gives
+watched false. Unreadable ring lines and sessions are skipped quietly.
 """
 import csv
 import json
+import math
 import os
 import statistics
 import sys
+import time
 
 
 def frametimes(path):
@@ -156,15 +178,239 @@ def compare(folder):
     return {"before": before, "after": after, "verdict": verdict, "text": text}
 
 
+# -- stutter causes (--causes) -------------------------------------------------
+
+IO_BUSY, MEM_FULL, CPU_BUSY, PROC_CORES = 0.20, 0.10, 0.25, 0.5
+BEFORE, PSI_AFTER, TIMER_AFTER, COVER = 0.5, 0.5, 1.0, 1.0
+EVENT_GAP, LISTED = 1.0, 10
+FOSSILIZE = "fossilize_repla"  # fossilize_replay, as the kernel's 15-char comm
+EPS = 1e-6
+
+
+def finite(v):
+    return number(v) and math.isfinite(v)
+
+
+def timed_frames(path):
+    """[(frametime ms, elapsed s)] of a log with a usable elapsed column, or
+    [] (no such column, nonsense in it). Reading errors propagate."""
+    out = []
+    with open(path, newline="", encoding="utf-8", errors="replace") as fh:
+        cols = None
+        for row in csv.reader(fh):
+            if cols is None:
+                names = [c.strip() for c in row]
+                if row and names[0] == "fps" and "frametime" in names:
+                    if "elapsed" not in names:
+                        return []
+                    cols = (names.index("frametime"), names.index("elapsed"))
+                continue
+            try:
+                ft, el = float(row[cols[0]]), float(row[cols[1]]) / 1e9
+            except (ValueError, IndexError):
+                continue
+            if ft > 0 and math.isfinite(ft) and math.isfinite(el):
+                out.append((ft, el))
+    # elapsed only grows, and the log has to span some time
+    if len(out) < 10 or out[-1][1] <= out[0][1] or any(b[1] < a[1] for a, b in zip(out, out[1:])):
+        return []
+    return out
+
+
+def spike_events(frames, start):
+    """[(epoch, ms)] of each event's worst frame, in time order."""
+    med = statistics.median(ft for ft, _ in frames)
+    events = []
+    last = None
+    for ft, el in frames:
+        if ft <= 2 * med:
+            continue
+        t = start + el
+        if last is not None and t - last < EVENT_GAP:
+            if ft > events[-1][1]:
+                events[-1] = (t, ft)
+        else:
+            events.append((t, ft))
+        last = t
+    return events
+
+
+def read_session(folder):
+    """(START or None, PROC_EVERY) from a session file; PROC_EVERY 1 when unknown."""
+    start, every = None, 1
+    try:
+        with open(os.path.join(folder, "session"), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                k, _, v = line.strip().partition("=")
+                if k == "START" and v.isdigit():
+                    start = int(v)
+                elif k == "PROC_EVERY" and v in ("1", "2", "3", "4"):
+                    every = int(v)
+    except OSError:
+        pass
+    return start, every
+
+
+def clean_sample(r):
+    """A ring line as {t, cpu, io, mem, top: [(name, cores, game)], fz, nv,
+    vk, tm: [unit]}, with anything malformed left out; None without a time."""
+    if not isinstance(r, dict) or not finite(r.get("t")):
+        return None
+    s = {"t": float(r["t"])}
+    for k in ("cpu", "io", "mem", "fz", "nv", "vk"):
+        s[k] = float(r[k]) if finite(r.get(k)) else 0.0
+    top = r.get("top") if isinstance(r.get("top"), list) else []
+    s["top"] = [(e[0], float(e[1]), e[2]) for e in top
+                if isinstance(e, list) and len(e) == 3 and isinstance(e[0], str) and finite(e[1])]
+    tm = r.get("tm") if isinstance(r.get("tm"), list) else []
+    s["tm"] = [u for u in tm if isinstance(u, str) and u]
+    return s
+
+
+def read_ring(folder):
+    samples = []
+    for seg in ("ring.0", "ring.1"):
+        try:
+            with open(os.path.join(folder, seg), encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    try:
+                        s = clean_sample(json.loads(line))
+                    except ValueError:
+                        continue
+                    if s:
+                        samples.append(s)
+        except OSError:
+            continue
+    samples.sort(key=lambda s: s["t"])
+    return samples
+
+
+def session_folders(d):
+    """The session folders in d: d itself, its subfolders (one game's
+    sessions) and theirs (the detective root)."""
+    found = []
+    todo = [(d, 0)]
+    while todo:
+        f, depth = todo.pop()
+        if os.path.isfile(os.path.join(f, "session")):
+            found.append(f)
+            continue
+        if depth < 2:
+            try:
+                with os.scandir(f) as it:
+                    todo.extend((e.path, depth + 1) for e in it if e.is_dir(follow_symlinks=False))
+            except OSError:
+                pass
+    return sorted(found, key=os.path.basename, reverse=True)  # newest stamp first
+
+
+def watching_session(d, start, end):
+    """(samples, PROC_EVERY) of the newest session whose samples cover
+    start..end, or None."""
+    for f in session_folders(d):
+        began, every = read_session(f)
+        if began is not None and began > start + COVER:
+            continue
+        try:  # the ring's last write is its last sample
+            last = max(os.stat(os.path.join(f, seg)).st_mtime for seg in ("ring.0", "ring.1")
+                       if os.path.isfile(os.path.join(f, seg)))
+        except (OSError, ValueError):
+            continue
+        if last < end - COVER:
+            continue
+        samples = read_ring(f)
+        if samples and samples[0]["t"] <= start + COVER and samples[-1]["t"] >= end - COVER:
+            return samples, every
+    return None
+
+
+def plural_cores(c):
+    n = max(1, int(c + 0.5))
+    return "1 core" if n == 1 else f"{n} cores"
+
+
+def spike_causes(t, samples, every):
+    """The causes named for a spike at epoch t, in the report's order."""
+    def near(after):
+        return [s for s in samples if t - BEFORE - EPS <= s["t"] <= t + after + EPS]
+
+    psi, proc, timers = near(PSI_AFTER), near(every), near(TIMER_AFTER)
+
+    def peak(rows, k):
+        return max((s[k] for s in rows), default=0.0)
+
+    out = []
+    if peak(psi, "io") >= IO_BUSY:
+        out.append("disk busy")
+    if peak(psi, "mem") >= MEM_FULL:
+        out.append("memory nearly full")
+    if peak(psi, "cpu") >= CPU_BUSY:
+        out.append("CPU busy")
+    fz = peak(proc, "fz")
+    if fz >= PROC_CORES:
+        out.append(f"`fossilize_replay` (Steam shader processing) using {plural_cores(fz)}")
+    others = {}
+    for s in proc:
+        for name, c, game in s["top"]:
+            if game != 1 and not name.startswith(FOSSILIZE):
+                others[name] = max(others.get(name, 0.0), c)
+    for name, c in sorted(others.items(), key=lambda kv: (-kv[1], kv[0])):
+        if c >= PROC_CORES:
+            out.append(f"{name} using {plural_cores(c)}")
+    if peak(proc, "nv") > 0:
+        out.append("the game building shaders (NVIDIA shader cache grew)")
+    if peak(proc, "vk") > 0:
+        out.append("the game building DX12 shaders (vkd3d cache grew)")
+    seen = []
+    for s in timers:
+        for u in s["tm"]:
+            u = u[:-8] if u.endswith(".service") else u
+            if u not in seen:
+                seen.append(u)
+    out += [f"timer {u} started" for u in seen]
+    return out or ["no outside cause found (likely inside the game)"]
+
+
+def causes(path, d):
+    none = {"watched": False, "causes": [], "more": 0}
+    try:
+        frames = timed_frames(path)
+        end = os.stat(path).st_mtime
+    except (OSError, csv.Error, UnicodeError):
+        print("bass game: the log could not be read (not a MangoHud log, or damaged)", file=sys.stderr)
+        sys.exit(3)
+    if not frames:
+        return none
+    start = end - frames[-1][1]
+    found = watching_session(d, start, end)
+    if not found:
+        return none
+    samples, every = found
+    events = spike_events(frames, start)
+    worst = sorted(sorted(events, key=lambda e: -e[1])[:LISTED])
+    listed = []
+    for t, ms in worst:
+        hms = time.strftime("%H:%M:%S", time.localtime(t))
+        ms_i = int(ms + 0.5)
+        named = spike_causes(t, samples, every)
+        listed.append({"time": hms, "epoch": round(t, 3), "ms": ms_i, "causes": named,
+                       "text": f"Spike at {hms} ({ms_i} ms): {', '.join(named)}"})
+    return {"watched": True, "causes": listed, "more": len(events) - len(listed)}
+
+
 def main(argv):
     if len(argv) == 2 and argv[0] == "--compare":
         print(json.dumps(compare(argv[1]), ensure_ascii=False))
+        return 0
+    if len(argv) == 3 and argv[0] == "--causes":
+        print(json.dumps(causes(argv[1], argv[2]), ensure_ascii=False))
         return 0
     mode = ""
     if len(argv) == 2 and argv[0] in ("--text", "--bench"):
         mode, argv = argv[0], argv[1:]
     if len(argv) != 1:
-        print("usage: bass-framestats [--text|--bench] <log.csv> | --compare <runs dir>", file=sys.stderr)
+        print("usage: bass-framestats [--text|--bench] <log.csv> | --compare <runs dir>"
+              " | --causes <log.csv> <detective dir>", file=sys.stderr)
         return 2
     r, ft = stats(argv[0])
     if mode == "--text":
