@@ -75,8 +75,17 @@ _bench_tune_statefile() { bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/
 _bench_tune_lockfile() {
   local f
   f="$(_bench_tune_statefile "$1")"
-  printf '%s/.%s.lock
-' "${f%/*}" "$1"
+  printf '%s/.%s.lock\n' "${f%/*}" "$1"
+}
+
+# _bench_tune_id <appid>: print the running tune's ID (state key ID; empty
+# when none). A tune run is saved only for the tune it was started under.
+_bench_tune_id() {
+  local line
+  { while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == ID=* ]] && printf '%s\n' "${line#ID=}" && return 0
+  done <"$(_bench_tune_statefile "$1")"; } 2>/dev/null
+  return 0
 }
 
 # _bench_tune_lock <appid>: take the game's tune lock on fd _BENCH_TUNE_FD
@@ -250,14 +259,20 @@ _bench_others_logging() {
   return 1
 }
 
-# _bench_save <pid> <appid> <start> <snap> <data dir> [<tune step>]: under
-# the lock. Save the newest full log of this run (if the run is not saved
-# yet) to runs/, or with a tune step to tune/ (with "tune_step"), delete the
-# rest; a bench run (not a tune run) counts down once.
+# _bench_save <pid> <appid> <start> <snap> <data dir> [<tune step> <tune
+# id>]: under the lock. Save the newest full log of this run (if the run is
+# not saved yet) to runs/, or with a tune step to tune/ (with "tune_step";
+# only while the tune it was started under, <tune id>, still runs), delete
+# the rest; a bench run (not a tune run) counts down once.
 _bench_save() {
-  local pid="$1" id="$2" start="$3" snap="$4" d="$5" step="${6:-}" sub=runs stamp f s left name fs
+  local pid="$1" id="$2" start="$3" snap="$4" d="$5" step="${6:-}" tid="${7:-}" sub=runs stamp f s left name fs
+  local keep=1
   local -a logs=()
-  [[ -z "$step" ]] || sub=tune
+  if [[ -n "$step" ]]; then
+    sub=tune
+    # a run of a cancelled or older tune never counts in this one
+    [[ -e "$(_bench_tune_statefile "$id")" && "$(_bench_tune_id "$id")" == "$tid" ]] || keep=0
+  fi
   stamp="$(bass_run_stamp "$start" "$pid")" || return 1
   fs="$(bass_framestats_path)"
   if [[ -d "$d/incoming" ]]; then
@@ -269,7 +284,7 @@ _bench_save() {
     # below: a kill at any point leaves the log in incoming/ for the rerun,
     # never a csv without its json. cp -p keeps the log's time: its start on
     # the wall clock (for the stutter report) is the mtime - its last elapsed.
-    if [[ ! -e "$d/$sub/$stamp.json" ]]; then
+    if ((keep)) && [[ ! -e "$d/$sub/$stamp.json" ]]; then
       for f in "${logs[@]}"; do
         [[ "$f" == *_summary.csv ]] && continue
         s="$(python3 -I "$fs" --bench "$f" 2>/dev/null)" || continue
@@ -317,7 +332,7 @@ _bench_save() {
 # down, notifies (a tune run: saved only). Does nothing for a game that was
 # not benched.
 _bench_teardown() {
-  local pid="$1" id start snap d fd rc step
+  local pid="$1" id start snap d fd rc step tid=""
   id="$(bass_run_get "$pid" APPID)" || return 0
   id="$(_bench_id "$id")" || return 0
   start="$(bass_run_get "$pid" BENCH_START)" || return 0
@@ -326,11 +341,12 @@ _bench_teardown() {
   jq -e 'type == "object"' <<<"$snap" >/dev/null 2>&1 || snap='{}'
   step="$(bass_run_get "$pid" TUNE_STEP)" || step=""
   [[ "$step" =~ ^[a-z][a-z0-9_]{0,15}$ ]] || step=""
+  [[ -z "$step" ]] || tid="$(bass_run_get "$pid" TUNE_ID)" || tid=""
   d="$(_bench_data "$id")"
   [[ -d "$d" ]] || return 0
   { exec {fd}>>"$d/.lock"; } 2>/dev/null || return 1
   flock -w 30 "$fd" 2>/dev/null || { exec {fd}>&-; return 1; }
-  _bench_save "$pid" "$id" "$start" "$snap" "$d" "$step"
+  _bench_save "$pid" "$id" "$start" "$snap" "$d" "$step" "$tid"
   rc=$?
   exec {fd}>&-
   return "$rc"
@@ -408,7 +424,7 @@ _bench_show() {
 _bench_clear() {
   local id d fd=""
   id="$(_bench_id "${1:-}")" || bass_die 2 "usage: bass bench clear <appid>"
-  _bench_tune_lock "$id" || bass_die 1 "a game is saving a run right now; try again in a moment"
+  _bench_tune_lock "$id" || bass_die 1 "Find best settings is busy right now; try again in a moment"
   _bench_tune_refuse "$id"
   d="$(_bench_data "$id")"
   if [[ ! -e "$(_bench_wantfile "$id")" && ! -e "$d" ]]; then

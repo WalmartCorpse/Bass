@@ -539,7 +539,6 @@ notified() {
 }
 
 @test "Boost already on (by hand or another game): the whole tune step waits, base included" {
-  local msg="Find best settings is waiting: Boost was already on, so Bass couldn't test fairly. Turn Boost off before you start the game."
   "$BASS" tune 292030 >/dev/null
   cp "$STATE/292030" "$BASS_ROOT/before"
   mkdir -p "$BASS_ROOT/run/bass"
@@ -630,7 +629,7 @@ notified() {
   # a base run saved after base was judged (a copy that started before)
   mkdir -p "$RUN" "$BASS_ROOT/home/tester/.local/share/bass/bench/292030/incoming"
   start=$(($(date +%s) - 200))
-  printf '%s\n' APPID=292030 "BENCH_START=$start" 'BENCH_SNAP={}' TUNE_STEP=base >"$RUN/5151"
+  printf '%s\n' APPID=292030 "BENCH_START=$start" 'BENCH_SNAP={}' TUNE_STEP=base "TUNE_ID=$(st ID)" >"$RUN/5151"
   "$BASS_REPO_DIR/tests/bats/benchcsv.sh" 9 >"$BASS_ROOT/home/tester/.local/share/bass/bench/292030/incoming/x.csv"
   run lib '_bench_teardown 5151; _tune_teardown 5151'
   [ -f "$TUNE/$(lib "bass_run_stamp $start 5151").json" ]
@@ -670,4 +669,89 @@ notified() {
   [ "$status" -eq 0 ]
   [ ! -e "$TUNE/old.json" ]
   [ ! -e "$TUNE/late.json" ]
+}
+
+@test "a tune step that cannot be recorded is not measured at all (never a Measure)" {
+  local lib="$BASS_ROOT/lib" f
+  mkdir -p "$lib"
+  for f in "$BASS_REPO_DIR"/packages/bass-cli/lib/*.sh; do ln -s "$f" "$lib/"; done
+  ln -s "$BASS_REPO_DIR/packages/bass-cli/libexec" "$BASS_ROOT/libexec"
+  # game-run.sh whose record refuses the TUNE_STEP write only
+  rm "$lib/game-run.sh"
+  {
+    cat "$BASS_REPO_DIR/packages/bass-cli/lib/game-run.sh"
+    echo 'eval "_real_$(declare -f bass_run_record)"'
+    echo 'bass_run_record() { [[ "${2:-}" == TUNE_STEP=* ]] && return 1; _real_bass_run_record "$@"; }'
+  } >"$lib/game-run.sh"
+  "$BASS" tune 292030 >/dev/null
+  step ntsync
+  BASS_LIB="$lib" FAKEGAME_LOG=9 SteamAppId=292030 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  [[ "$output" == *"bass-game: could not record the tune step; starting without it"* ]]
+  ! grep -q 'BENCH_START\|TUNE_STEP' "$BASS_ROOT/game-record" || false
+  # nothing saved anywhere, no Measure notification, the step unchanged
+  [ -z "$(find "$BASS_ROOT/home/tester/.local/share/bass/bench/292030" -name '*.json' 2>/dev/null)" ]
+  ! grep -q 'Measured' "$BASS_TEST_LOG" || false
+  [ "$(st STEP)" = ntsync ]
+}
+
+@test "a play that cannot be measured gets no variant" {
+  "$BASS" tune 292030 >/dev/null
+  step ntsync
+  # the bench folder cannot be made
+  mkdir -p "$BASS_ROOT/home/tester/.local/share/bass"
+  rm -rf "$BASS_ROOT/home/tester/.local/share/bass/bench"
+  : >"$BASS_ROOT/home/tester/.local/share/bass/bench"
+  run play 9
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  [[ "$output" == *"bass-game: could not prepare the bench; starting without it"* ]]
+  ! grep -q 'PROTON_NO_NTSYNC\|MANGOHUD_CONFIG' "$BASS_ROOT/game-env" || false
+  ! grep -q TUNE_STEP "$BASS_ROOT/game-record" || false
+}
+
+@test "a run started under a cancelled tune never counts in a new one" {
+  local d="$BASS_ROOT/home/tester/.local/share/bass/bench/292030" start
+  "$BASS" tune 292030 >/dev/null
+  old="$(st ID)"
+  [ -n "$old" ]
+  # a copy started under the first tune is still playing ...
+  mkdir -p "$RUN" "$d/incoming"
+  start=$(($(date +%s) - 200))
+  printf '%s\n' APPID=292030 TUNE_STEP=base "TUNE_ID=$old" "BENCH_START=$start" 'BENCH_SNAP={}' >"$RUN/6161"
+  "$BASS_REPO_DIR/tests/bats/benchcsv.sh" 9 >"$d/incoming/x.csv"
+  # ... while the owner cancels and starts again
+  "$BASS" tune cancel 292030 >/dev/null
+  "$BASS" tune 292030 >/dev/null
+  [ "$(st ID)" != "$old" ]
+  cp "$STATE/292030" "$BASS_ROOT/before"
+  run lib 'bass_game_teardown 6161'
+  [ -z "$(find "$TUNE" -name '*.json' 2>/dev/null)" ]
+  [ -z "$(ls -A "$d/incoming")" ]
+  cmp "$STATE/292030" "$BASS_ROOT/before"
+  # a run of the tune that runs now counts
+  printf '%s\n' APPID=292030 TUNE_STEP=base "TUNE_ID=$(st ID)" "BENCH_START=$start" 'BENCH_SNAP={}' >"$RUN/6162"
+  "$BASS_REPO_DIR/tests/bats/benchcsv.sh" 9 >"$d/incoming/y.csv"
+  run lib 'bass_game_teardown 6162'
+  [ "$(find "$TUNE" -name '*.json' | wc -l)" -eq 1 ]
+}
+
+@test "a judged step resets the Boost skips (unchanged and need_runs write the state)" {
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do trun base 100; done
+  trun sched 90
+  trun sched 90
+  echo SKIP_BOOST=2 >>"$STATE/292030"
+  trun sched 90
+  [ "$(st RESULT_sched)" = unchanged ]
+  [ "$(st SKIP_BOOST)" = 0 ]
+  # judged without a baseline (need_runs): unchanged, reset too
+  rm -f "$TUNE"/*.json
+  trun gpu_lock 120
+  trun gpu_lock 120
+  sed -i 's/^SKIP_BOOST=.*/SKIP_BOOST=2/' "$STATE/292030"
+  trun gpu_lock 120
+  [ "$(st RESULT_gpu_lock)" = unchanged ]
+  [ "$(st SKIP_BOOST)" = 0 ]
 }

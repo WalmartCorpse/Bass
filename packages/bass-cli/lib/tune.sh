@@ -35,7 +35,8 @@
 # State: ~/.local/state/bass/tune/<appid> (bench.sh _bench_tune_statefile),
 # KEY=value lines, written atomically under flock on .<appid>.lock beside it:
 # STARTED ORIG_SCHED ORIG_GPU_LOCK ORIG_NTSYNC ORIG_FPS_CAP STEPS VAL_<label>
-# STEP BASE CAP_BASE SKIP_BOOST (plays in a row skipped because Boost was
+# ID (this tune's own id: a run is saved and judged only for the tune it
+# was started under, TUNE_ID in the run record) STEP BASE CAP_BASE SKIP_BOOST (plays in a row skipped because Boost was
 # already on) CAND_<cap label> (a cap winner: "<1% low %> <average %>
 # <pct> <by>") RESULT_<label> ("kept <pct> low_1|avg" or "unchanged").
 # Finished: <appid>.done (DATE= TEXT=) stays for `status`; the state goes.
@@ -103,7 +104,7 @@ _tune_write() {
   local f k l
   local -a keys=(STARTED ORIG_SCHED ORIG_GPU_LOCK ORIG_NTSYNC ORIG_FPS_CAP STEPS)
   for l in ${_TUNE[STEPS]:-}; do keys+=("VAL_$l"); done
-  keys+=(STEP BASE CAP_BASE SKIP_BOOST)
+  keys+=(ID STEP BASE CAP_BASE SKIP_BOOST)
   for l in ${_TUNE[STEPS]:-}; do keys+=("CAND_$l"); done
   for l in ${_TUNE[STEPS]:-}; do keys+=("RESULT_$l"); done
   f="$(_bench_tune_statefile "$1")"
@@ -212,7 +213,7 @@ _tune_start() {
   bass_game_load "$id"
   bass_game_resolve "$id"
   _TUNE=([STARTED]="$(date +%F)" [ORIG_SCHED]="$G_SCHED" [ORIG_GPU_LOCK]="$G_GPU_LOCK"
-    [ORIG_NTSYNC]="$G_NTSYNC" [ORIG_FPS_CAP]="$G_FPS_CAP" [STEP]=base [BASE]=base)
+    [ORIG_NTSYNC]="$G_NTSYNC" [ORIG_FPS_CAP]="$G_FPS_CAP" [ID]="$(date +%s)-$$-$RANDOM" [STEP]=base [BASE]=base)
   if [[ "$G_BOOST" == 1 ]]; then
     steps+=(sched gpu_lock)
     if [[ "$GE_SCHED" == 1 ]]; then _TUNE[VAL_sched]=off; else _TUNE[VAL_sched]=on; fi
@@ -425,8 +426,8 @@ _tune_advance() {
   return "$rc"
 }
 
-# bass_tune_step <appid> <bass-game pid>: print the step this launch tests
-# and return 0 only when a tune runs for the game, no Measure is pending and
+# bass_tune_step <appid> <bass-game pid>: print "<step> <tune id>" (the step
+# this launch tests, the tune's ID for TUNE_ID) and return 0 only when a tune runs for the game, no Measure is pending and
 # no other running copy of the game is measuring. While Boost is already on
 # before this launch (by hand, or another game's) no step runs at all, so
 # every counted run shares one Boost state; such a skip is counted
@@ -450,7 +451,7 @@ bass_tune_step() {
   case "$step" in
     sched | gpu_lock) (bass_game_load "$id" && [[ "$G_BOOST" == 1 ]]) || return 1 ;;
   esac
-  printf '%s\n' "$step"
+  printf '%s %s\n' "$step" "${_TUNE[ID]:-}"
 }
 
 # _tune_skip_boost <appid>: count a play skipped because Boost was already
@@ -487,8 +488,9 @@ bass_tune_apply() {
   printf -v "G_$key" '%s' "$val"
 }
 
-# _tune_teardown <pid>: the teardown hook. When this run was a tune step and
-# bench's hook saved it (tune/<stamp>.json with that tune_step), judge
+# _tune_teardown <pid>: the teardown hook. When this run was a step of the
+# tune still running (TUNE_ID = its ID) and bench's hook saved it
+# (tune/<stamp>.json with that tune_step), judge
 # through _tune_advance (not holding the tune lock: it takes it). Otherwise
 # nothing: a short session counts for nothing. Idempotent: _tune_advance acts
 # only while the run's step is still the one in progress.
@@ -502,6 +504,7 @@ _tune_teardown() {
   stamp="$(bass_run_stamp "$start" "$pid")" || return 0
   f="$(_bench_data "$id")/tune/$stamp.json"
   [[ -f "$f" ]] && jq -e --arg s "$step" '.tune_step == $s' "$f" >/dev/null 2>&1 || return 0
+  [[ "$(bass_run_get "$pid" TUNE_ID)" == "$(_bench_tune_id "$id")" ]] || return 0
   _tune_advance "$id" "$step"
 }
 

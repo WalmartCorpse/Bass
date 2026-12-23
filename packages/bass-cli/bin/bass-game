@@ -168,13 +168,34 @@ while IFS= read -r line; do
   [[ "$k" == FRAMEGEN && "$v" == 1 && "$G_FRAMEGEN" != 1 ]] && continue
   printf -v "G_$k" '%s' "$v"
 done <<<"$gs_lines"
+# bench_prepare <appid>: the MangoHud log options (bopts) of a measured play
+# and the built-in benchmark's arguments (bargs; lib/bench.sh
+# bass_bench_builtin: its own log window too). 1 if the log folder cannot be
+# made.
+bopts="" bargs=()
+bench_prepare() {
+  local bi
+  local -a bwin=()
+  bargs=()
+  if bi="$(bass_bench_builtin "$1" 2>/dev/null)"; then
+    read -r -a bargs <<<"$bi"
+    bwin=("${bargs[@]:0:2}")
+    bargs=("${bargs[@]:2}")
+  fi
+  bopts="$(bass_bench_mangohud_opts "$1" "${bwin[@]}")" && [[ -n "$bopts" ]]
+}
 # Tune (lib/tune.sh): a tune step sets its one setting (SCHED, GPU_LOCK,
 # NTSYNC or FPS_CAP) here, in memory, after the window's choices: the profile
-# is never written for it. Never frame generation, DLSS or TEARING.
-tune_step=""
+# is never written for it. Never frame generation, DLSS or TEARING. The
+# measuring is prepared first: a play that cannot be measured gets no variant.
+tune_step="" tune_id=""
 if [[ -n "$appid" ]] && ((10#$appid > 0)) && declare -F bass_tune_step >/dev/null &&
   tune_step="$(bass_tune_step "$appid" "$$" 2>/dev/null)"; then
-  if ! bass_tune_apply "$appid" "$tune_step" 2>/dev/null; then
+  read -r tune_step tune_id <<<"$tune_step"
+  if ! bench_prepare "$appid"; then
+    echo "bass-game: could not prepare the bench; starting without it" >&2
+    tune_step=""
+  elif ! bass_tune_apply "$appid" "$tune_step" 2>/dev/null; then
     echo "bass-game: could not apply the setting Bass is testing; starting without it" >&2
     tune_step=""
   fi
@@ -362,21 +383,19 @@ mh_add() {
 # gets its benchmark's arguments after the game's own and the table's log
 # window.
 bench=0
-if [[ -n "$appid" ]] && ((10#$appid > 0)) && declare -F bass_bench_pending >/dev/null &&
-  { [[ -n "$tune_step" ]] || bass_bench_pending "$appid"; }; then
-  bwin=() bargs=()
-  if bi="$(bass_bench_builtin "$appid" 2>/dev/null)"; then
-    read -r -a bargs <<<"$bi"
-    bwin=("${bargs[@]:0:2}")
-    bargs=("${bargs[@]:2}")
-  fi
-  if bopts="$(bass_bench_mangohud_opts "$appid" "${bwin[@]}")" && [[ -n "$bopts" ]]; then
+if [[ -n "$tune_step" ]]; then
+  # prepared above, with the tune step
+  mh_add "$bopts"
+  cmd+=("${bargs[@]}")
+  bench=1
+elif [[ -n "$appid" ]] && ((10#$appid > 0)) && declare -F bass_bench_pending >/dev/null &&
+  bass_bench_pending "$appid"; then
+  if bench_prepare "$appid"; then
     mh_add "$bopts"
     cmd+=("${bargs[@]}")
     bench=1
   else
     echo "bass-game: could not prepare the bench; starting without it" >&2
-    tune_step=""
   fi
 fi
 # Stutter detective (lib/game-detective.sh): watch = a measured session, a
@@ -423,12 +442,17 @@ bass_sound_play bass-game-start
 if ! bass_run_record "$$" "APPID=${appid:-0}"; then
   echo "bass-game: could not write the game's run record; starting without it" >&2
 fi
-# Bench: this run's start time and settings, for the teardown that saves it;
-# a tune step's label (TUNE_STEP: the run is saved to tune/ and judged).
+# Tune: the step and its tune (TUNE_STEP, TUNE_ID: the run is saved to tune/
+# and judged), written before BENCH_START, so a tune play never looks like a
+# Measure. If they cannot be written, the play is not measured at all.
+if ((bench)) && [[ -n "$tune_step" ]] &&
+  ! bass_run_record "$$" "TUNE_STEP=$tune_step" "TUNE_ID=$tune_id"; then
+  echo "bass-game: could not record the tune step; starting without it" >&2
+  bench=0
+fi
+# Bench: this run's start time and settings, for the teardown that saves it.
 if ((bench)) && ! bass_bench_begin "$$" "$appid" "$pf_tool"; then
   echo "bass-game: could not record the bench run; starting without it" >&2
-elif ((bench)) && [[ -n "$tune_step" ]] && ! bass_run_record "$$" "TUNE_STEP=$tune_step"; then
-  echo "bass-game: could not record the tune step; starting without it" >&2
 fi
 # Stutter detective: this run's session folder (DETECTIVE in the record).
 if ((watch)) && ! bass_detective_begin "$$" "$appid"; then
