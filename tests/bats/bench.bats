@@ -522,3 +522,63 @@ with open(sys.argv[1] + "/ring.0", "w") as f:
   [ "$(find "$DATA/570/runs" -name '*.json' | wc -l)" -eq 1 ]
   [ "$(cat "$WANT/570.want")" = 2 ]
 }
+
+# list <line>...: the built-in benchmarks table under BASS_ROOT
+list() {
+  mkdir -p "$BASS_ROOT/usr/share/bass/games"
+  printf '%s\n' '# test table' "$@" >"$BASS_ROOT/usr/share/bass/games/benchmarks.list"
+}
+
+@test "a listed game runs its built-in benchmark: arguments and the list's log window; unlisted games play 60 s" {
+  printf '"AppState"\n{\n\t"appid"\t\t"292030"\n\t"name"\t\t"The Witcher 3"\n}\n' >"$STEAM/steamapps/appmanifest_292030.acf"
+  list '292030 5 90 -benchmark -quit  # Test game: https://example.org/bench' \
+    '440 5 30 -short  # too short: never used' \
+    'x 1 90 -bad  # not an app id'
+  run lib 'bass_bench_builtin 292030'
+  [ "$status" -eq 0 ]
+  [ "$output" = "5 90 -benchmark -quit" ]
+  run lib 'bass_bench_builtin 440'
+  [ "$status" -eq 1 ]
+  run lib 'bass_bench_builtin 570'
+  [ "$status" -eq 1 ]
+  run lib 'bass_bench_mangohud_opts 292030 5 90'
+  [ "$output" = "autostart_log=5,log_duration=90,output_folder=/home/tester/.local/share/bass/bench/292030/incoming" ]
+  run "$BASS" bench 292030
+  [ "$status" -eq 0 ]
+  [ "$output" = "Bench ready: play The Witcher 3 3 times, the same map or route each time. Bass measures 90 s of each, starting 5 s in. This game runs its own benchmark: just start it each time." ]
+  SteamAppId=292030 run "$GAME" fakegame -x
+  [ "$status" -eq 0 ]
+  assert_called "mangohud fakegame -x -benchmark -quit"
+  grep -qx "MANGOHUD_CONFIG=no_display,autostart_log=5,log_duration=90,output_folder=/home/tester/.local/share/bass/bench/292030/incoming" "$BASS_ROOT/game-env"
+  # a listed game that is not measured plays as always
+  "$BASS" bench clear 292030 >/dev/null
+  : >"$BASS_TEST_LOG"
+  SteamAppId=292030 run "$GAME" fakegame -x
+  assert_called "fakegame -x"
+  # unlisted: 60 s from 20 s in, no arguments added
+  run "$BASS" bench 570
+  [[ "$output" != *"own benchmark"* ]]
+  : >"$BASS_TEST_LOG"
+  SteamAppId=570 run "$GAME" fakegame -x
+  assert_called "mangohud fakegame -x"
+  grep -qx "MANGOHUD_CONFIG=no_display,autostart_log=20,log_duration=60,output_folder=/home/tester/.local/share/bass/bench/570/incoming" "$BASS_ROOT/game-env"
+  # no table at all: the same
+  rm -f "$BASS_ROOT/usr/share/bass/games/benchmarks.list"
+  run lib 'bass_bench_builtin 292030'
+  [ "$status" -eq 1 ]
+}
+
+@test "benchmarks.list ships in bass-settings; every entry has a source URL and at least 60 s" {
+  local f="$BASS_REPO_DIR/packages/bass-settings/games/benchmarks.list" line n=0
+  [ -f "$f" ]
+  grep -qx 'games/benchmarks.list /usr/share/bass/games/benchmarks.list 644' "$BASS_REPO_DIR/packages/bass-settings/files.manifest"
+  # a table with no entries (only its header) is allowed: only confirmed
+  # benchmarks go in, and the fixture-list test above covers the behaviour
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    [[ "$line" =~ ^[0-9]+\ [0-9]+\ ([0-9]+)\ [^#]+\ \ #\ [^:]+:\ https?://[^[:space:]]+$ ]]
+    ((BASH_REMATCH[1] >= 60))
+    n=$((n + 1))
+  done <"$f"
+  echo "entries: $n"
+}

@@ -6,7 +6,8 @@
 # Run record: $XDG_RUNTIME_DIR/bass/game-run/<pid>, one per running game,
 # named after its bass-game process. KEY=value lines, appended while the game
 # starts; for a key written twice the last line counts. Keys: APPID,
-# TEAR_GROUP, BENCH_START, BENCH_SNAP (lib/bench.sh), DETECTIVE (the stutter
+# TEAR_GROUP, BENCH_START, BENCH_SNAP (lib/bench.sh), TUNE_STEP (the tune step
+# this play tests, lib/tune.sh), DETECTIVE (the stutter
 # detective's session folder, lib/game-detective.sh), HELPERS (space-separated
 # helper names), SCOPE.
 # It lives in the session's runtime dir, so logout or reboot clears it.

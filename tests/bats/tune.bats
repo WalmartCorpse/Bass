@@ -23,8 +23,58 @@ setup() {
   printf '"AppState"\n{\n\t"appid"\t\t"570"\n\t"name"\t\t"Dota 2"\n}\n' >"$STEAM/steamapps/appmanifest_570.acf"
   install -Dm644 "$BASS_REPO_DIR/packages/bass-settings/games/competitive.list" "$BASS_ROOT/usr/share/bass/games/competitive.list"
   NRUN=0
+  unset SteamAppId SteamGameId MANGOHUD_CONFIG STEAM_COMPAT_TOOL_PATHS PROTON_NO_NTSYNC
+  GAME="$BASS_REPO_DIR/packages/bass-cli/bin/bass-game"
+  RUN="$BASS_ROOT/run/user/1000/bass/game-run"
+  # a fake game (as in bench.bats): logs its arguments and environment; with
+  # FAKEGAME_LOG=<ms of the slow frames> it writes a 60 s MangoHud log where
+  # MANGOHUD_CONFIG's output_folder says, and copies its run record
+  mkdir -p "$BASS_ROOT/bin"
+  cat >"$BASS_ROOT/bin/fakegame" <<SH
+#!/usr/bin/env bash
+printf 'fakegame %s\n' "\$*" >>"$BASS_TEST_LOG"
+env | grep -E '^(MANGOHUD_CONFIG|PROTON_NO_NTSYNC|DISABLE_LSFGVK|LSFGVK_|DXVK_NVAPI)' | sort >"$BASS_ROOT/game-env"
+cat "$RUN/\$PPID" >"$BASS_ROOT/game-record" 2>/dev/null
+if [ -n "\${FAKEGAME_LOG:-}" ]; then
+  out="\$(printf '%s\n' "\$MANGOHUD_CONFIG" | tr ',' '\n' | sed -n 's/^output_folder=//p')"
+  mkdir -p "$BASS_ROOT\$out"
+  "$BASS_REPO_DIR/tests/bats/benchcsv.sh" "\$FAKEGAME_LOG" "\${FAKEGAME_FRAMES:-11800}" >"$BASS_ROOT\$out/fakegame_\$\$.csv"
+fi
+exit 0
+SH
+  chmod +x "$BASS_ROOT/bin/fakegame"
+  export PATH="$BASS_ROOT/bin:$PATH"
+  SLEEPER=""
 }
-teardown() { teardown_bass_env; }
+teardown() {
+  [ -z "$SLEEPER" ] || kill "$SLEEPER" 2>/dev/null || true
+  teardown_bass_env
+}
+
+# play [<slow ms>]: one play of The Witcher 3 through bass-game; with a slow
+# frame time it leaves a full 60 s log (1% low = 1000 / ms)
+play() {
+  : >"$BASS_ROOT/game-record"
+  if [ -n "${1:-}" ]; then
+    FAKEGAME_LOG="$1" SteamAppId=292030 "$GAME" fakegame -x
+  else
+    SteamAppId=292030 "$GAME" fakegame -x
+  fi
+}
+
+# step <label>: move the running tune's step (as earlier steps would)
+step() { sed -i "s/^STEP=.*/STEP=$1/" "$STATE/292030"; }
+
+# hold <lock file> <then>: hold a flock on the file in the background for a
+# second, run the shell code <then> (while still holding it), let go. Waits
+# until the lock is held.
+hold() {
+  mkdir -p "${1%/*}"
+  rm -f "$BASS_ROOT/held"
+  flock "$1" bash -c 'touch "$1/held"; sleep 1; eval "$2"' _ "$BASS_ROOT" "$2" &
+  HOLDER=$!
+  for _ in $(seq 50); do [ -e "$BASS_ROOT/held" ] && break; sleep 0.05; done
+}
 
 # lib: source the libraries, then run the given bash code
 lib() {
@@ -396,4 +446,183 @@ notified() {
   grep -qF 'tune "cancel status"' "$c"
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/tune.sh" "$BASS_REPO_DIR/packages/bass-cli/lib/bench.sh"
+}
+
+# --- Task 7: tune sessions through bass-game ---
+
+@test "a tune session applies the step's setting for that launch only" {
+  "$BASS" tune 292030 >/dev/null
+  step ntsync
+  run play
+  [ "$status" -eq 0 ]
+  grep -qx 'PROTON_NO_NTSYNC=1' "$BASS_ROOT/game-env"
+  grep -qx 'TUNE_STEP=ntsync' "$BASS_ROOT/game-record"
+  # the profile was never written
+  [ ! -e "$PROFILE" ]
+  # base: the settings as they are
+  step base
+  run play
+  ! grep -q PROTON_NO_NTSYNC "$BASS_ROOT/game-env" || false
+  grep -qx 'TUNE_STEP=base' "$BASS_ROOT/game-record"
+  # an FPS cap step: the cap for this launch through MangoHud
+  step cap_r10
+  run play
+  grep -q '^MANGOHUD_CONFIG=no_display,fps_limit=190,autostart_log=20,log_duration=60,output_folder=' "$BASS_ROOT/game-env"
+  [ ! -e "$PROFILE" ]
+  # no tune: nothing measured, nothing applied
+  "$BASS" tune cancel 292030 >/dev/null
+  run play
+  ! grep -q 'MANGOHUD_CONFIG\|PROTON_NO_NTSYNC' "$BASS_ROOT/game-env" || false
+  ! grep -q TUNE_STEP "$BASS_ROOT/game-record" || false
+}
+
+@test "a tune session is measured: run saved under tune/ with tune_step, bench count untouched, no \"Measured\" notification" {
+  "$BASS" tune 292030 >/dev/null
+  run play 9
+  [ "$status" -eq 0 ]
+  grep -q '^MANGOHUD_CONFIG=no_display,autostart_log=20,log_duration=60,output_folder=/home/tester/.local/share/bass/bench/292030/incoming$' "$BASS_ROOT/game-env"
+  j="$(find "$TUNE" -name '*.json')"
+  [ "$(printf '%s\n' "$j" | wc -l)" -eq 1 ]
+  [ -f "${j%.json}.csv" ]
+  jq -e '.tune_step == "base" and .low_1_fps == 111.1 and .settings.NTSYNC == "1"' "$j"
+  [ ! -e "$BASS_ROOT/home/tester/.local/share/bass/bench/292030/runs" ]
+  [ ! -e "$BASS_ROOT/home/tester/.local/state/bass/bench/292030.want" ]
+  [ -z "$(ls -A "$BASS_ROOT/home/tester/.local/share/bass/bench/292030/incoming")" ]
+  n="$(notified)"
+  [[ "$n" == *"Find best settings for The Witcher 3: 17 more plays to go."* ]]
+  [[ "$n" != *Measured* ]]
+  # the detective watched it
+  [ -n "$(ls "$BASS_ROOT/home/tester/.local/state/bass/detective/292030")" ]
+}
+
+@test "a short tune session counts for nothing; the same step runs next time" {
+  "$BASS" tune 292030 >/dev/null
+  step sched
+  cp "$STATE/292030" "$BASS_ROOT/before"
+  # quit at the menu: no log
+  run play
+  [ "$status" -eq 0 ]
+  grep -qx 'TUNE_STEP=sched' "$BASS_ROOT/game-record"
+  # quit during the 60 s: a short log
+  FAKEGAME_FRAMES=3000 run play 9
+  [ -z "$(find "$TUNE" -name '*.json' 2>/dev/null)" ]
+  cmp "$STATE/292030" "$BASS_ROOT/before"
+  [ ! -e "$PROFILE" ]
+  # a killed bass-game: the watcher's teardown finds no saved run either
+  mkdir -p "$RUN"
+  printf '%s\n' APPID=292030 "BENCH_START=$(($(date +%s) - 30))" 'BENCH_SNAP={}' TUNE_STEP=sched >"$RUN/4343"
+  run lib 'bass_game_teardown 4343'
+  cmp "$STATE/292030" "$BASS_ROOT/before"
+  # the next play runs the same step
+  run play
+  grep -qx 'TUNE_STEP=sched' "$BASS_ROOT/game-record"
+  ! notified | grep -q 'Find best settings' || false
+}
+
+@test "no tune step while another copy of the game is measuring" {
+  "$BASS" tune 292030 >/dev/null
+  step ntsync
+  sleep 30 &
+  SLEEPER=$!
+  mkdir -p "$RUN"
+  printf '%s\n' APPID=292030 "BENCH_START=$(date +%s)" 'BENCH_SNAP={}' TUNE_STEP=ntsync >"$RUN/$SLEEPER"
+  run play 9
+  [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
+  ! grep -q 'MANGOHUD_CONFIG\|PROTON_NO_NTSYNC' "$BASS_ROOT/game-env" || false
+  ! grep -q TUNE_STEP "$BASS_ROOT/game-record" || false
+  [ -z "$(find "$TUNE" -name '*.json' 2>/dev/null)" ]
+  # the other copy's log in incoming/ is left alone
+  rm -f "$RUN/$SLEEPER"
+  run play 9
+  grep -qx 'TUNE_STEP=ntsync' "$BASS_ROOT/game-record"
+}
+
+@test "Boost already on: the scheduler and GPU clocks steps wait for a play without it" {
+  "$BASS" tune 292030 >/dev/null
+  step sched
+  mkdir -p "$BASS_ROOT/run/bass"
+  echo on >"$BASS_ROOT/run/bass/boost"
+  run play 9
+  [ "$status" -eq 0 ]
+  ! grep -q MANGOHUD_CONFIG "$BASS_ROOT/game-env" || false
+  ! grep -q TUNE_STEP "$BASS_ROOT/game-record" || false
+  [ -z "$(find "$TUNE" -name '*.json' 2>/dev/null)" ]
+  [ "$(st STEP)" = sched ]
+  # other steps do not depend on Boost
+  step ntsync
+  run play 9
+  grep -qx 'TUNE_STEP=ntsync' "$BASS_ROOT/game-record"
+  # Boost off again: the step runs
+  rm -f "$BASS_ROOT/run/bass/boost"
+  step sched
+  run play 9
+  grep -qx 'TUNE_STEP=sched' "$BASS_ROOT/game-record"
+}
+
+@test "the third run of a step through bass-game judges it" {
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do play 9 >/dev/null 2>&1; done
+  [ "$(st STEP)" = sched ]
+  [ ! -e "$PROFILE" ]
+  play 8 >/dev/null 2>&1
+  play 8 >/dev/null 2>&1
+  [ ! -e "$PROFILE" ]
+  [ "$(st STEP)" = sched ]
+  play 8 >/dev/null 2>&1
+  grep -qx 'SCHED=off' "$PROFILE"
+  # 1% low 111.1 -> 125 FPS: +12.5%, beyond the 1% floor (identical runs)
+  [ "$(st RESULT_sched)" = "kept 13 low_1" ]
+  [ "$(st STEP)" = gpu_lock ]
+  [ "$(find "$TUNE" -name '*.json' | wc -l)" -eq 6 ]
+}
+
+@test "the teardown hook judges only the step in progress" {
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do play 9 >/dev/null 2>&1; done
+  [ "$(st STEP)" = sched ]
+  cp "$STATE/292030" "$BASS_ROOT/before"
+  # a base run saved after base was judged (a copy that started before)
+  mkdir -p "$RUN" "$BASS_ROOT/home/tester/.local/share/bass/bench/292030/incoming"
+  start=$(($(date +%s) - 200))
+  printf '%s\n' APPID=292030 "BENCH_START=$start" 'BENCH_SNAP={}' TUNE_STEP=base >"$RUN/5151"
+  "$BASS_REPO_DIR/tests/bats/benchcsv.sh" 9 >"$BASS_ROOT/home/tester/.local/share/bass/bench/292030/incoming/x.csv"
+  run lib '_bench_teardown 5151; _tune_teardown 5151'
+  [ -f "$TUNE/$(lib "bass_run_stamp $start 5151").json" ]
+  cmp "$STATE/292030" "$BASS_ROOT/before"
+  # the hooks are registered in order: bench's save, then tune's judge
+  run lib 'echo "${BASS_TEARDOWN_HOOKS[*]}"'
+  [[ " $output " == *" _bench_teardown _tune_teardown "* ]]
+}
+
+@test "Measure and tune exclude each other under one lock (no race)" {
+  local lock="$STATE/.292030.lock" want="$BASS_ROOT/home/tester/.local/state/bass/bench/292030.want"
+  # a tune starting right now (it holds the lock and writes its queue): Measure waits, then refuses
+  hold "$lock" "mkdir -p '$STATE'; echo STEP=base >'$STATE/292030'"
+  run "$BASS" bench 292030
+  wait "$HOLDER"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Bass is finding the best settings for The Witcher 3"* ]]
+  [ ! -e "$want" ]
+  rm -f "$STATE/292030"
+  # a Measure being armed right now (under the same lock): tune waits, then refuses
+  hold "$lock" "mkdir -p '${want%/*}'; echo 3 >'$want'"
+  run "$BASS" tune 292030
+  wait "$HOLDER"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Bass is still measuring The Witcher 3"* ]]
+  [ ! -e "$STATE/292030" ]
+}
+
+@test "a new tune empties tune/ only after a save in progress is done" {
+  local d="$BASS_ROOT/home/tester/.local/share/bass/bench/292030"
+  mkdir -p "$TUNE"
+  echo '{}' >"$TUNE/old.json"
+  # a save in progress holds bench's lock and writes one more run
+  hold "$d/.lock" "mkdir -p '$TUNE'; echo '{}' >'$TUNE/late.json'"
+  run "$BASS" tune 292030
+  wait "$HOLDER"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TUNE/old.json" ]
+  [ ! -e "$TUNE/late.json" ]
 }

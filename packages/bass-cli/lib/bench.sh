@@ -10,7 +10,9 @@
 # clear`) while `bass tune` runs for the game (lib/tune.sh). Sourced by bin/bass-game, which
 # then (bass_bench_pending) wraps the game in MangoHud with
 # bass_bench_mangohud_opts: logging starts 20 s in and lasts 60 s, into
-# ~/.local/share/bass/bench/<appid>/incoming. no_display stays (no overlay
+# ~/.local/share/bass/bench/<appid>/incoming. A game in the built-in
+# benchmarks table (bass_bench_builtin) gets its benchmark's arguments and
+# the table's log window instead, in every measured session (bench or tune). no_display stays (no overlay
 # unless MANGOHUD=1, whose config file stays read: read_cfg); an FPS cap
 # stays. bass_bench_begin records BENCH_START (once) and BENCH_SNAP (the
 # settings in effect; again after a Proton retry, last one counts) in the
@@ -23,7 +25,10 @@
 # kept log goes to ~/.local/share/bass/bench/<appid>/runs/<stamp>.csv, its
 # numbers (libexec/bass-framestats --bench) plus "date", "start" and
 # "settings" to <stamp>.json. Then the count goes down by one (the .want file
-# goes at 0) and a "Measured" notification tells the owner. A game that ends
+# goes at 0) and a "Measured" notification tells the owner. A tune session
+# (TUNE_STEP in the run record, lib/tune.sh) saves to tune/<stamp>.{csv,json}
+# instead, with "tune_step", and leaves the count and the notification to
+# tune's own hook. A game that ends
 # before 80 s leaves no full log: nothing is saved, the count stays.
 # Idempotent (a teardown resumed after a kill may run the hook twice): the
 # stamp comes from BENCH_START and the pid, and a .<stamp>.counted marker,
@@ -63,6 +68,25 @@ _bench_wantfile() { printf '%s/%s.want\n' "$(_bench_statedir)" "$1"; }
 # it exists while tune runs. Tune and Measure exclude each other: Measure and
 # `bench clear` (which would wipe the tune runs) refuse while it exists.
 _bench_tune_statefile() { bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/tune/$1"; }
+
+# _bench_tune_lockfile <appid>: the game's tune lock, beside the queue. Arming
+# a Measure (check and write) and starting a tune (check and write) both hold
+# it, so neither can slip in between the other's check and write.
+_bench_tune_lockfile() {
+  local f
+  f="$(_bench_tune_statefile "$1")"
+  printf '%s/.%s.lock
+' "${f%/*}" "$1"
+}
+
+# _bench_tune_lock <appid>: take the game's tune lock on fd _BENCH_TUNE_FD
+# (waits up to 30 s); 1 if it cannot be had. It goes with the process.
+_bench_tune_lock() {
+  local f
+  f="$(_bench_tune_lockfile "$1")"
+  mkdir -p "${f%/*}" 2>/dev/null && { exec {_BENCH_TUNE_FD}>>"$f"; } 2>/dev/null &&
+    flock -w 30 "$_BENCH_TUNE_FD" 2>/dev/null
+}
 
 # _bench_tune_refuse <appid>: exit 1 with the plain refusal while tune runs.
 _bench_tune_refuse() {
@@ -122,16 +146,45 @@ bass_bench_pending() {
   (($(_bench_want "$id") > 0))
 }
 
-# bass_bench_mangohud_opts <appid>: make the game's incoming/ folder and print
-# the MangoHud options for one bench run. 1 if the folder cannot be made.
+# bass_bench_mangohud_opts <appid> [<start> <seconds>]: make the game's
+# incoming/ folder and print the MangoHud options for one bench run, logging
+# <seconds> (default 60) from <start> s in (default 20). 1 if the folder
+# cannot be made.
 bass_bench_mangohud_opts() {
-  local id out
+  local id out start="${2:-20}" secs="${3:-60}"
   id="$(_bench_id "${1:-}")" || return 2
+  [[ "$start" =~ ^[0-9]{1,4}$ && "$secs" =~ ^[0-9]{1,4}$ ]] || return 2
   out="$(_bench_home_data "$id")/incoming"
   # a comma would split MangoHud's option list
   [[ "$out" != *,* ]] || return 1
   mkdir -p "$(bass_path "$out")" 2>/dev/null || return 1
-  printf 'autostart_log=20,log_duration=60,output_folder=%s\n' "$out"
+  printf 'autostart_log=%s,log_duration=%s,output_folder=%s\n' "$((10#$start))" "$((10#$secs))" "$out"
+}
+
+# bass_bench_builtin <appid>: print "<start> <seconds> <args...>" for a game
+# in the built-in benchmarks table (/usr/share/bass/games/benchmarks.list:
+# lines "<appid> <start_s> <seconds> <args...>  # <name>: <source URL>", "#"
+# lines are comments), else 1. A line with fewer than 60 s, no arguments or
+# no app id is never used.
+bass_bench_builtin() {
+  local id f line a start secs rest
+  local -a args
+  id="$(_bench_id "${1:-}")" || return 1
+  f="$(_game_sysdir)/benchmarks.list"
+  [[ -f "$f" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"
+    read -r a start secs rest <<<"$line"
+    [[ "$a" =~ ^[0-9]{1,10}$ ]] || continue
+    ((10#$a == id)) || continue
+    [[ "$start" =~ ^[0-9]{1,4}$ && "$secs" =~ ^[0-9]{1,4}$ ]] || continue
+    ((10#$secs >= 60)) || continue
+    read -r -a args <<<"$rest"
+    ((${#args[@]})) || continue
+    printf '%s %s %s\n' "$((10#$start))" "$((10#$secs))" "${args[*]}"
+    return 0
+  done <"$f"
+  return 1
 }
 
 # bass_bench_snapshot [<proton tool dir>]: print the settings in effect as one
@@ -197,12 +250,14 @@ _bench_others_logging() {
   return 1
 }
 
-# _bench_save <pid> <appid> <start> <snap> <data dir>: under the lock. Save
-# the newest full log of this run (if the run is not saved yet), delete the
-# rest, count down once.
+# _bench_save <pid> <appid> <start> <snap> <data dir> [<tune step>]: under
+# the lock. Save the newest full log of this run (if the run is not saved
+# yet) to runs/, or with a tune step to tune/ (with "tune_step"), delete the
+# rest; a bench run (not a tune run) counts down once.
 _bench_save() {
-  local pid="$1" id="$2" start="$3" snap="$4" d="$5" stamp f s left name fs
+  local pid="$1" id="$2" start="$3" snap="$4" d="$5" step="${6:-}" sub=runs stamp f s left name fs
   local -a logs=()
+  [[ -z "$step" ]] || sub=tune
   stamp="$(bass_run_stamp "$start" "$pid")" || return 1
   fs="$(bass_framestats_path)"
   if [[ -d "$d/incoming" ]]; then
@@ -214,18 +269,19 @@ _bench_save() {
     # below: a kill at any point leaves the log in incoming/ for the rerun,
     # never a csv without its json. cp -p keeps the log's time: its start on
     # the wall clock (for the stutter report) is the mtime - its last elapsed.
-    if [[ ! -e "$d/runs/$stamp.json" ]]; then
+    if [[ ! -e "$d/$sub/$stamp.json" ]]; then
       for f in "${logs[@]}"; do
         [[ "$f" == *_summary.csv ]] && continue
         s="$(python3 -I "$fs" --bench "$f" 2>/dev/null)" || continue
         jq -e '.seconds >= 55' <<<"$s" >/dev/null 2>&1 || continue
-        mkdir -p "$d/runs" 2>/dev/null || return 1
+        mkdir -p "$d/$sub" 2>/dev/null || return 1
         if ! { jq -c --arg date "$(date -d "@$start" +%F)" --argjson start "$start" --argjson settings "$snap" \
-          '. + {date: $date, start: $start, settings: $settings}' <<<"$s" >"$d/runs/.$stamp.json.part" 2>/dev/null &&
-          cp -fp -- "$f" "$d/runs/.$stamp.csv.part" 2>/dev/null &&
-          mv -f "$d/runs/.$stamp.csv.part" "$d/runs/$stamp.csv" 2>/dev/null &&
-          mv -f "$d/runs/.$stamp.json.part" "$d/runs/$stamp.json" 2>/dev/null; }; then
-          rm -f "$d/runs/.$stamp.json.part" "$d/runs/.$stamp.csv.part"
+          --arg step "$step" '. + {date: $date, start: $start, settings: $settings}
+            + (if $step == "" then {} else {tune_step: $step} end)' <<<"$s" >"$d/$sub/.$stamp.json.part" 2>/dev/null &&
+          cp -fp -- "$f" "$d/$sub/.$stamp.csv.part" 2>/dev/null &&
+          mv -f "$d/$sub/.$stamp.csv.part" "$d/$sub/$stamp.csv" 2>/dev/null &&
+          mv -f "$d/$sub/.$stamp.json.part" "$d/$sub/$stamp.json" 2>/dev/null; }; then
+          rm -f "$d/$sub/.$stamp.json.part" "$d/$sub/.$stamp.csv.part"
           return 1
         fi
         break
@@ -238,6 +294,8 @@ _bench_save() {
       find "$d/incoming" -maxdepth 1 -type f -name '*.csv' -delete 2>/dev/null
     fi
   fi
+  # a tune run: tune's hook (_tune_teardown) counts it
+  [[ -z "$step" ]] || return 0
   [[ -e "$d/runs/$stamp.json" && ! -e "$d/runs/.$stamp.counted" ]] || return 0
   # marker first: a kill in between asks for one run too many, never one too few
   : >"$d/runs/.$stamp.counted" 2>/dev/null || return 1
@@ -256,28 +314,33 @@ _bench_save() {
 }
 
 # _bench_teardown <pid>: the teardown hook. Saves the game's bench run, counts
-# down, notifies. Does nothing for a game that was not benched.
+# down, notifies (a tune run: saved only). Does nothing for a game that was
+# not benched.
 _bench_teardown() {
-  local pid="$1" id start snap d fd rc
+  local pid="$1" id start snap d fd rc step
   id="$(bass_run_get "$pid" APPID)" || return 0
   id="$(_bench_id "$id")" || return 0
   start="$(bass_run_get "$pid" BENCH_START)" || return 0
   [[ "$start" =~ ^[0-9]{1,12}$ ]] || return 0
   snap="$(bass_run_get "$pid" BENCH_SNAP)" || snap='{}'
   jq -e 'type == "object"' <<<"$snap" >/dev/null 2>&1 || snap='{}'
+  step="$(bass_run_get "$pid" TUNE_STEP)" || step=""
+  [[ "$step" =~ ^[a-z][a-z0-9_]{0,15}$ ]] || step=""
   d="$(_bench_data "$id")"
   [[ -d "$d" ]] || return 0
   { exec {fd}>>"$d/.lock"; } 2>/dev/null || return 1
   flock -w 30 "$fd" 2>/dev/null || { exec {fd}>&-; return 1; }
-  _bench_save "$pid" "$id" "$start" "$snap" "$d"
+  _bench_save "$pid" "$id" "$start" "$snap" "$d" "$step"
   rc=$?
   exec {fd}>&-
   return "$rc"
 }
 
-# _bench_arm <appid> [--runs N]
+# _bench_arm <appid> [--runs N]. The tune check and the write happen under the
+# game's tune lock, which bass tune holds while it checks for a Measure and
+# writes its queue.
 _bench_arm() {
-  local id="" n="" nset=0 name
+  local id="" n="" nset=0 name bi window="60 s of each, starting 20 s in." own=""
   while (($#)); do
     case "$1" in
       --runs)
@@ -299,10 +362,17 @@ _bench_arm() {
     bass_die 2 "--runs needs a number from 1 to 10"
   fi
   n=$((10#$n))
+  _bench_tune_lock "$id" || bass_die 1 "could not save the bench request; try again in a moment"
   _bench_tune_refuse "$id"
   _bench_want_set "$id" "$n" || bass_die 1 "could not save the bench request"
+  exec {_BENCH_TUNE_FD}>&-
   name="$(_game_name "$id")"
-  echo "Bench ready: play ${name:-game $id} $n time$( ((n == 1)) || echo s), the same map or route each time. Bass measures 60 s of each, starting 20 s in."
+  if bi="$(bass_bench_builtin "$id")"; then
+    read -r -a bi <<<"$bi"
+    window="${bi[1]} s of each, starting ${bi[0]} s in."
+    own=" This game runs its own benchmark: just start it each time."
+  fi
+  echo "Bench ready: play ${name:-game $id} $n time$( ((n == 1)) || echo s), the same map or route each time. Bass measures $window$own"
 }
 
 # _bench_show <appid> <json>
@@ -333,10 +403,12 @@ _bench_show() {
 }
 
 # _bench_clear <appid>: forget the request and every saved run of the game.
-# Under the teardown's lock, so a game saving a run right now finishes first.
+# Under the teardown's lock, so a game saving a run right now finishes first,
+# and the tune check under the tune lock (taken first, as bass tune does).
 _bench_clear() {
   local id d fd=""
   id="$(_bench_id "${1:-}")" || bass_die 2 "usage: bass bench clear <appid>"
+  _bench_tune_lock "$id" || bass_die 1 "a game is saving a run right now; try again in a moment"
   _bench_tune_refuse "$id"
   d="$(_bench_data "$id")"
   if [[ ! -e "$(_bench_wantfile "$id")" && ! -e "$d" ]]; then
@@ -350,6 +422,7 @@ _bench_clear() {
   _bench_want_set "$id" 0 || bass_die 1 "could not remove the bench request"
   rm -rf "$d" || bass_die 1 "could not remove the saved runs"
   [[ -n "$fd" ]] && exec {fd}>&-
+  exec {_BENCH_TUNE_FD}>&-
   echo "Bench cleared for game $id"
 }
 

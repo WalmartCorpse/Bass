@@ -50,6 +50,12 @@ BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
 # Without it the game starts unmeasured.
 # shellcheck disable=SC1091
 . "$BASS_LIB/bench.sh" 2>/dev/null || true
+# Tune (lib/tune.sh, `bass tune <appid>`): a play that is a tune step gets the
+# step's setting for this launch only and is measured like a bench run; its
+# hook (after bench's, before the watcher mode below, so a killed bass-game's
+# run still counts) judges the step. Without it the game starts untuned.
+# shellcheck disable=SC1091
+. "$BASS_LIB/tune.sh" 2>/dev/null || true
 # Stutter detective (lib/game-detective.sh): its helper unit samples while a
 # measured game runs. Sourced before the helper mode below, which runs it.
 # Without it the game starts unwatched (a note says so).
@@ -162,6 +168,19 @@ while IFS= read -r line; do
   [[ "$k" == FRAMEGEN && "$v" == 1 && "$G_FRAMEGEN" != 1 ]] && continue
   printf -v "G_$k" '%s' "$v"
 done <<<"$gs_lines"
+# Tune (lib/tune.sh): a tune step sets its one setting (SCHED, GPU_LOCK,
+# NTSYNC or FPS_CAP) here, in memory, after the window's choices: the profile
+# is never written for it. Never frame generation, DLSS or TEARING.
+tune_step=""
+if [[ -n "$appid" ]] && ((10#$appid > 0)) && declare -F bass_tune_step >/dev/null &&
+  tune_step="$(bass_tune_step "$appid" "$$" 2>/dev/null)"; then
+  if ! bass_tune_apply "$appid" "$tune_step" 2>/dev/null; then
+    echo "bass-game: could not apply the setting Bass is testing; starting without it" >&2
+    tune_step=""
+  fi
+else
+  tune_step=""
+fi
 # auto values (SCHED, GPU_LOCK, TEARING) -> GE_* from the competitive list
 bass_game_resolve "${appid:-0}"
 
@@ -335,18 +354,29 @@ mh_add() {
   fi
 }
 [[ -z "$cap" ]] || mh_add "fps_limit=$cap"
-# Bench (lib/bench.sh, `bass bench <appid>`): while runs are wanted, MangoHud
-# logs 60 s from 20 s in, with no overlay (no_display) unless MANGOHUD=1 (then
-# its config file stays read: read_cfg); an FPS cap or a launch option's
-# MANGOHUD_CONFIG stays in front. Never changes a setting of the game's.
+# Bench (lib/bench.sh, `bass bench <appid>`): while runs are wanted, or for a
+# tune step, MangoHud logs 60 s from 20 s in, with no overlay (no_display)
+# unless MANGOHUD=1 (then its config file stays read: read_cfg); an FPS cap or
+# a launch option's MANGOHUD_CONFIG stays in front. Never changes a setting
+# of the game's. A game in the built-in benchmarks table (bass_bench_builtin)
+# gets its benchmark's arguments after the game's own and the table's log
+# window.
 bench=0
 if [[ -n "$appid" ]] && ((10#$appid > 0)) && declare -F bass_bench_pending >/dev/null &&
-  bass_bench_pending "$appid"; then
-  if bopts="$(bass_bench_mangohud_opts "$appid")" && [[ -n "$bopts" ]]; then
+  { [[ -n "$tune_step" ]] || bass_bench_pending "$appid"; }; then
+  bwin=() bargs=()
+  if bi="$(bass_bench_builtin "$appid" 2>/dev/null)"; then
+    read -r -a bargs <<<"$bi"
+    bwin=("${bargs[@]:0:2}")
+    bargs=("${bargs[@]:2}")
+  fi
+  if bopts="$(bass_bench_mangohud_opts "$appid" "${bwin[@]}")" && [[ -n "$bopts" ]]; then
     mh_add "$bopts"
+    cmd+=("${bargs[@]}")
     bench=1
   else
     echo "bass-game: could not prepare the bench; starting without it" >&2
+    tune_step=""
   fi
 fi
 # Stutter detective (lib/game-detective.sh): watch = a measured session, a
@@ -393,9 +423,12 @@ bass_sound_play bass-game-start
 if ! bass_run_record "$$" "APPID=${appid:-0}"; then
   echo "bass-game: could not write the game's run record; starting without it" >&2
 fi
-# Bench: this run's start time and settings, for the teardown that saves it.
+# Bench: this run's start time and settings, for the teardown that saves it;
+# a tune step's label (TUNE_STEP: the run is saved to tune/ and judged).
 if ((bench)) && ! bass_bench_begin "$$" "$appid" "$pf_tool"; then
   echo "bass-game: could not record the bench run; starting without it" >&2
+elif ((bench)) && [[ -n "$tune_step" ]] && ! bass_run_record "$$" "TUNE_STEP=$tune_step"; then
+  echo "bass-game: could not record the tune step; starting without it" >&2
 fi
 # Stutter detective: this run's session folder (DETECTIVE in the record).
 if ((watch)) && ! bass_detective_begin "$$" "$appid"; then

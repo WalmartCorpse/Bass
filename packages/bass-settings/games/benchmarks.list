@@ -1,0 +1,12 @@
+# Bass built-in benchmarks: games whose own benchmark Bass starts in every
+# measured session (bass bench, bass tune), with the arguments below added
+# after the game's own and MangoHud logging the given window.
+# One line per game: <appid> <start_s> <seconds> <args...>  # <name>: <source URL>
+# Only benchmarks confirmed from the game's own docs, its PCGamingWiki page
+# or Valve's launch-option docs go in, each with its source and at least 60 s.
+# Checked on 2026-12-23, none confirmed yet:
+#   Cyberpunk 2077: its PCGamingWiki page lists no command-line benchmark
+#   switch (the benchmark is started from the menu).
+#   Grand Theft Auto V: its PCGamingWiki page lists no benchmark argument.
+#   Forspoken: its PCGamingWiki page names -benchmark, but says neither what
+#   it starts nor how long it runs, so no log window can be given.

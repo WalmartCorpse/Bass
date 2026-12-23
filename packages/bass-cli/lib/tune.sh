@@ -39,7 +39,20 @@
 # <pct> <by>") RESULT_<label> ("kept <pct> low_1|avg" or "unchanged").
 # Finished: <appid>.done (DATE= TEXT=) stays for `status`; the state goes.
 # Tune and Measure exclude each other: `bass tune` refuses while a Measure is
-# pending, `bass bench <appid>` and `bass bench clear` while tune runs.
+# pending, `bass bench <appid>` and `bass bench clear` while tune runs. Each
+# checks and writes under the game's tune lock (bench.sh
+# _bench_tune_lockfile), so neither slips in between the other's check and
+# write. Lock order: the tune lock first, then bench's .lock.
+#
+# Sessions (bin/bass-game, which sources this after bench.sh):
+# bass_tune_step says whether this launch is a tune step, bass_tune_apply sets
+# the step's value in memory (after the game-start window's choices, before
+# bass_game_resolve), the session is measured as a bench run (bench=1) and
+# TUNE_STEP=<label> goes into the run record. bench's hook saves the run to
+# tune/; the tune hook _tune_teardown (after it) judges through
+# _tune_advance. A session that ends early saves no run and counts for
+# nothing: the same step runs next time. A bass-game killed after a full log
+# still counts (the watcher runs both hooks).
 #
 # status --json: {"games":[{"appid","name","state":"running","step",
 #   "testing","plays_left","kept":[...],"text"} | {"appid","name",
@@ -48,14 +61,15 @@
 # shellcheck disable=SC1091
 declare -F _bench_tune_statefile >/dev/null || . "$BASS_LIB/bench.sh" || return 1
 
+# The teardown hook (lib/game-run.sh), after bench's (it saves the run first),
+# added once even if sourced again.
+declare -p BASS_TEARDOWN_HOOKS >/dev/null 2>&1 || BASS_TEARDOWN_HOOKS=()
+[[ " ${BASS_TEARDOWN_HOOKS[*]} " == *" _tune_teardown "* ]] || BASS_TEARDOWN_HOOKS+=(_tune_teardown)
+
 _TUNE_RUNS=3
 declare -gA _TUNE=()
 
-_tune_lockfile() {
-  local f
-  f="$(_bench_tune_statefile "$1")"
-  printf '%s/.%s.lock\n' "${f%/*}" "$1"
-}
+_tune_lockfile() { _bench_tune_lockfile "$1"; }
 _tune_donefile() { printf '%s.done\n' "$(_bench_tune_statefile "$1")"; }
 
 # _tune_lock <appid>: take the game's tune lock (waits up to 30 s) on
@@ -179,15 +193,16 @@ _tune_refresh_cap() {
 
 # _tune_start <appid>
 _tune_start() {
-  local id name n c v l
+  local id name n c v l d bfd=""
   local -a steps=(base)
   id="$(_bench_id "${1:-}")" || { _tune_usage; return 2; }
   name="$(_tune_name "$id")"
+  # under the lock that arming a Measure holds too (bench.sh _bench_arm)
+  _tune_lock "$id" || bass_die 1 "could not start finding the best settings; try again in a moment"
   n="$(_bench_want "$id")"
   if ((n > 0)); then
     bass_die 1 "Bass is still measuring $name ($(_tune_plural "$n" run) to go). Find best settings can start after that."
   fi
-  _tune_lock "$id" || bass_die 1 "could not start finding the best settings; try again in a moment"
   if _tune_read "$id"; then
     echo "Bass is already finding the best settings for $name ($(_tune_plural "$(_tune_plays_left "$id")" play) to go)."
     _tune_unlock
@@ -216,10 +231,18 @@ _tune_start() {
     _TUNE[VAL_cap_$l]="$v"
   done
   _TUNE[STEPS]="${steps[*]}"
-  rm -rf -- "$(_bench_data "$id")/tune" 2>/dev/null
-  if [[ -e "$(_bench_data "$id")/tune" ]] || ! _tune_write "$id"; then
+  # old tune runs go, under bench's lock: a run being saved right now is
+  # finished first, so it cannot land in the new tune
+  d="$(_bench_data "$id")"
+  if [[ -d "$d" ]]; then
+    { exec {bfd}>>"$d/.lock"; } 2>/dev/null || bass_die 1 "could not start finding the best settings"
+    flock -w 30 "$bfd" 2>/dev/null || bass_die 1 "a game is saving a run right now; try again in a moment"
+  fi
+  rm -rf -- "$d/tune" 2>/dev/null
+  if [[ -e "$d/tune" ]] || ! _tune_write "$id"; then
     bass_die 1 "could not start finding the best settings"
   fi
+  [[ -z "$bfd" ]] || exec {bfd}>&-
   _tune_unlock
   echo "Play this game normally the next few times. Bass changes one setting per session and keeps only what clearly helps. ($(_tune_plural $((${#steps[@]} * _TUNE_RUNS)) play))"
 }
@@ -337,11 +360,13 @@ _tune_finish() {
   _bench_notify "Find best settings for $2 is done. $text"
 }
 
-# _tune_advance_locked <appid>: _tune_advance's work, under the lock.
+# _tune_advance_locked <appid> [<step>]: _tune_advance's work, under the lock.
 _tune_advance_locked() {
   local id="$1" step name j next="" l seen=0
   _tune_read "$id" || return 0
   step="${_TUNE[STEP]:-}"
+  # a run of a step that is no longer in progress changes nothing
+  [[ -z "${2:-}" || "$2" == "$step" ]] || return 0
   [[ " ${_TUNE[STEPS]:-} " == *" $step "* ]] || return 1
   name="$(_tune_name "$id")"
   if (($(_tune_runs "$id" "$step") < _TUNE_RUNS)); then
@@ -381,18 +406,76 @@ _tune_advance_locked() {
   _bench_notify "Find best settings for $name: $(_tune_plural "$(_tune_plays_left "$id")" play more) to go."
 }
 
-# _tune_advance <appid>: called after a saved tune run (the tune teardown
-# hook). Takes the game's tune lock itself. Counts the runs of STEP; at 3 it
+# _tune_advance <appid> [<step>]: called after a saved tune run (the tune
+# teardown hook). Takes the game's tune lock itself. With a step: nothing
+# unless it is still the step in progress. Counts the runs of STEP; at 3 it
 # judges the step and moves on, or finishes after the last one.
 _tune_advance() {
   local id rc
   id="$(_bench_id "${1:-}")" || return 2
   [[ -e "$(_bench_tune_statefile "$id")" ]] || return 0
   _tune_lock "$id" || return 1
-  _tune_advance_locked "$id"
+  _tune_advance_locked "$id" "${2:-}"
   rc=$?
   _tune_unlock
   return "$rc"
+}
+
+# bass_tune_step <appid> <bass-game pid>: print the step this launch tests
+# and return 0 only when a tune runs for the game, no Measure is pending and
+# no other running copy of the game is measuring. The scheduler and GPU
+# clocks steps also wait while Boost is already on (by hand, or another
+# game's) or the profile has Boost off: their value only comes through this
+# game turning Boost on, so such a play would measure nothing. 1 otherwise.
+bass_tune_step() {
+  local id step
+  id="$(_bench_id "${1:-}")" || return 2
+  [[ "${2:-}" =~ ^[0-9]+$ ]] || return 2
+  _tune_read "$id" || return 1
+  step="${_TUNE[STEP]:-}"
+  [[ -n "$step" && " ${_TUNE[STEPS]:-} " == *" $step "* ]] || return 1
+  [[ "$step" == base || -n "${_TUNE[VAL_$step]:-}" ]] || return 1
+  (($(_bench_want "$id") == 0)) || return 1
+  ! _bench_others_logging "$2" "$id" || return 1
+  case "$step" in
+    sched | gpu_lock)
+      [[ "$(bass_state_get boost)" != on ]] || return 1
+      (bass_game_load "$id" && [[ "$G_BOOST" == 1 ]]) || return 1
+      ;;
+  esac
+  printf '%s\n' "$step"
+}
+
+# bass_tune_apply <appid> <label>: set G_<KEY> to the step's value, for this
+# launch only (nothing is written). A no-op for base. 1 if the value is
+# missing or not valid (then nothing is set).
+bass_tune_apply() {
+  local id key val
+  id="$(_bench_id "${1:-}")" || return 2
+  [[ "${2:-}" != base ]] || return 0
+  key="$(_tune_key "${2:-}")" || return 1
+  _tune_read "$id" || return 1
+  val="${_TUNE[VAL_$2]:-}"
+  [[ -n "$val" ]] && _game_check "$key" "$val" 2>/dev/null || return 1
+  printf -v "G_$key" '%s' "$val"
+}
+
+# _tune_teardown <pid>: the teardown hook. When this run was a tune step and
+# bench's hook saved it (tune/<stamp>.json with that tune_step), judge
+# through _tune_advance (not holding the tune lock: it takes it). Otherwise
+# nothing: a short session counts for nothing. Idempotent: _tune_advance acts
+# only while the run's step is still the one in progress.
+_tune_teardown() {
+  local pid="$1" id step start stamp f
+  id="$(bass_run_get "$pid" APPID)" || return 0
+  id="$(_bench_id "$id")" || return 0
+  step="$(bass_run_get "$pid" TUNE_STEP)" || return 0
+  [[ "$step" =~ ^[a-z][a-z0-9_]{0,15}$ ]] || return 0
+  start="$(bass_run_get "$pid" BENCH_START)" || return 0
+  stamp="$(bass_run_stamp "$start" "$pid")" || return 0
+  f="$(_bench_data "$id")/tune/$stamp.json"
+  [[ -f "$f" ]] && jq -e --arg s "$step" '.tune_step == $s' "$f" >/dev/null 2>&1 || return 0
+  _tune_advance "$id" "$step"
 }
 
 # _tune_status <json>
