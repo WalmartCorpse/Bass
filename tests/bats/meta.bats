@@ -102,3 +102,12 @@ setup() {
   [[ "$deps" == *"'spotify-launcher'"* ]]
   grep -q 'spotify-launcher' "$BASS_REPO_DIR/scripts/check-meta.sh"
 }
+
+@test "bass-meta pulls in bass-hrtf and check-meta requires it" {
+  deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
+  [[ "$deps" == *"'bass-hrtf'"* ]]
+  sed "s/ *'bass-hrtf'//" "$META" >"$BASS_ROOT/PKGBUILD"
+  run "$CHECK" "$BASS_ROOT/PKGBUILD"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"missing required dependency: bass-hrtf"* ]]
+}

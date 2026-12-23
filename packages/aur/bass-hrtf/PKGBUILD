@@ -1,0 +1,50 @@
+# Maintainer: Bass <https://github.com/WalmartCorpse/bass>
+# Not an AUR mirror: Bass packages one head model from the University of York's
+# SADIE II Database itself (subject D1, the Neumann KU100 dummy head), for the
+# Bass 7.1 headphone sound. Kept with the third-party packages because the
+# content is upstream's, unchanged (Apache-2.0, redistribution allowed).
+# A data package: nothing in it runs.
+pkgname=bass-hrtf
+pkgver=2.2
+pkgrel=1
+pkgdesc='KU100 head model for Bass 7.1 headphone sound (SADIE II D1, 48 kHz SOFA)'
+arch=('any')
+url='https://www.york.ac.uk/sadie-project/database.html'
+license=('Apache-2.0')
+options=('!strip')
+source=("D1_HRIR_SOFA-${pkgver}.zip::https://zenodo.org/records/12092466/files/D1_HRIR_SOFA.zip?download=1"
+  "SADIE-II-LICENSE-${pkgver}.txt::https://zenodo.org/records/12092466/files/LICENSE.txt?download=1")
+# The MD5s Zenodo publishes for record 12092466.
+# The controller pins sha256sums from the sha256 lines build() prints in the CI
+# log; keep md5sums then too (makepkg checks both).
+md5sums=('4850c1eb8e63e2d4f605edcdb4d5c883'
+  '0ba5044c64ef53cb0189c9546081e228')
+
+build() {
+  cd "$srcdir"
+  sha256sum "D1_HRIR_SOFA-${pkgver}.zip" "SADIE-II-LICENSE-${pkgver}.txt"
+  find . -type f | sort
+}
+
+package() {
+  # The archive's inner layout is upstream's: take the 48 kHz SOFA by name, and
+  # stop the build unless there is exactly one (macOS metadata files aside).
+  local sofa
+  mapfile -t sofa < <(find "$srcdir" -type f -iname '*48K*.sofa' \
+    ! -path '*/__MACOSX/*' ! -name '._*')
+  if [ "${#sofa[@]}" -ne 1 ]; then
+    echo "bass-hrtf: expected one 48 kHz .sofa in the archive, found ${#sofa[@]}" >&2
+    return 1
+  fi
+  install -Dm644 "${sofa[0]}" "$pkgdir/usr/share/bass/hrtf/sadie-ii-ku100-48k.sofa"
+
+  local doc="$pkgdir/usr/share/licenses/bass-hrtf" notice
+  install -Dm644 "$srcdir/SADIE-II-LICENSE-${pkgver}.txt" "$doc/LICENSE"
+  # Apache-2.0 section 4(d): pass a NOTICE file on if the archive has one.
+  find "$srcdir" -type f -iname 'NOTICE*' ! -path '*/__MACOSX/*' | sort |
+    while IFS= read -r notice; do
+      cat "$notice" >>"$doc/NOTICE"
+    done
+  echo 'SADIE II Database (v2-2), D1 Neumann KU100 HRIR, 48 kHz SOFA. AudioLab, University of York: Gavin Kearney, Callum Armstrong, Lewis Thresh. https://doi.org/10.5281/zenodo.12092466. Licensed under the Apache License, Version 2.0.' >"$doc/ATTRIBUTION"
+  chmod 644 "$doc"/*
+}
