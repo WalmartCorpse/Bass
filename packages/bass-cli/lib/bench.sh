@@ -189,7 +189,7 @@ _bench_others_logging() {
 _bench_save() {
   local pid="$1" id="$2" start="$3" snap="$4" d="$5" stamp f s left name fs
   local -a logs=()
-  stamp="$(date -d "@$start" +%Y%m%d-%H%M%S 2>/dev/null)-$pid"
+  stamp="$(bass_run_stamp "$start" "$pid")" || return 1
   fs="$(bass_framestats_path)"
   if [[ -d "$d/incoming" ]]; then
     # this run's logs, newest first

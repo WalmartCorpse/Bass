@@ -1,0 +1,369 @@
+#!/usr/bin/python3 -I
+"""bass-detective: the stutter detective's watcher (one game session).
+
+Started by bass-game as the game's helper unit (lib/game-detective.sh), so it
+runs only while the game runs. It never reads game memory and never touches
+the game: it reads /proc/pressure/*, /proc/<pid>/stat, cgroup folder listings,
+the sizes of the shader cache folders and systemd unit file names.
+
+  bass-detective --pid <bass-game pid> --out <session dir> [--nv <dir>]...
+                 [--vk <dir>]... [--proc-every N] [--interval 0.25]
+                 [--seg-lines 14400] [--root <prefix>] [--max-samples N]
+
+Every interval it appends one JSON line to the current ring segment
+(<out>/ring.0 or ring.1):
+  {"t": epoch s (3 decimals), "cpu": f, "io": f, "mem": f,
+   "top": [[name, cores, game 0/1], ...at most 3], "fz": cores,
+   "nv": bytes, "vk": bytes, "tm": [unit, ...]}
+cpu/io/mem: the PSI "some" stall share since the previous sample (0..1).
+top: the 3 largest CPU users (game = 1 for the bass-game pid and its
+descendants). fz: the cores of fossilize_replay (Steam shader processing).
+nv/vk: growth of the NVIDIA / vkd3d shader cache folders (file sizes to depth
+3), reported on the sample that measured it. tm: *.service cgroups newly seen
+that have a .timer unit (a timer started them).
+
+Overhead knob: --proc-every N (1-4) runs the process scan every Nth sample
+and the cache scan every N seconds (once a second at 1). In between, the last
+scan's numbers are repeated. The process list is refreshed once a second; the
+stat files stay open and are read with pread.
+
+When a segment holds --seg-lines lines, the other one is emptied and written
+next, so the newest 1 to 2 segments are kept. Exits 0 when --pid is gone, on
+SIGTERM (after flushing) or after --max-samples samples.
+"""
+import argparse
+import json
+import os
+import signal
+import sys
+import time
+
+PSI = (("cpu", "cpu"), ("io", "io"), ("mem", "memory"))
+FOSSILIZE = "fossilize_repla"  # fossilize_replay, as the kernel's 15-char comm
+CACHE_DEPTH = 3
+
+
+def parse_stat(text):
+    """(pid, comm, ppid, utime+stime ticks) from a /proc/<pid>/stat line, or None.
+
+    The command name sits in parentheses and may itself hold spaces and
+    parentheses: it ends at the last ")".
+    """
+    try:
+        head, _, rest = text.rpartition(")")
+        pid_s, _, comm = head.partition(" (")
+        f = rest.split()
+        # rest starts at field 3 (state): ppid is field 4, utime 14, stime 15
+        return int(pid_s), comm, int(f[1]), int(f[11]) + int(f[12])
+    except (ValueError, IndexError):
+        return None
+
+
+def psi_some_total(text):
+    """The "some" line's total= (µs), or None."""
+    for line in text.splitlines():
+        if line.startswith("some "):
+            for part in line.split():
+                if part.startswith("total="):
+                    try:
+                        return int(part[6:])
+                    except ValueError:
+                        return None
+    return None
+
+
+def psi_share(prev, cur, elapsed_us):
+    """The stall share between two totals, clamped to 0..1."""
+    if prev is None or cur is None or elapsed_us <= 0:
+        return 0.0
+    return min(1.0, max(0.0, (cur - prev) / elapsed_us))
+
+
+def cores(dticks, dt, clk_tck):
+    """CPU cores used from a utime+stime tick delta over dt seconds."""
+    if dticks <= 0 or dt <= 0 or clk_tck <= 0:
+        return 0.0
+    return dticks / (dt * clk_tck)
+
+
+def descendants(ppids, root):
+    """root and every pid that descends from it, by parent pid."""
+    kids = {}
+    for p, pp in ppids.items():
+        kids.setdefault(pp, []).append(p)
+    found = {root}
+    todo = [root]
+    while todo:
+        for k in kids.get(todo.pop(), ()):
+            if k not in found:
+                found.add(k)
+                todo.append(k)
+    return found
+
+
+def fossilize_cores(rows):
+    """Summed cores of the fossilize_replay processes in (comm, cores) rows."""
+    return round(sum(c for name, c in rows if name.startswith(FOSSILIZE)), 2)
+
+
+def tree_size(path, depth=CACHE_DEPTH):
+    """Summed sizes of the files in path, down to depth levels."""
+    total = 0
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                try:
+                    if e.is_file(follow_symlinks=False):
+                        total += e.stat(follow_symlinks=False).st_size
+                    elif depth > 1 and e.is_dir(follow_symlinks=False):
+                        total += tree_size(e.path, depth - 1)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def _read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+class Sampler:
+    """One sample per call of sample(<monotonic s>, <wall clock s>)."""
+
+    def __init__(self, root, pid, nv, vk, clk_tck=None, interval=0.25, proc_every=1):
+        self.root = root.rstrip("/")
+        self.pid = pid
+        self.nv = list(nv)
+        self.vk = list(vk)
+        self.clk = clk_tck or os.sysconf("SC_CLK_TCK")
+        self.per_sec = max(1, round(1 / interval))
+        self.proc_every = proc_every
+        self.self_pid = os.getpid()
+        self.n = 0
+        # PSI
+        self.psi_prev = {}
+        self.psi_t = None
+        # processes
+        self.fds = {}  # pid -> open stat fd
+        self.ticks = {}  # pid -> ticks at the last scan
+        self.scan_t = None
+        self.top = []
+        self.fz = 0
+        # caches
+        self.nv_size = None
+        self.vk_size = None
+        # timers
+        uid = os.getuid()
+        cg = f"{self.root}/sys/fs/cgroup"
+        user = f"{cg}/user.slice/user-{uid}.slice/user@{uid}.service"
+        self.cg_dirs = [f"{cg}/system.slice", f"{user}/app.slice", f"{user}/background.slice"]
+        conf = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+        self.unit_dirs = [self.root + d for d in (
+            "/etc/systemd/system", "/etc/systemd/user", "/usr/lib/systemd/system", "/usr/lib/systemd/user",
+            os.path.join(conf, "systemd/user"))]
+        self.services = None
+
+    def close(self):
+        for fd in self.fds.values():
+            os.close(fd)
+        self.fds.clear()
+
+    # -- pressure -----------------------------------------------------------------
+
+    def _psi(self, mono):
+        out = {}
+        elapsed = (mono - self.psi_t) * 1e6 if self.psi_t is not None else 0
+        for key, name in PSI:
+            cur = psi_some_total(_read(f"{self.root}/proc/pressure/{name}"))
+            out[key] = round(psi_share(self.psi_prev.get(key), cur, elapsed), 3)
+            self.psi_prev[key] = cur
+        self.psi_t = mono
+        return out
+
+    # -- processes ----------------------------------------------------------------
+
+    def _refresh_pids(self):
+        try:
+            now = {int(x) for x in os.listdir(f"{self.root}/proc") if x.isdigit()}
+        except OSError:
+            return
+        now.discard(self.self_pid)
+        for p in list(self.fds):
+            if p not in now:
+                os.close(self.fds.pop(p))
+        for p in now - self.fds.keys():
+            try:
+                self.fds[p] = os.open(f"{self.root}/proc/{p}/stat", os.O_RDONLY)
+            except OSError:
+                pass
+
+    def _scan(self, mono):
+        rows = {}
+        for p, fd in list(self.fds.items()):
+            try:
+                data = os.pread(fd, 4096, 0)
+            except OSError:
+                data = b""
+            st = parse_stat(data.decode("utf-8", "replace")) if data else None
+            if st is None:
+                os.close(self.fds.pop(p))
+                continue
+            rows[p] = st
+        dt = mono - self.scan_t if self.scan_t is not None else 0
+        game = descendants({p: st[2] for p, st in rows.items()}, self.pid)
+        used = []
+        for p, (_, comm, _, ticks) in rows.items():
+            if p in self.ticks:
+                c = cores(ticks - self.ticks[p], dt, self.clk)
+                if c > 0:
+                    used.append((comm, c, 1 if p in game else 0))
+        self.ticks = {p: st[3] for p, st in rows.items()}
+        self.scan_t = mono
+        used.sort(key=lambda r: -r[1])
+        self.top = [[comm, round(c, 2), g] for comm, c, g in used[:3]]
+        self.fz = fossilize_cores([(comm, c) for comm, c, _ in used])
+
+    # -- caches -------------------------------------------------------------------
+
+    def _caches(self):
+        nv = sum(tree_size(d) for d in self.nv)
+        vk = sum(tree_size(d) for d in self.vk)
+        grew_nv = max(0, nv - self.nv_size) if self.nv_size is not None else 0
+        grew_vk = max(0, vk - self.vk_size) if self.vk_size is not None else 0
+        self.nv_size, self.vk_size = nv, vk
+        return grew_nv, grew_vk
+
+    # -- timers -------------------------------------------------------------------
+
+    def _timers(self):
+        now = set()
+        for d in self.cg_dirs:
+            try:
+                with os.scandir(d) as it:
+                    now.update(e.name for e in it if e.name.endswith(".service") and e.is_dir(follow_symlinks=False))
+            except OSError:
+                pass
+        new = sorted(now - self.services) if self.services is not None else []
+        self.services = now
+        return [s for s in new if any(os.path.exists(f"{u}/{s[:-8]}.timer") for u in self.unit_dirs)]
+
+    # -- one sample ---------------------------------------------------------------
+
+    def sample(self, mono, wall):
+        n = self.n
+        self.n += 1
+        rec = {"t": round(wall, 3)}
+        rec.update(self._psi(mono))
+        if n % self.per_sec == 0:
+            self._refresh_pids()
+        if n % self.proc_every == 0:
+            self._scan(mono)
+        rec["top"] = self.top
+        rec["fz"] = self.fz
+        if n % (self.per_sec * self.proc_every) == 0:
+            rec["nv"], rec["vk"] = self._caches()
+        else:
+            rec["nv"], rec["vk"] = 0, 0
+        rec["tm"] = self._timers()
+        return rec
+
+
+class Ring:
+    """Two segment files; when one is full the other is emptied and used."""
+
+    def __init__(self, out, seg_lines):
+        self.out = out
+        self.seg_lines = seg_lines
+        self.seg = 0
+        self.lines = 0
+        self.f = open(os.path.join(out, "ring.0"), "w")
+
+    def write(self, line):
+        if self.lines >= self.seg_lines:
+            self.f.close()
+            self.seg = 1 - self.seg
+            self.f = open(os.path.join(self.out, f"ring.{self.seg}"), "w")
+            self.lines = 0
+        self.f.write(line + "\n")
+        self.f.flush()
+        self.lines += 1
+
+    def close(self):
+        self.f.close()
+
+
+def _positive(kind):
+    def conv(s):
+        v = kind(s)
+        if not v > 0:
+            raise ValueError(s)
+        return v
+    conv.__name__ = kind.__name__
+    return conv
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="bass-detective")
+    ap.add_argument("--pid", type=_positive(int), required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--nv", action="append", default=[])
+    ap.add_argument("--vk", action="append", default=[])
+    ap.add_argument("--proc-every", type=int, default=1)
+    ap.add_argument("--interval", type=_positive(float), default=0.25)
+    ap.add_argument("--seg-lines", type=_positive(int), default=14400)
+    ap.add_argument("--root", default="")
+    ap.add_argument("--max-samples", type=int, default=0)
+    a = ap.parse_args(argv)
+    every = a.proc_every if 1 <= a.proc_every <= 4 else 1
+
+    stop = []
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
+    try:
+        import resource  # many stat files stay open
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if hard == resource.RLIM_INFINITY or soft < hard:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (hard if hard != resource.RLIM_INFINITY else 65536, hard))
+    except (ImportError, ValueError, OSError):
+        pass
+
+    alive = f"{a.root.rstrip('/')}/proc/{a.pid}"
+    if not os.path.exists(alive):
+        return 0
+    try:
+        os.makedirs(a.out, exist_ok=True)
+        ring = Ring(a.out, a.seg_lines)
+    except OSError as e:
+        print(f"bass-detective: cannot write the session folder {a.out}: {e.strerror}", file=sys.stderr)
+        return 1
+    s = Sampler(a.root, a.pid, a.nv, a.vk, interval=a.interval, proc_every=every)
+    n = 0
+    due = time.monotonic()
+    try:
+        while not stop and os.path.exists(alive):
+            ring.write(json.dumps(s.sample(time.monotonic(), time.time()), separators=(",", ":")))
+            n += 1
+            if a.max_samples and n >= a.max_samples:
+                break
+            due += a.interval
+            wait = due - time.monotonic()
+            if wait < 0:  # fell behind (suspend, a slow disk): skip, never catch up
+                due = time.monotonic()
+                wait = 0
+            if not stop:
+                time.sleep(wait)
+    except OSError as e:
+        print(f"bass-detective: stopped: {e.strerror}", file=sys.stderr)
+        return 1
+    finally:
+        ring.close()
+        s.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

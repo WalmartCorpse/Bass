@@ -6,7 +6,8 @@
 # Run record: $XDG_RUNTIME_DIR/bass/game-run/<pid>, one per running game,
 # named after its bass-game process. KEY=value lines, appended while the game
 # starts; for a key written twice the last line counts. Keys: APPID,
-# TEAR_GROUP, BENCH_START, BENCH_SNAP (lib/bench.sh), HELPERS (space-separated
+# TEAR_GROUP, BENCH_START, BENCH_SNAP (lib/bench.sh), DETECTIVE (the stutter
+# detective's session folder, lib/game-detective.sh), HELPERS (space-separated
 # helper names), SCOPE.
 # It lives in the session's runtime dir, so logout or reboot clears it.
 #
@@ -84,6 +85,29 @@ bass_run_get() {
   done
   ((found == 0)) || return 1
   printf '%s\n' "$v"
+}
+
+# bass_run_stamp <epoch> <pid>: print the name one game run's files get,
+# <YYYYmmdd-HHMMSS>-<pid> (local time): bench runs, detective sessions.
+bass_run_stamp() {
+  [[ "$1" =~ ^[0-9]{1,12}$ && "$2" =~ ^[0-9]+$ ]] || return 2
+  printf '%s-%s\n' "$(date -d "@$1" +%Y%m%d-%H%M%S 2>/dev/null)" "$2"
+}
+
+# bass_keep_newest <n> <dir> <regex> [<skip regex>]: keep the newest <n>
+# entries of <dir> (by modification time) whose names match <regex> and not
+# <skip regex>; remove the older ones (folders with what they hold). Other
+# entries are not touched. 0 also when <dir> is missing.
+bass_keep_newest() {
+  local keep="$1" dir="$2" re="$3" skip="${4:-}" t name i=0
+  [[ "$keep" =~ ^[0-9]+$ ]] || return 2
+  [[ -d "$dir" ]] || return 0
+  while IFS=' ' read -r t name; do
+    [[ -n "$t" && "$name" =~ $re ]] || continue
+    [[ -n "$skip" && "$name" =~ $skip ]] && continue
+    ((i++ < keep)) || rm -rf -- "${dir:?}/$name"
+  done < <(find "$dir" -mindepth 1 -maxdepth 1 -printf '%T@ %f\n' 2>/dev/null | sort -rn)
+  return 0
 }
 
 # bass_game_running: 0 if some game runs: a record whose bass-game process is
