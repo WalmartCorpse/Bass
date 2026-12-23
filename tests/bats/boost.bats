@@ -22,6 +22,39 @@ kde_prev() { echo "$BASS_ROOT$HOME/.local/state/bass/boost-kde-prev"; }
 state_file() { echo "$BASS_ROOT/run/bass/boost"; }
 paused_file() { echo "$BASS_ROOT/run/user/1000/bass/boost-paused"; }
 
+# hold_boost_lock <seconds>: another Boost change that has not finished
+hold_boost_lock() {
+  local rt="$BASS_ROOT/run/user/1000/bass"
+  mkdir -p "$rt"
+  bash -c 'exec 9>"$1"; flock 9; exec sleep "$2"' _ "$rt/boost.lock" "$1" 3>&- &
+  HOLDER=$!
+  for _ in $(seq 40); do flock -n "$rt/boost.lock" true || break; sleep 0.05; done
+}
+
+@test "boost on gives up on a lock held too long and changes nothing (a game must still start)" {
+  command -v flock >/dev/null || skip "flock not installed"
+  hold_boost_lock 20
+  local start=$SECONDS
+  BASS_BOOST_LOCK_WAIT=1 run "$BASS" boost on
+  kill "$HOLDER" 2>/dev/null
+  [ "$status" -ne 0 ]
+  [ "$((SECONDS - start))" -lt 10 ]
+  [[ "$output" == *"another Boost change is still running; Boost was not turned on"* ]]
+  ! grep -q '^pkexec' "$BASS_TEST_LOG" || false
+  ! grep -q '^powerprofilesctl set' "$BASS_TEST_LOG" || false
+}
+
+@test "boost off waits for the lock however long, so an undo is never lost" {
+  command -v flock >/dev/null || skip "flock not installed"
+  "$BASS" boost on
+  : >"$BASS_TEST_LOG"
+  hold_boost_lock 3
+  BASS_BOOST_LOCK_WAIT=1 run "$BASS" boost off
+  [ "$status" -eq 0 ]
+  [ ! -e "$(state_file)" ] || [ "$(cat "$(state_file)")" != on ]
+  grep -q '^pkexec-direct /usr/lib/bass/bass-root boost-off' "$BASS_TEST_LOG"
+}
+
 @test "boost on sets state and calls powerprofilesctl set performance" {
   run "$BASS" boost on
   [ "$status" -eq 0 ]

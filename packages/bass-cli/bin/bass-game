@@ -455,14 +455,19 @@ fi
 
 # start_game [<unit suffix>]: start cmd in the background, in its scope
 # bass-game-<appid>-<pid><suffix> (recorded as SCOPE) when the probe passed;
-# sets child. The scope runs a tiny wrapper that touches a marker just before
-# it execs the game: if systemd-run fails and the marker is absent, the game
-# never started, so finish_game starts it plainly (a game that ran and exited
-# non-zero leaves the marker, so it never starts twice).
+# sets child. After a Stop (TERM, INT or HUP) nothing is started: child stays
+# empty and rc is 143. The scope runs a tiny wrapper that touches a marker just
+# before it execs the game: if systemd-run fails and the marker is absent, the
+# game never started, so finish_game starts it plainly (a game that ran and
+# exited non-zero leaves the marker, so it never starts twice).
 marker=""
 start_game() {
   local scope
   marker=""
+  if ((stopping)); then
+    child="" rc=143
+    return 0
+  fi
   if ((scope_ok)); then
     scope="bass-game-${appid:-0}-$$${1:-}"
     bass_run_record "$$" "SCOPE=$scope.scope" 2>/dev/null
@@ -475,15 +480,19 @@ start_game() {
     "${cmd[@]}" &
   fi
   child=$!
+  # a Stop that came between the check above and here found no child to stop
+  ((!stopping)) || kill -TERM "$child" 2>/dev/null
 }
 
-# wait_game: wait for the game (through trapped signals) and set rc. While
-# the Proton retry's window timer (pf_timer) runs, whichever ends first
-# decides: the timer ending first means the retry has run for the whole
-# window (pf_worked), and the wait goes on for the game.
+# wait_game: wait for the game (through trapped signals) and set rc; at once
+# when none was started (empty child). While the Proton retry's window timer
+# (pf_timer) runs, whichever ends first decides: the timer ending first means
+# the retry has run for the whole window (pf_worked), and the wait goes on for
+# the game.
 pf_timer=""
 wait_game() {
   local p r
+  [[ -n "$child" ]] || return 0
   while :; do
     if [[ -n "$pf_timer" ]]; then
       p=""
@@ -514,6 +523,7 @@ finish_game() {
       echo "bass-game: game priority; starting without it" >&2
       "${cmd[@]}" &
       child=$!
+      ((!stopping)) || kill -TERM "$child" 2>/dev/null
       wait_game
     fi
     rm -f "$marker"
@@ -578,13 +588,14 @@ if [[ -n "$pf_tool" && -z "$G_PROTON_RUN" && -n "$appid" ]] && ((10#$appid > 0))
       echo "bass-game: could not record the bench run; starting without it" >&2
     fi
     start_game -retry
+    pf_retried="$child" # empty when a Stop kept the retry from starting
     finish_game
     if [[ -n "$pf_timer" ]]; then
       kill "$pf_timer" 2>/dev/null
       wait "$pf_timer" 2>/dev/null
       pf_timer=""
     fi
-    if ((!pf_ok)); then
+    if ((!pf_ok)) && [[ -n "$pf_retried" ]]; then
       if bass_proton_crashed "$rc" 0 "$stopping"; then
         bass_proton_notify "$pf_game crashed on start with $pf_from and with $pf_to. Bass changed nothing."
       else

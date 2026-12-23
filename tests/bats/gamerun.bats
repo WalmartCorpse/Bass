@@ -18,6 +18,7 @@ setup() {
 #!/usr/bin/env bash
 printf 'fakegame %s\n' "\$*" >>"$BASS_TEST_LOG"
 cat "$RUN"/* >"$BASS_ROOT/record-during" 2>/dev/null
+ls "$RUN" >"$BASS_ROOT/pid-during" 2>/dev/null
 exit \${FAKEGAME_RC:-0}
 SH
   # a game that runs until the test touches stop-<name>
@@ -93,6 +94,55 @@ lib() {
   [ "$(grep -E '^h[12] ' "$BASS_TEST_LOG" | tr '\n' '|')" = "h1 4242 570 bass-tearing-570|h2 4242 1700000000|" ]
   [ ! -e "$RUN/4242" ]
   [ ! -e "$RUN/4242.down" ]
+}
+
+@test "a hook that hangs is stopped after BASS_HOOK_TIMEOUT; the next hooks and Boost release still run" {
+  local start=$SECONDS
+  BASS_HOOK_TIMEOUT=1 run lib '
+    hang() { sleep 30; echo late >>"$BASS_TEST_LOG"; }
+    next() { echo next >>"$BASS_TEST_LOG"; }
+    BASS_TEARDOWN_HOOKS+=(hang next)
+    bass_run_record 4242 APPID=570 && bass_game_teardown 4242; echo "rc=$?"'
+  [ "$((SECONDS - start))" -lt 10 ]
+  [[ "$output" == "bass-game: hang took longer than 1 s; skipped"*"rc=0" ]]
+  assert_called next
+  ! grep -qx late "$BASS_TEST_LOG" || false
+  [ ! -e "$RUN/4242.down" ]
+  # through bass-game: the game's Boost still goes off
+  use_test_hook
+  cat >>"$BASS_LIB/game-run.sh" <<SH
+_hang_hook() { sleep 30; }
+BASS_TEARDOWN_HOOKS=(_hang_hook _test_hook)
+SH
+  : >"$BASS_TEST_LOG"
+  start=$SECONDS
+  SteamAppId=570 BASS_HOOK_TIMEOUT=1 run "$GAME" fakegame
+  [ "$status" -eq 0 ]
+  [ "$((SECONDS - start))" -lt 10 ]
+  grep -q '^hook [0-9]* APPID=570$' "$BASS_TEST_LOG"
+  assert_called "bass boost off"
+}
+
+@test "a hung hook is stopped even where TERM is ignored (the watcher while it is being stopped)" {
+  local start=$SECONDS
+  BASS_HOOK_TIMEOUT=1 run lib '
+    trap "" TERM HUP
+    hang() { sleep 30; }
+    BASS_TEARDOWN_HOOKS+=(hang)
+    bass_run_record 4242 APPID=570 && bass_game_teardown 4242 2>/dev/null; echo "rc=$?"'
+  [ "$((SECONDS - start))" -lt 10 ] # a surviving sleep would hold run open
+  [ "$output" = "rc=0" ]
+}
+
+@test "a BASS_HOOK_TIMEOUT that is not a positive number means 60" {
+  local v
+  for v in 0 abc; do
+    BASS_HOOK_TIMEOUT=$v run lib 'h() { sleep 1.3; echo done >>"$BASS_TEST_LOG"; }; BASS_TEARDOWN_HOOKS+=(h)
+      bass_run_record 4242 APPID=1 && bass_game_teardown 4242'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
+  [ "$(grep -cx done "$BASS_TEST_LOG")" -eq 2 ]
 }
 
 @test "teardown without a record returns 0 and runs no hook" {
@@ -262,7 +312,7 @@ SH
   ! grep -q '^bass boost' "$BASS_TEST_LOG" || false
 }
 
-@test "bass_run_record refuses to write once teardown has claimed the record" {
+@test "once teardown has claimed the record, nothing (not even a hook) can write it back" {
   mkdir -p "$RUN"
   echo APPID=570 >"$RUN/4242.down"
   run lib 'bass_run_record 4242 SCOPE=late.scope'
@@ -370,10 +420,9 @@ ntsync_tree() {
 }
 
 @test "bass-game starts the ntsync helper 30 s after the game starts, for a game with an app id" {
-  # bass-game's own pid comes from its watcher unit name (--unit=bass-game-boost-$$)
   SteamAppId=730 run "$GAME" fakegame
   local pid
-  pid="$(grep -o 'bass-game-boost-[0-9]*' "$BASS_TEST_LOG" | head -1 | sed 's/.*-//')"
+  pid="$(grep -x '[0-9]*' "$BASS_ROOT/pid-during")" # bass-game's pid names its record
   [[ "$pid" =~ ^[0-9]+$ ]]
   grep -qx "systemd-run --user --quiet --collect --unit=bass-game-helper-$pid-ntsync -- /usr/bin/bass-game --helper ntsync $pid 30" "$BASS_TEST_LOG"
   # no app id (or 0): no helper

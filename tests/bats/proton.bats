@@ -414,3 +414,53 @@ echo native >>"$BASS_TEST_LOG"; exit 1' >"$BASS_ROOT/game/native"
   [ ! -e "$AUTO" ]
   [[ "$(notified)" == *"Bass started it again with Proton Experimental"*"Bass changed nothing." ]]
 }
+
+# --- Stop (TERM) before the game, or before the retry, is running ---
+
+@test "TERM during the scope probe: the game never starts, the teardown runs, exit 143" {
+  mkdir -p "$BASS_ROOT/slow"
+  cat >"$BASS_ROOT/slow/systemd-run" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *"-- true") echo probing >>"$BASS_TEST_LOG"; sleep 2 ;;
+esac
+exec "$BASS_REPO_DIR/tests/stubs/systemd-run" "\$@"
+SH
+  chmod +x "$BASS_ROOT/slow/systemd-run"
+  PATH="$BASS_ROOT/slow:$PATH" SteamAppId=1422450 STEAM_COMPAT_TOOL_PATHS="$GE:$SLR" "$GAME" \
+    "$SLR/_v2-entry-point" --verb=waitforexitandrun -- "$GE/proton" waitforexitandrun "$BASS_ROOT/game/Game.exe" 3>&- >/dev/null 2>&1 &
+  local pid=$!
+  for _ in $(seq 50); do grep -q '^probing' "$BASS_TEST_LOG" && break; sleep 0.1; done
+  grep -q '^probing' "$BASS_TEST_LOG"
+  kill -TERM "$pid"
+  local rc=0
+  wait "$pid" || rc=$?
+  [ "$rc" -eq 143 ]
+  [ "$(calls)" = "bass boost on --game --sched|bass boost off|" ]
+  ! grep -q '^systemd-run .*--unit=bass-game-1422450-' "$BASS_TEST_LOG" || false
+  [ -z "$(ls -A "$BASS_ROOT/run/user/1000/bass/game-run" 2>/dev/null)" ]
+}
+
+@test "TERM just before the Proton retry: the retry never starts, and nothing says it did" {
+  local lib="$BASS_ROOT/testlib" f
+  mkdir -p "$lib"
+  for f in "$BASS_REPO_DIR"/packages/bass-cli/lib/*.sh; do ln -s "$f" "$lib/"; done
+  rm -f "$lib/game-proton.sh"
+  # Stop arrives while bass-game is naming the fallback tool, after its own
+  # check and before the retry is launched
+  cat >"$lib/game-proton.sh" <<SH
+. "$BASS_REPO_DIR/packages/bass-cli/lib/game-proton.sh"
+eval "\$(declare -f bass_proton_label | sed '1s/bass_proton_label/_real_label/')"
+bass_proton_label() {
+  case "\$1" in *Experimental) kill -TERM "\$\$" ;; esac
+  _real_label "\$1"
+}
+SH
+  tool_rc "$GE" 0 1
+  BASS_LIB="$lib" play "$GE"
+  [ "$status" -eq 143 ]
+  [ "$(calls)" = "bass boost on --game --sched|proton GE-Proton10-25|bass boost off|" ]
+  [ ! -e "$AUTO" ]
+  [ -z "$(notified)" ]
+  [ -z "$(ls -A "$BASS_ROOT/run/user/1000/bass/game-run" 2>/dev/null)" ]
+}

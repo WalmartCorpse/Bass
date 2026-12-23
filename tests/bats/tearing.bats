@@ -201,6 +201,24 @@ SH
   [ -z "$(find "$BASS_ROOT/run" -name '*.js')" ]
 }
 
+@test "the winclass helper unloads its KWin script and removes it when stopped midway" {
+  mkdir -p "$BASS_ROOT/proc/100" "$BASS_ROOT/proc/101" "$RUN"
+  echo '100 (bass-game) S 1 100' >"$BASS_ROOT/proc/100/stat"
+  echo '101 (cs2) S 100 100' >"$BASS_ROOT/proc/101/stat"
+  echo APPID=730 >"$RUN/100"
+  echo 7 >"$FX/qdbus6"
+  "$GAME" --helper winclass 100 0 3>&- >/dev/null 2>&1 & local pid=$!
+  for _ in $(seq 100); do grep -q '^journalctl' "$BASS_TEST_LOG" && break; sleep 0.05; done
+  grep -q '^journalctl' "$BASS_TEST_LOG"
+  [ -n "$(find "$BASS_ROOT/run" -name 'winclass-*.js')" ]
+  kill -TERM "$pid"
+  local rc=0
+  wait "$pid" || rc=$?
+  [ "$rc" -eq 143 ]
+  [ "$(grep -c '^qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript bass-winclass-' "$BASS_TEST_LOG")" -eq 1 ]
+  [ -z "$(find "$BASS_ROOT/run" -name '*.js')" ]
+}
+
 @test "two games: each removes only its own group" {
   "$BASS" game set 730 tearing=on
   "$BASS" game set 570 tearing=on
@@ -384,7 +402,9 @@ SH
   cmp "$RULES" "$BASS_ROOT/owner-rules"
   [ ! -e "$RUN/$pid" ] && [ ! -e "$RUN/$pid.down" ]
   # run again (a hook may run twice after a kill): nothing changes
-  run lib '_tear_rule_teardown 1; _tear_rule_remove 730'
+  printf 'APPID=730\nTEAR_GROUP=bass-tearing-730\n' >"$RUN/$pid.down"
+  run lib "_tear_rule_teardown $pid"
+  [ "$status" -eq 0 ]
   cmp "$RULES" "$BASS_ROOT/owner-rules"
 }
 

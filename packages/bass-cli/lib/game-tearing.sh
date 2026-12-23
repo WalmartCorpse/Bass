@@ -240,6 +240,16 @@ _tear_rule_teardown() {
   _tear_rule_remove "$id"
 }
 
+# _tear_winclass_cleanup: unload the winclass script and remove its file, once
+# (globals: the EXIT trap runs after the helper's locals are gone).
+_tear_winclass_cleanup() {
+  [[ -n "${_tear_wc_js:-}" ]] || return 0
+  local js="$_tear_wc_js"
+  _tear_wc_js=""
+  _tear_kwin /Scripting org.kde.kwin.Scripting.unloadScript "bass-winclass-$_tear_wc_tok" >/dev/null
+  rm -f "$js"
+}
+
 # bass_helper_winclass <pid>: the winclass helper (bass_run_helper, 60 s into
 # a native game with tearing on and no WINCLASS yet). Loads a one-shot KWin
 # script through org.kde.kwin.Scripting that prints, for each window whose pid
@@ -250,6 +260,8 @@ _tear_rule_teardown() {
 # info message passes the default log filter where debug may not. Idempotent:
 # each run has its own token, script file and script name, and the class is
 # written by an atomic rename (bass_game_auto_set). 1 if no class was found.
+# Stopped midway (the teardown stops the helper's unit), it still unloads its
+# script and removes the file (TERM and EXIT traps).
 bass_helper_winclass() {
   local pid="$1" appid p pids="" tok js since sid cls="" try
   appid="$(bass_run_get "$pid" APPID)" || return 0
@@ -265,7 +277,10 @@ bass_helper_winclass() {
   [[ "$tok" =~ ^[0-9a-f]{16}$ ]] || return 1
   js="$(_tear_rt)/winclass-$tok.js"
   mkdir -p "${js%/*}" 2>/dev/null || return 1
-  cat >"$js" 2>/dev/null <<JS || { rm -f "$js"; return 1; }
+  _tear_wc_tok="$tok" _tear_wc_js="$js"
+  trap _tear_winclass_cleanup EXIT
+  trap '_tear_winclass_cleanup; exit 143' TERM
+  cat >"$js" 2>/dev/null <<JS || { _tear_winclass_cleanup; return 1; }
 // Bass: the window class of game $appid (one-shot; bass-game winclass helper)
 (function () {
   var pids = [$pids];
@@ -290,8 +305,7 @@ JS
       ((try < 5)) && sleep 1
     done
   fi
-  _tear_kwin /Scripting org.kde.kwin.Scripting.unloadScript "bass-winclass-$tok" >/dev/null
-  rm -f "$js"
+  _tear_winclass_cleanup
   [[ "$cls" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || return 1
   bass_game_auto_set "$appid" WINCLASS "$cls"
 }

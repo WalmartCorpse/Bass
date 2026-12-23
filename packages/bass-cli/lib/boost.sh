@@ -244,7 +244,8 @@ _boost_root_args() {
   return 0
 }
 
-# _boost_locked <fn> [args]: run <fn> under the shared Boost lock (blocking).
+# _boost_locked <fn> [args]: run <fn> under the shared Boost lock (blocking;
+# with _boost_wait=<seconds> set, give up after that and return 1, <fn> not run).
 # <fn> runs in a subshell without the lock's fd, so nothing it leaves running
 # (the GameMode holder) keeps the lock; the lock is held until <fn> is done.
 # Without flock it just runs.
@@ -252,7 +253,18 @@ _boost_locked() {
   local rt fd="" rc=0
   rt="$(_boost_rt)"
   if command -v flock >/dev/null 2>&1 && mkdir -p "$rt" && exec {fd}>"$rt/boost.lock"; then
-    flock "$fd" || _boost_note "could not take the Boost lock, going on without it"
+    if [[ -n "${_boost_wait:-}" ]]; then
+      flock -E 75 -w "$_boost_wait" "$fd" || rc=$?
+      if ((rc == 75)); then
+        exec {fd}>&-
+        _boost_note "another Boost change is still running; Boost was not turned on"
+        return 1
+      fi
+      ((rc == 0)) || _boost_note "could not take the Boost lock, going on without it"
+      rc=0
+    else
+      flock "$fd" || _boost_note "could not take the Boost lock, going on without it"
+    fi
     ("$@") {fd}>&- || rc=$?
     exec {fd}>&-
     return "$rc"
@@ -261,8 +273,18 @@ _boost_locked() {
   return "$rc"
 }
 
-_boost_on() { _boost_locked _boost_on_locked; }
-_boost_off() { _boost_locked _boost_off_locked; }
+# Turning on waits at most BASS_BOOST_LOCK_WAIT seconds (default 30): bass-game
+# runs it before the game starts. Turning off waits however long, so an undo is
+# never lost.
+_boost_on() {
+  local _boost_wait="${BASS_BOOST_LOCK_WAIT:-30}"
+  [[ "$_boost_wait" =~ ^[0-9]{1,4}$ ]] || _boost_wait=30
+  _boost_locked _boost_on_locked
+}
+_boost_off() {
+  local _boost_wait=""
+  _boost_locked _boost_off_locked
+}
 
 _boost_on_locked() {
   local args=()

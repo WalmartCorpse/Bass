@@ -29,7 +29,9 @@
 # LD_PRELOAD/LD_LIBRARY_PATH, with stdin from /dev/null. It can still read the
 # record with bass_run_get <pid> <KEY> (that falls back to the claimed
 # <pid>.down). A hook that fails or exits stops neither the other hooks nor
-# the teardown. Hooks must be idempotent: a hook interrupted by a kill runs
+# the teardown. A hook still running after BASS_HOOK_TIMEOUT seconds (default
+# 60) is stopped and skipped, so a stuck one never keeps the others or Boost's
+# release waiting. Hooks must be idempotent: a hook interrupted by a kill runs
 # again when the watcher finishes the teardown.
 #
 # Helpers: bass_run_helper <name> <pid> <delay> starts a one-shot unit
@@ -58,6 +60,8 @@ bass_run_record() {
     [[ "$kv" =~ ^[A-Z][A-Z0-9_]*= && "$kv" != *$'\n'* ]] || return 2
   done
   d="$(bass_run_dir)"
+  # check and append are two steps: a teardown claiming the record between them
+  # is not stopped from doing so
   [[ ! -e "$d/$pid.down" ]] || return 1
   mkdir -p "$d" 2>/dev/null || return 1
   printf '%s\n' "$@" >>"$d/$pid" 2>/dev/null || return 1
@@ -153,6 +157,35 @@ bass_game_tree_pids() {
   done
 }
 
+# _bass_hook_wait <hook> <job pid>: wait for the hook's subshell, at most
+# BASS_HOOK_TIMEOUT seconds (a positive integer, else 60). Then TERM to it and
+# its children; KILL a second later to what ignored that (the watcher ignores
+# TERM while it is being stopped, and its hooks inherit that).
+_bass_hook_wait() {
+  local h="$1" job="$2" max="${BASS_HOOK_TIMEOUT:-60}" i=0
+  local -a tree
+  [[ "$max" =~ ^[1-9][0-9]{0,5}$ ]] || max=60
+  while kill -0 "$job" 2>/dev/null; do
+    if ((i++ >= max * 20)); then
+      echo "bass-game: $h took longer than $max s; skipped" >&2
+      # listed first: once the subshell is gone they are no longer its
+      # children. The subshell goes first, so it cannot run its next command.
+      read -r -d '' -a tree < <(ps -o pid= --ppid "$job" 2>/dev/null)
+      tree=("$job" "${tree[@]}")
+      kill -TERM "${tree[@]}" 2>/dev/null
+      for ((i = 0; i < 20; i++)); do
+        kill -0 "${tree[@]}" 2>/dev/null || break
+        sleep 0.05
+      done
+      kill -KILL "${tree[@]}" 2>/dev/null
+      break
+    fi
+    sleep 0.05
+  done
+  wait "$job" 2>/dev/null
+  return 0
+}
+
 # bass_game_teardown <pid>: the game's one teardown (see the top of this
 # file). 0 at once if the record is gone (already torn down, or never made).
 bass_game_teardown() {
@@ -188,7 +221,8 @@ bass_game_teardown() {
       exec {lockfd}<&-
       unset LD_PRELOAD LD_LIBRARY_PATH
       "$h" "$pid"
-    ) </dev/null || true
+    ) </dev/null &
+    _bass_hook_wait "$h" "$!"
     printf 'DONE=%s\n' "$h" >>"$d/$pid.down" 2>/dev/null
   done
   helpers="$(bass_run_get "$pid" HELPERS)"
