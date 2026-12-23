@@ -199,3 +199,63 @@ def test_games_reset_form_clears_stutter_and_tune(qapp):
     page._reset_form()
     assert not page.stutter.isChecked() and page.tune_btn.text() == "Find best settings"
     assert not page.tune_note.isVisibleTo(page) and not page.causes_view.isVisibleTo(page)
+
+
+def saved(client):
+    return [c[2] for c in client.calls if c[0] == "set"]
+
+
+def save(qapp, page):
+    page.save_btn.click()
+    _wait(qapp, lambda: page._loaded and not page._busy and page.save_btn.isEnabled()
+          and page.status.text() not in ("", "Loading..."))
+    _wait(qapp, lambda: False, 0.1)
+
+
+def test_games_save_sends_only_what_the_owner_changed_and_reloads(qapp):
+    C = type("C", (Tune,), {"profile": {"ntsync": True, "fps_cap": "off"}})
+    w, page = _games(qapp, C())
+    w.client.profile = {"ntsync": False, "fps_cap": "auto"}   # tune kept settings meanwhile
+    page.args.setText("-dx11")
+    save(qapp, page)
+    assert saved(w.client) == [{"args": "-dx11"}]
+    assert page.status.text().startswith("Saved.")
+    assert not page.ntsync.isChecked() and page.fps_cap.currentData() == "auto"   # the form reloaded
+    page.measure_btn.click()   # and counts as saved
+    _wait(qapp, lambda: any(c[0] == "arm" for c in w.client.calls))
+
+
+def test_games_untouched_save_with_a_profile_sends_nothing(qapp):
+    w, page = _games(qapp, Tune())
+    w.client.profile = {"ntsync": False}
+    save(qapp, page)
+    assert saved(w.client) == [] and page.status.text() == "Nothing to save."
+    assert not page.ntsync.isChecked()
+
+
+def test_games_untouched_save_without_a_profile_sends_the_whole_form(qapp):
+    w, page = _games(qapp, Tune(), row=1)   # Dota 2: no profile yet
+    whole = page.values()
+    save(qapp, page)
+    assert saved(w.client) == [whole] and page.status.text().startswith("Saved.")
+
+
+def test_games_failed_save_keeps_the_edits(qapp):
+    class Broken(Tune):
+        def set_game(self, appid, **values): raise BassError("no room")
+    _w, page = _games(qapp, Broken())
+    page.args.setText("-dx11")
+    save(qapp, page)
+    assert page.status.text() == "That did not work: no room" and page.args.text() == "-dx11"
+
+
+def test_games_deleting_results_reads_the_report_again(qapp, monkeypatch):
+    C = type("C", (Tune,), {"report": {"watched": True, "causes": [], "more": 0}})
+    w, page = _games(qapp, C())
+    assert page.causes_view.isVisibleTo(page)
+    answer(monkeypatch, QMessageBox.StandardButton.Yes)
+    w.client.report = {}   # the logs went with the results
+    page.bench_clear_btn.show()
+    page.bench_clear_btn.click()
+    _wait(qapp, lambda: not page.causes_view.isVisibleTo(page))
+    assert not page.causes_view.isVisibleTo(page)

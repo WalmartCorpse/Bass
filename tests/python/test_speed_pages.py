@@ -330,7 +330,7 @@ class Games(FakeClient):
 
     def set_game(self, appid, **values):
         self.calls.append(("set", appid, values))
-        if values["proton"] != self.profile.get("proton", ""):   # what bass game set does
+        if "proton" in values and values["proton"] != self.profile.get("proton", ""):   # what bass game set does
             self.profile = {**self.profile, "proton": values["proton"], "proton_run": "", "proton_run_label": ""}
 
     def bench_show(self, appid): return self.bench
@@ -399,6 +399,8 @@ def test_games_speed_values_load_and_save(qapp):
     Set = type("Set", (Games,), {"profile": {"sched": "off", "gpu_lock": "on", "tearing": "off", "ntsync": False}})
     w, page = _games(qapp, Set())
     assert not page.ntsync.isChecked()
+    assert page.values() == page._saved
+    page._saved = {}   # as if every setting had just been changed
     page.save_btn.click()
     _wait(qapp, lambda: any(c[0] == "set" for c in w.client.calls))
     v = next(c for c in w.client.calls if c[0] == "set")[2]

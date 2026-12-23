@@ -353,40 +353,44 @@ class GamesPage(Page):
             if err or p is None:
                 self.say(f"Could not read the profile: {err}")
                 return
-            self.args.setText(p.args)
-            i = self.ultrawide.findData(p.ultrawide)
-            self.ultrawide.setCurrentIndex(max(i, 0))
-            self.surround.setChecked(p.surround)
-            self.sound.setItemText(0, AUTO_COMP if p.competitive else AUTO_FULL)
-            self.sound.setCurrentIndex(max(self.sound.findData(p.sound), 0))
-            self.boost.setChecked(p.boost)
-            self.mangohud.setChecked(p.mangohud)
-            self.framegen.setChecked(p.framegen)
-            self.mult.setCurrentIndex(max(self.mult.findData(p.framegen_mult), 0))
-            self.dlss.setChecked(p.dlss)
-            i = self.fps_cap.findData(p.fps_cap)
-            if i < 0:  # a custom number from `bass game set`: keep it
-                self.fps_cap.addItem(p.fps_cap, p.fps_cap)
-                i = self.fps_cap.count() - 1
-            self.fps_cap.setCurrentIndex(i)
-            self.proton.setText(p.proton)
-            self._competitive = p.competitive
-            for combo, value in ((self.sched, p.sched), (self.gpu_lock, p.gpu_lock), (self.tearing, p.tearing)):
-                combo.setCurrentIndex(max(combo.findData(value), 0))
-            self.ntsync.setChecked(p.ntsync)
-            self.ntsync_note.setText(f"NTSync: {p.ntsync_last} (last run)")
-            self.ntsync_note.setVisible(bool(p.ntsync_last))
-            self.stutter.setChecked(p.stutter)
-            self._show_proton(p)
-            self._sync_speed()
-            self._saved = self.values()
-            self._loaded = True
-            self._sync_enabled()
+            self._fill(p)
             self.say("")
         call_async(lambda: self.client.game(appid), done, self)
         self._load_bench(appid)
         self._load_tune(appid)
         self._load_report(appid)
+
+    def _fill(self, p):
+        """Show a profile; from here on it is what counts as saved."""
+        self.args.setText(p.args)
+        i = self.ultrawide.findData(p.ultrawide)
+        self.ultrawide.setCurrentIndex(max(i, 0))
+        self.surround.setChecked(p.surround)
+        self.sound.setItemText(0, AUTO_COMP if p.competitive else AUTO_FULL)
+        self.sound.setCurrentIndex(max(self.sound.findData(p.sound), 0))
+        self.boost.setChecked(p.boost)
+        self.mangohud.setChecked(p.mangohud)
+        self.framegen.setChecked(p.framegen)
+        self.mult.setCurrentIndex(max(self.mult.findData(p.framegen_mult), 0))
+        self.dlss.setChecked(p.dlss)
+        i = self.fps_cap.findData(p.fps_cap)
+        if i < 0:  # a custom number from `bass game set`: keep it
+            self.fps_cap.addItem(p.fps_cap, p.fps_cap)
+            i = self.fps_cap.count() - 1
+        self.fps_cap.setCurrentIndex(i)
+        self.proton.setText(p.proton)
+        self._competitive = p.competitive
+        for combo, value in ((self.sched, p.sched), (self.gpu_lock, p.gpu_lock), (self.tearing, p.tearing)):
+            combo.setCurrentIndex(max(combo.findData(value), 0))
+        self.ntsync.setChecked(p.ntsync)
+        self.ntsync_note.setText(f"NTSync: {p.ntsync_last} (last run)")
+        self.ntsync_note.setVisible(bool(p.ntsync_last))
+        self.stutter.setChecked(p.stutter)
+        self._show_proton(p)
+        self._sync_speed()
+        self._saved = self.values()
+        self._loaded = True
+        self._sync_enabled()
 
     def _show_proton(self, p):
         self.proton_note.setText(PROTON_NOTE.format(p.proton_run_label or p.proton_run))
@@ -470,22 +474,45 @@ class GamesPage(Page):
         call_async(lambda: fn(appid), finished, self)
 
     def save(self):
+        """Send only what the owner changed: bass tune (or Bass itself) may
+        have written other settings since the form was loaded."""
         vals = self.values()
+        changed = {k: v for k, v in vals.items() if self._saved.get(k) != v}
 
-        def done(appid, _r, err):
-            self.say(f"That did not work: {err}" if err else
-                     "Saved. It applies the next time the game starts (a new Proton version: press the Steam button below).")
-            if not err:
-                if self.current == appid:
-                    self._saved = vals
-                self._reload_proton(appid)
-        self._act(lambda appid: self.client.set_game(appid, **vals), done)
+        def write(appid):
+            send = changed
+            if not send:
+                if any(g.appid == appid and g.profile for g in self.client.games()):
+                    return False
+                send = vals   # no profile yet: Save creates it
+            self.client.set_game(appid, **send)
+            return True
 
-    def _reload_proton(self, appid):
-        """A new Proton version drops Bass's own choice: show what is left."""
+        def done(appid, wrote, err):
+            if err:
+                self.say(f"That did not work: {err}")
+                return
+            self.say("Saved. It applies the next time the game starts (a new Proton version: press the Steam button "
+                     "below)." if wrote else "Nothing to save.")
+            if self.current == appid:
+                self._saved = vals
+                self._reload_form(appid)
+        self._act(write, done)
+
+    def _reload_form(self, appid):
+        """After Save: show the profile as it is now. Nothing can be pressed
+        until then; if it can't be read, the form stays as it is."""
+        self._loaded = False
+        self._sync_enabled()
+
         def done(p, err):
-            if self.current == appid and self._loaded and not err and p is not None:
-                self._show_proton(p)
+            if self.current != appid:
+                return
+            if err or p is None:
+                self._loaded = True
+                self._sync_enabled()
+            else:
+                self._fill(p)
         call_async(lambda: self.client.game(appid), done, self)
 
     def add(self):
@@ -542,4 +569,5 @@ class GamesPage(Page):
             if self.current == appid:
                 self._load_bench(appid)
                 self._load_tune(appid)
+                self._load_report(appid)   # deleting results removes logs
         self._act(fn, done)
