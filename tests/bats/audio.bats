@@ -1049,6 +1049,7 @@ input() {
   printf '{"index":%s,"sink":%s,"sample_specification":"float32le %sch 48000Hz","properties":{%s}}' \
     "$1" "$2" "$3" "${4:+\"bass.game.sound\":\"$4\"}"
 }
+scans() { grep -c '^pactl -f json list sink-inputs' "$BASS_TEST_LOG" || true; }
 moves() { grep '^pactl move-sink-input' "$BASS_TEST_LOG" || true; }
 # stereo_scan: one pass of the helper, as bass-game has it
 stereo_scan() {
@@ -1112,10 +1113,11 @@ helper_started() { grep -q '^systemd-run .*--helper stereo' "$BASS_TEST_LOG"; }
     helper=$!
     # it keeps scanning while the game runs
     for _ in $(seq 100); do
-      (($(moves | wc -l) >= 2)) && break
+      (($(scans) >= 2)) && break
       sleep 0.05
     done
-    (($(moves | wc -l) >= 2))
+    (($(scans) >= 2))
+    [ "$(moves | wc -l)" -eq 1 ]
     if [[ "$how" == dies ]]; then
       kill "$game"
       wait "$game" || true
@@ -1147,4 +1149,55 @@ helper_started() { grep -q '^systemd-run .*--helper stereo' "$BASS_TEST_LOG"; }
   play
   [ "$status" -eq 0 ]
   ((SECONDS - t < 15))
+}
+
+@test "the stereo helper moves each stream only once, so the owner can move it back" {
+  # the stream stays listed on the 7.1 sink: the owner put it back there
+  stereo_fx 50 52 "$(input 7 50 2 surround)"
+  run bash -c 'source "$BASS_LIB/common.sh"; source "$BASS_LIB/audio-hear.sh"
+    bass_hear_stereo_scan; bass_hear_stereo_scan'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'1\n0' ]
+  [ "$(moves)" = "pactl move-sink-input 7 bass_hear_game_stereo" ]
+  # a move that failed is tried again
+  : >"$BASS_TEST_LOG"
+  echo '1 move-sink-input*' >"$FX/pactl.rc"
+  run bash -c 'source "$BASS_LIB/common.sh"; source "$BASS_LIB/audio-hear.sh"
+    bass_hear_stereo_scan; bass_hear_stereo_scan'
+  [ "$output" = $'0\n0' ]
+  [ "$(moves | wc -l)" -eq 2 ]
+}
+
+@test "pactl failing or hanging after the sink list: the game starts and the scan ends" {
+  stereo_fx 50 52 "$(input 7 50 2 surround)"
+  hear_launch surround
+  mkdir -p "$FX/bin"
+  # BROKEN names the call that goes wrong, HOW is "exit 1" or "exec sleep 30"
+  cat >"$FX/bin/pactl" <<'X'
+#!/bin/sh
+printf 'pactl %s\n' "$*" >>"$BASS_TEST_LOG"
+case "$*" in
+  *"$BROKEN"*) eval "$HOW" ;;
+  "list short sinks") cat "$BASS_STUB_FIXTURES/pactl.list.short" ;;
+  *"list sink-inputs") cat "$BASS_STUB_FIXTURES/pactl.list.sink-inputs" ;;
+esac
+X
+  chmod +x "$FX/bin/pactl"
+  PATH="$FX/bin:$PATH"
+  local call how t
+  for call in "list sink-inputs" move-sink-input; do
+    for how in "exit 1" "exec sleep 30"; do
+      export BROKEN="$call" HOW="$how"
+      : >"$BASS_TEST_LOG"
+      t=$SECONDS
+      run stereo_scan
+      [ "$status" -eq 0 ]
+      [ "$output" = 0 ]
+      grep -q -- "$call" "$BASS_TEST_LOG" # the broken call was reached
+      ((SECONDS - t < 10))
+      play
+      [ "$status" -eq 0 ]
+      helper_started
+    done
+  done
 }

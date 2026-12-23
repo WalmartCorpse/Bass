@@ -559,9 +559,14 @@ bass_hear_live() {
 # and fills only the fronts cannot be told apart.
 _hear_pactl() { env -u LD_PRELOAD -u LD_LIBRARY_PATH timeout 2 pactl "$@" 2>/dev/null </dev/null; }
 
+# The streams moved so far, by sink-input index, in the helper's shell: each
+# is moved once, so one the owner moves back to bass_hear_game stays there.
+declare -gA _HEAR_STEREO_MOVED
+
 # bass_hear_stereo_scan: one pass; print the number of streams moved. Moved:
 # a game's stream (bass.game.sound=surround) with 2 channels that is on
-# bass_hear_game. 7.1 streams and streams on any other sink are left alone.
+# bass_hear_game and was not moved before. 7.1 streams and streams on any
+# other sink are left alone.
 bass_hear_stereo_scan() {
   local sinks inputs from i n=0
   sinks="$(_hear_pactl list short sinks)" || sinks=""
@@ -569,8 +574,10 @@ bass_hear_stereo_scan() {
   if [[ "$from" =~ ^[0-9]+$ ]] && cut -f2 <<<"$sinks" | grep -qx bass_hear_game_stereo &&
     inputs="$(_hear_pactl -f json list sink-inputs)"; then
     while IFS= read -r i; do
-      [[ "$i" =~ ^[0-9]+$ ]] || continue
-      _hear_pactl move-sink-input "$i" bass_hear_game_stereo >/dev/null && n=$((n + 1))
+      [[ "$i" =~ ^[0-9]+$ && -z "${_HEAR_STEREO_MOVED[$i]:-}" ]] || continue
+      _hear_pactl move-sink-input "$i" bass_hear_game_stereo >/dev/null || continue
+      _HEAR_STEREO_MOVED[$i]=1
+      n=$((n + 1))
     done < <(jq -r --argjson from "$from" '.[]
       | select(.sink == $from and .properties."bass.game.sound" == "surround"
           and (.sample_specification | tostring | test("^\\S+ 2ch")))
