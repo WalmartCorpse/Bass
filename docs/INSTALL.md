@@ -267,6 +267,7 @@ Control Center, **Games**, pick a game, **Save**, then *Find best settings*. The
 - **Boost already on:** if Bass Boost was already on when the game started (you turned it on, or another game did), that play does not count. After 3 such plays in a row Bass tells you. Turn Boost off and play again.
 - **When it is done**, a popup and the Games page say what happened, for example: *Kept: NTSync off (1% low +6%). Unchanged: gaming scheduler, steady GPU clocks, FPS cap.* **Kept** settings clearly helped and are now saved for that game. "1% low" is how smooth the slowest moments are; "average" is the average frame rate. **Unchanged** means no clear gain, so your setting stays. "Nothing" kept means your settings were already the best.
 - **Stop:** *Stop finding best settings*. Settings Bass already kept stay.
+- **Changing the game's other settings meanwhile** (Boost, overlay, start-window choices) mixes setups between the tests. Start it again for a clean result.
 - *Measure* and deleting a game's results wait until it is done or stopped.
 
 In a terminal: `bass tune <app id>`, `bass tune status`, `bass tune cancel <app id>`.
