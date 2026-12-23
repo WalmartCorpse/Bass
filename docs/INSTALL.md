@@ -206,6 +206,8 @@ The scheduler, GPU clocks, paused tasks, ping stabiliser and fans are part of **
 
 The login screen after a restart now looks like the lock screen: the same picture, font and mouse pointer.
 
+7.1 surround sounds cleaner: loud scenes are mixed more gently so they are not squashed, the deep rumble channel is no longer bent through the virtual head, and stereo games stay stereo. If 7.1 was already on, the change arrives the next time you log in.
+
 ### New in the Control Center
 
 - **Speed & screens**, *While you play*: one line per item above, with a green dot for on. A *Clean up* button appears if shader caches pass 20 GB.

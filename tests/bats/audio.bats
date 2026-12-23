@@ -423,7 +423,8 @@ game = by["bass_hear_game"]
 assert game["capture.props"]["audio.channels"] == 8
 assert len(game["filter.graph"]["inputs"]) == 8 and len(game["filter.graph"]["outputs"]) == 2
 sofa = [x for x in game["filter.graph"]["nodes"] if x["type"] == "sofa"]
-assert len(sofa) == 8 and all(x["config"]["filename"] == "/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa" for x in sofa)
+# 7 HRTF positions: LFE has no direction and bypasses the head model (1.4)
+assert len(sofa) == 7 and all(x["config"]["filename"] == "/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa" for x in sofa)
 assert {x["name"]: x["control"]["Azimuth"] for x in sofa}["spSL"] == 90.0
 # HD 280 PRO correction: preamp + 10 filters per side, oratory1990 values
 eq = [x for x in game["filter.graph"]["nodes"] if x["name"].startswith("eL_")]
@@ -610,6 +611,92 @@ for side in (0, 1):
     assert abs(d) <= 1.0, "surround is %.1f dB from stereo" % d
 PY
   done
+}
+
+@test "1.4: the 7.1 downmix uses ITU-R BS.775 gains (fronts 1.0, centre/sides/rears 0.707, LFE 0.5)" {
+  hear_env
+  "$BASS" audio hear on
+  spa "$PWF" >"$BASS_ROOT/pw.json"
+  hear_py "$BASS_ROOT/pw.json" <<'PY'
+a = sinks(sys.argv[1])["bass_hear_game"]; N = nodes(a)
+assert a["capture.props"]["audio.position"] == ["FL", "FR", "FC", "LFE", "RL", "RR", "SL", "SR"]
+want = {"FL": 1.0, "FR": 1.0, "FC": 0.707, "LFE": 0.5, "RL": 0.707, "RR": 0.707, "SL": 0.707, "SR": 0.707}
+links = a["filter.graph"]["links"]
+for s in ("L", "R"):
+    m = N["mix" + s]
+    assert m["type"] == "builtin" and m["label"] == "mixer", m
+    feeds = {l["input"].split()[-1]: l["output"] for l in links if l["input"].startswith("mix%s:In " % s)}
+    assert len(feeds) == 8, feeds
+    for i, ch in enumerate(a["capture.props"]["audio.position"], 1):
+        # the input wired to "In i" comes from that channel's node
+        src = feeds[str(i)].split(":")[0]
+        assert src == ("lfe" if ch == "LFE" else "sp" + ch), (s, i, ch, src)
+        assert m["control"]["Gain %d" % i] == want[ch], (s, ch, m["control"])
+PY
+  # the numbers are explained where they are set
+  grep -q 'BS.775' "$BASS_REPO_DIR/packages/bass-cli/lib/audio-hear.sh"
+}
+
+@test "1.4: LFE is not run through the head model; it reaches both ear mixers directly" {
+  hear_env
+  "$BASS" audio hear on
+  spa "$PWF" >"$BASS_ROOT/pw.json"
+  hear_py "$BASS_ROOT/pw.json" <<'PY'
+a = sinks(sys.argv[1])["bass_hear_game"]; N = nodes(a); g = a["filter.graph"]
+assert "spLFE" not in N and not any(x["type"] == "sofa" and x["name"].endswith("LFE") for x in g["nodes"])
+assert not any(x.get("control", {}).get("Elevation", 0) < -40 for x in g["nodes"]), "outside the KEMAR set"
+lfe = N["lfe"]
+assert lfe["type"] == "builtin" and lfe["label"] == "copy", lfe
+# the 4th input (LFE in FL FR FC LFE RL RR SL SR) is the copy node
+assert g["inputs"][3] == "lfe:In", g["inputs"]
+dests = sorted(l["input"] for l in g["links"] if l["output"] == "lfe:Out")
+assert dests == ["mixL:In 4", "mixR:In 4"], dests
+PY
+}
+
+@test "1.4: a stereo game is never upmixed into the 7.1 sink (channelmix.upmix = false)" {
+  hear_env
+  for mode in "" eq; do
+    # shellcheck disable=SC2086
+    "$BASS" audio hear on $mode
+    spa "$PUF" >"$BASS_ROOT/pu.json"
+    spa "$PWF" >"$BASS_ROOT/pw.json"
+    python3 - "$BASS_ROOT/pu.json" "$BASS_ROOT/pw.json" <<'PY'
+import json, sys
+rules = json.load(open(sys.argv[1]))["stream.rules"]
+game = [r for r in rules if r["actions"]["update-props"]["target.object"].startswith("bass_hear_game")]
+assert len(game) == 4, game
+for r in game:
+    assert r["actions"]["update-props"]["channelmix.upmix"] is False, r
+# other apps are left as they are
+for r in rules:
+    if r not in game:
+        assert "channelmix.upmix" not in r["actions"]["update-props"], r
+mods = json.load(open(sys.argv[2]))["context.modules"]
+by = {m["args"]["capture.props"]["node.name"]: m["args"] for m in mods}
+for n in ("bass_hear_game", "bass_hear_game_comp", "bass_hear_game_stereo"):
+    assert by[n]["capture.props"]["channelmix.upmix"] is False, n
+PY
+  done
+}
+
+@test "1.4: hear migrate rewrites 1.3 drop-ins (no upmix pin) so the cleaner 7.1 arrives, without restarting sound" {
+  hear_env
+  "$BASS" audio hear on
+  # as Bass 1.3 left them: no channelmix pin, LFE through the head model
+  sed -i '/channelmix.upmix/d' "$PUF" "$PWF"
+  sed -i 's/name = lfe }/name = spLFE }/' "$PWF"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"next time you log in"* ]]
+  grep -q 'channelmix.upmix = false' "$PUF"
+  grep -q 'channelmix.upmix = false' "$PWF"
+  ! grep -q spLFE "$PWF" || false
+  ! grep -q '^systemctl' "$BASS_TEST_LOG" || false
+  # up to date now: a second run says nothing
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "per-game sound rules come before the generic game rule, and a game's own setting wins" {

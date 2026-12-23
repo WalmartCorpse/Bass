@@ -29,6 +29,7 @@
 # clips. "on surround" or "on eq" picks one part; "on" is both.
 # Off removes both files: routing is exactly the 1.0 routing again.
 
+# 1.5: replace with KU100/SADIE II (see research)
 _HEAR_SOFA=/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa
 _HEAR_GOXLR=alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi
 
@@ -134,13 +135,26 @@ EOF
 # any of the three, as in every other Bass sink.
 #
 # Loudness (1.2.1 fix: surround was ~15 dB quieter, mixer 0.35 x preamp
-# 0.51). Each mixer input is now at unity, so one channel's path through the
-# 7.1 sink has the same configured gain as through the stereo sink (mixer 1.0
-# x preamp, against preamp), within the 1 dB target. Assumption: the SOFA
-# HRTF counts as unity gain (the test sums the configured gains in the graph;
-# the HRTF's own level is not part of that sum). Eight channels adding up
-# can now go over 0 dBFS: PipeWire mixes in float, so nothing clips inside the
-# graph, and the limiter at the end holds every game sink at -1 dBFS.
+# 0.51). The front inputs (FL FR) are at unity, so a front channel's path
+# through the 7.1 sink has the same configured gain as through the stereo
+# sink (mixer 1.0 x preamp, against preamp), within the 1 dB target.
+# Assumption: the SOFA HRTF counts as unity gain (the test sums the
+# configured gains in the graph; the HRTF's own level is not part of that
+# sum). Channels adding up can go over 0 dBFS: PipeWire mixes in float, so
+# nothing clips inside the graph, and the limiter at the end holds every game
+# sink at -1 dBFS.
+#
+# Downmix gains (1.4; 1.3 had 1.0 for all eight, so a busy 7.1 scene summed
+# far above one channel and the limiter flattened it). ITU-R BS.775 style,
+# the same numbers as PipeWire's own channelmix defaults (center-level,
+# surround-level 0.707, lfe-level 0.5 in channelmix-ops.h): the fronts carry
+# the mix at 1.0; centre, sides and rears at 0.707 (-3 dB: two such channels
+# summed by power equal one front); LFE at 0.5 (-6 dB, headphones need far
+# less low end than a subwoofer room). In _HEAR_MIX order FL FR FC LFE RL RR
+# SL SR, the mixer's "Gain 1".."Gain 8".
+# LFE has no direction (and the old elevation -60 was outside the MIT KEMAR
+# set's -40..+90), so it skips the head model: a builtin copy feeds it
+# straight to both ear mixers.
 #
 # LSP LV2 plugins (package lsp-plugins-lv2). URIs and control port symbols are
 # from the plugin's own LV2 description, lsp-plugins.lv2/limiter_stereo.ttl
@@ -170,7 +184,7 @@ EOF
 # page_module_filter_chain): { type = lv2 plugin = "<uri>" name = <n>
 # control = { "<port symbol>" = <value> } }; ports are "<name>:<symbol>".
 _HEAR_LSP=http://lsp-plug.in/plugins/lv2
-_HEAR_MIX=1.0
+declare -gA _HEAR_MIX=([FL]=1.0 [FR]=1.0 [FC]=0.707 [LFE]=0.5 [RL]=0.707 [RR]=0.707 [SL]=0.707 [SR]=0.707)
 _HEAR_LIMIT='"th" = 0.891251 "boost" = 0 "lk" = 1.5 "at" = 1.0 "rt" = 20.0'
 _HEAR_COMP='"cm" = 0 "al" = 0.031623 "cr" = 3.0 "at" = 5.0 "rt" = 80.0 "mk" = 1.995262'
 # Competitive tuning, before the compressor: type freq gain q
@@ -201,27 +215,36 @@ _hg_stereo() {
 
 # _hear_game_sink <node> <description> <surround 0|1> <eq 0|1> <comp 0|1>
 _hear_game_sink() {
-  local node="$1" desc="$2" sur="$3" eq="$4" comp="$5" ch az el s i t f g q
+  local node="$1" desc="$2" sur="$3" eq="$4" comp="$5" ch az s i t f g q
   local -a nodes=() links=() ins=()
   local -A head=() tail=()
   local -a chans=(FL FR FC LFE RL RR SL SR)
   local -A azim=([FL]=30 [FR]=330 [FC]=0 [LFE]=0 [RL]=150 [RR]=210 [SL]=90 [SR]=270)
   if ((sur)); then
-    for ch in "${chans[@]}"; do
-      el=0.0
-      [[ "$ch" == LFE ]] && el=-60.0
-      az="${azim[$ch]}"
-      _hg_node "$(printf '{ type = sofa label = spatializer name = sp%s config = { filename = "%s" } control = { "Azimuth" = %s.0 "Elevation" = %s "Radius" = 3.0 } }' \
-        "$ch" "$_HEAR_SOFA" "$az" "$el")"
-      ins+=("sp$ch:In")
-    done
     local gains=""
-    for i in 1 2 3 4 5 6 7 8; do gains+="\"Gain $i\" = $_HEAR_MIX "; done
+    i=1
+    for ch in "${chans[@]}"; do
+      if [[ "$ch" == LFE ]]; then
+        _hg_node "{ type = builtin label = copy name = lfe }"
+        ins+=("lfe:In")
+      else
+        az="${azim[$ch]}"
+        _hg_node "$(printf '{ type = sofa label = spatializer name = sp%s config = { filename = "%s" } control = { "Azimuth" = %s.0 "Elevation" = 0.0 "Radius" = 3.0 } }' \
+          "$ch" "$_HEAR_SOFA" "$az")"
+        ins+=("sp$ch:In")
+      fi
+      gains+="\"Gain $i\" = ${_HEAR_MIX[$ch]} "
+      i=$((i + 1))
+    done
     for s in L R; do
       _hg_node "{ type = builtin label = mixer name = mix$s control = { ${gains% } } }"
       i=1
       for ch in "${chans[@]}"; do
-        links+=("                    { output = \"sp$ch:Out $s\" input = \"mix$s:In $i\" }")
+        if [[ "$ch" == LFE ]]; then
+          links+=("                    { output = \"lfe:Out\" input = \"mix$s:In $i\" }")
+        else
+          links+=("                    { output = \"sp$ch:Out $s\" input = \"mix$s:In $i\" }")
+        fi
         i=$((i + 1))
       done
       tail[$s]="mix$s:Out"
@@ -281,6 +304,7 @@ EOF
                 media.class    = Audio/Sink
                 audio.channels = $1
                 audio.position = [ $2 ]
+                channelmix.upmix = false
                 priority.session = 1000
             }
             playback.props = {
@@ -317,14 +341,18 @@ _hear_pw_conf() {
 }
 
 # _hear_rule <target> <match lines...>
+# Game sinks also get channelmix.upmix = false: a stereo game stays on FL/FR
+# and is never spread into centre and rears, whatever a distro or user sets
+# for PipeWire's channelmix (research 1.4, B1).
 _hear_rule() {
-  local target="$1" m
+  local target="$1" m extra=""
   shift
+  [[ "$target" == bass_hear_game* ]] && extra=" channelmix.upmix = false"
   echo "  {"
   echo "    matches = ["
   for m in "$@"; do echo "      { media.class = \"Stream/Output/Audio\", $m }"; done
   echo "    ]"
-  echo "    actions = { update-props = { target.object = \"$target\" state.restore-target = false } }"
+  echo "    actions = { update-props = { target.object = \"$target\" state.restore-target = false$extra } }"
   echo "  }"
 }
 
@@ -474,7 +502,9 @@ _hear_put() {
 
 # bass_hear_migrate [now]: Bass 1.2 left drop-ins without the competitive and
 # stereo game sinks, the limiter and the per-game rules, and `status` still
-# says on. While hear-better is on and its drop-ins lack them, rewrite both
+# says on; Bass 1.3 left them without the 1.4 7.1 (downmix gains, LFE
+# without HRTF, the channelmix.upmix pin, which marks a 1.4 drop-in).
+# While hear-better is on and its drop-ins lack them, rewrite both
 # with the same parts (surround, eq). No marker: an up-to-date drop-in is
 # left alone, so it runs on every game start (bass-game) and Sound page load.
 # Sound is not restarted (a game or a call may be running): the new sinks
@@ -485,7 +515,8 @@ bass_hear_migrate() {
   pw="$(_hear_pw_file)"
   pu="$(_hear_pulse_file)"
   [[ -f "$pw" ]] || return 0
-  if [[ "$now" != now ]] && grep -q 'bass_hear_game_comp' "$pw" && grep -q 'bass.game.sound' "$pu" 2>/dev/null; then
+  if [[ "$now" != now ]] && grep -q 'bass_hear_game_comp' "$pw" && grep -q 'channelmix.upmix' "$pw" &&
+    grep -q 'bass.game.sound' "$pu" 2>/dev/null && grep -q 'channelmix.upmix' "$pu"; then
     return 0
   fi
   read -r sur eq <<<"$(_hear_parts)"
@@ -499,7 +530,7 @@ bass_hear_migrate() {
     _hear_restart
     echo "7.1 updated; sound restarted."
   else
-    echo "7.1 was updated for Bass 1.3: it switches over next time you log in."
+    echo "7.1 was updated: it switches over next time you log in."
   fi
 }
 

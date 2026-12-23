@@ -284,17 +284,18 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   local D="$BASS_REPO_DIR/docs/INSTALL.md" R="$BASS_REPO_DIR/docs/RELEASE-CHECKS.md" l d14
   grep -q '^## 11. New in Bass 1.4$' "$D"
   for l in 'bass-1.4-x86_64.iso' '1.3.6' 'While you play' 'Speed & screens' 'Network' 'Mouse' 'G703' \
-    'Measure' '1080p' 'Vesktop remembers it' 'What to try first'; do
+    'Measure' '1080p' 'Vesktop remembers it' 'What to try first' '7.1 surround sounds cleaner'; do
     grep -qF -- "$l" "$D" || { echo "INSTALL.md lacks: $l" >&2; return 1; }
   done
   d14="$(sed -n '/^### D14. Bass 1.4$/,/^## E. /p' "$R")"
   [ -n "$d14" ]
-  for l in a b c d e f g h i j k l m n o p; do
+  for l in a b c d e f g h i j k l m n o p q r; do
     grep -q "^- \[ \] \*\*D14$l\. " <<<"$d14" || { echo "no D14$l" >&2; return 1; }
   done
   for l in 'BASS_FAN_CPU_HEADER' 'BASS_FAN_GAME_DEFAULT=auto' 'SERVICE_RESULT=success' 'ATOMIC_ASYNC_PAGE_FLIP' \
     'kde-baloo.service' 'steam_app_1422450' 'BENCH_RUNS=5' 'chrome' 'supportsRotation' 'log out and back in' \
-    '046d:4086' 'bass-test-broken' 'ntsync' 'CPUWeight' '__up' 'ifb-bass' 'nvidia-smi -q -d CLOCK'; do
+    '046d:4086' 'bass-test-broken' 'ntsync' 'CPUWeight' '__up' 'ifb-bass' 'nvidia-smi -q -d CLOCK' \
+    'channelmix.upmix = false' 'pw-top' 'FORMAT' 'Full sound' 'Stereo'; do
     grep -qiF -- "$l" <<<"$d14" || { echo "D14 lacks: $l" >&2; return 1; }
   done
   # F18: the one line that switches the game fan profile off is really there

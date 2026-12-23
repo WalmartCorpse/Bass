@@ -583,6 +583,15 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   ```
   grep -rE '^(Current|Font|CursorTheme)=' /usr/lib/sddm/sddm.conf.d /etc/sddm.conf.d /etc/sddm.conf
   ```
+- [ ] **D14r. Cleaner 7.1.** 7.1 must be set up (Control Center, **Sound**). Log out and in once after the upgrade, then:
+  ```
+  grep -c 'channelmix.upmix = false' ~/.config/pipewire/pipewire.conf.d/60-bass-hear.conf
+  pactl list short sinks | grep -wE 'bass_hear_game(_comp|_stereo)?'
+  ```
+  Pass: a number of 3 or more, and exactly three lines. If the second command shows fewer, the 7.1 sink did not load: **Record** the output of `journalctl --user -u pipewire -b | grep -i filter-chain | tail -n 20`.
+  Then play two games for a few minutes each, using headphones in the game's own audio settings and 7.1/surround where the game offers it: the story game (it should output 7.1) and the small single-player Proton game (it may only output stereo). For each, run `bass game reset <app id>` first so the game-start window shows, untick *Remember for this game*, and leave *7.1 surround* on (the window says "Full sound"). During the game run `pw-top`, find the game's line under `bass_hear_game` and read the FORMAT column (press `q` to quit): **8** means the game sends 7.1, **2** means stereo.
+  Then start the same game again, untick *Remember for this game* and switch *7.1 surround* off (the window says "Stereo"), and play the same scene.
+  **Record**, for each game: the FORMAT number (8 or 2); in Full sound, whether sounds on your left and right come from the sides; which sounds clearer and more detailed, Full sound or Stereo; whether loud scenes (explosions, gunfire) sound squashed or pumping in Full sound; and whether the deep bass is too much, too little or right.
 
 ## E. Safety checks
 
