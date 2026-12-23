@@ -323,7 +323,7 @@ nodrm() {
   is tearing true "Tearing allowed: competitive games (lowest latency)"
   [ "$(echo "$out" | jq -r .tearing_supported)" = unknown ]
   [ ! -e "$BASS_ROOT/run/user/1000/bass/tearing-supported" ]
-  is fans false "Fans: BIOS curve (fan check failed)"
+  is fans false "Fans: not known right now (the fan check did not answer in time)"
   is shader false "Shader cache: size not known right now"
   [ "$(echo "$out" | jq -r .shader_bytes)" = 0 ]
   [ "$(echo "$out" | jq -r .shader_note)" = false ]

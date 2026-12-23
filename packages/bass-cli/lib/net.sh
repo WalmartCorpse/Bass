@@ -40,9 +40,11 @@
 #                      streamed from /dev/zero (no 250 MB buffer in memory;
 #                      the PC check D14 confirms Cloudflare accepts it)
 #            each 10 s at most (--max-time 10; curl's exit 28 then is normal),
-#            with --fail and `-w '%{http_code} %{speed_...}\n'`: only HTTP 200
-#            counts (an error or a captive portal page is a failed run); the
-#            rate is the sum of each curl's own average speed.
+#            with --fail and `-w '%{http_code} %{speed_...} %{size_...}\n'`:
+#            a curl counts only with HTTP 200 and at least 1,000,000 bytes
+#            moved (an error, or a captive portal's small 200 page, is a
+#            failed run), and every curl must have written its line; the rate
+#            is the sum of each curl's own average speed.
 #            ping:     `ping -n -i 0.2` to 1.1.1.1, the median round trip,
 #                      idle (20 pings) and during each load.
 #          Data cost: about 1-1.5 GB, once (re-measured only after 90 days or
@@ -150,7 +152,8 @@ _NET_FRESH_DAYS=90
 _NET_BLOAT_MS=15     # loaded - idle above this: that direction needs shaping
 _NET_BUSY_BPS=2000000 # the line counts as quiet below 2 Mb/s
 _NET_TRIES=10
-_NET_KBIT_MIN=1000   # bass-root's bounds for --shape-up/--shape-down
+# the same bounds as bass-root's _kbit_ok (--shape-up/--shape-down): change both
+_NET_KBIT_MIN=1000
 _NET_KBIT_MAX=10000000
 
 _net_note() { echo "bass net: $*" >&2; }
@@ -217,18 +220,19 @@ _net_median() {
 # _net_load <dir> <down|up>: run that load with a ping beside it; print
 # "<kbit> <median ms>". 1 if a curl failed, the rate is 0 or ping got no answer.
 _net_load() {
-  local d="$1" dir="$2" i rc ok=1 pids=() pingpid kbit ms
+  local d="$1" dir="$2" i rc ok=1 pids=() pingpid kbit ms want=1
   ping -n -i 0.2 -w 10 "$_NET_PING_HOST" >"$d/ping.$dir" 2>/dev/null &
   pingpid=$!
   if [[ "$dir" == down ]]; then
+    want=4
     for i in 1 2 3 4; do
-      curl -s -o /dev/null --fail --max-time 10 -w '%{http_code} %{speed_download}\n' "$_NET_DOWN_URL" >"$d/curl.$dir.$i" 2>/dev/null &
+      curl -s -o /dev/null --fail --max-time 10 -w '%{http_code} %{speed_download} %{size_download}\n' "$_NET_DOWN_URL" >"$d/curl.$dir.$i" 2>/dev/null &
       pids+=("$!")
     done
   else
     # streamed (-T -), not --data-binary @- (which reads it all into memory)
     head -c "$_NET_UP_BYTES" /dev/zero 2>/dev/null |
-      curl -s -o /dev/null --fail --max-time 10 -w '%{http_code} %{speed_upload}\n' -T - -X POST "$_NET_UP_URL" >"$d/curl.$dir.1" 2>/dev/null &
+      curl -s -o /dev/null --fail --max-time 10 -w '%{http_code} %{speed_upload} %{size_upload}\n' -T - -X POST "$_NET_UP_URL" >"$d/curl.$dir.1" 2>/dev/null &
     pids+=("$!")
   fi
   for i in "${pids[@]}"; do
@@ -240,11 +244,12 @@ _net_load() {
   kill -INT "$pingpid" 2>/dev/null
   wait "$pingpid" 2>/dev/null
   ((ok)) || return 1
-  # each curl's file on its own: one "<http code> <bytes/s>" line, code 200
-  kbit="$(awk '
-    FNR == 1 { n++; if ($1 == 200 && $2 ~ /^[0-9]+(\.[0-9]+)?$/ && NF == 2) s += $2; else bad = 1 }
+  # each curl's file on its own: one "<http code> <bytes/s> <bytes>" line,
+  # code 200, at least 1,000,000 bytes; an empty file is a missing line
+  kbit="$(awk -v want="$want" '
+    FNR == 1 { n++; if (NF == 3 && $1 == 200 && $2 ~ /^[0-9]+(\.[0-9]+)?$/ && $3 >= 1000000) s += $2; else bad = 1 }
     FNR > 1 { bad = 1 }
-    END { if (bad || n == 0 || s <= 0) exit 1; printf "%d\n", s * 8 / 1000 }' "$d"/curl."$dir".* 2>/dev/null)" || return 1
+    END { if (bad || n != want || s <= 0) exit 1; printf "%d\n", s * 8 / 1000 }' "$d"/curl."$dir".* 2>/dev/null)" || return 1
   ms="$(_net_median "$d/ping.$dir")" || return 1
   echo "$kbit $ms"
 }

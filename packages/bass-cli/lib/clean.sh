@@ -26,6 +26,7 @@
 # run    Without --yes: asks "[y/N]" per item; anything but y/yes is no.
 #        --yes <item>...: cleans exactly the named items (the Control Center
 #        uses this after its own confirmation). --yes without items is an error.
+#        A named item whose size cannot be read is not cleaned (exit 1).
 #        Root items go through bass-root clean-pkgcache|clean-orphans|clean-journal.
 
 BASS_CLEAN_ITEMS=(pkgcache orphans journal shadercache shaderall)
@@ -152,7 +153,8 @@ _clean_stale_shadercaches() {
 
 # _clean_all_shader_dirs: print every shader cache dir that shaderall removes
 # (whole dirs, never anything else): NVIDIA's ~/.cache/nvidia, Bass's
-# ~/.cache/bass/vkd3d and Steam's <library>/shadercache/<id>/nvidiav1.
+# ~/.cache/bass/vkd3d and Steam's <library>/shadercache/<id>/nvidiav1. A
+# symlinked shadercache/<id> is skipped: it may lead anywhere.
 _clean_all_shader_dirs() {
   local h lib d
   h="$(bass_path "$HOME")"
@@ -161,19 +163,21 @@ _clean_all_shader_dirs() {
   done
   while IFS= read -r lib; do
     for d in "$lib"/shadercache/*/nvidiav1; do
-      [[ -d "$d" ]] && printf '%s\n' "$d"
+      [[ -d "$d" && ! -L "${d%/nvidiav1}" ]] && printf '%s\n' "$d"
     done
   done < <(_clean_steam_libraries | sort -u)
 }
 
 # bass_shader_cache_bytes: print the total size of all shader caches (apparent
-# size, like du -sb), each dir counted once.
+# size, like du -sb), each dir counted once. 1, printing nothing, when du gives
+# no size for one of them: a total that leaves it out would be a guess.
 bass_shader_cache_bytes() {
   local d b total=0
   while IFS= read -r d; do
     [[ -n "$d" ]] || continue
     b="$(du -sb -- "$d" 2>/dev/null | cut -f1)"
-    total=$((total + ${b:-0}))
+    [[ "$b" =~ ^[0-9]+$ ]] || return 1
+    total=$((total + b))
   done < <(_clean_all_shader_dirs)
   printf '%s\n' "$total"
 }
@@ -192,7 +196,7 @@ _clean_shadercache_scan() {
 
 _clean_shaderall_scan() {
   local total
-  total="$(bass_shader_cache_bytes)"
+  total="$(bass_shader_cache_bytes)" || return 0 # no line: size unreadable
   if ((total > _CLEAN_SHADER_LIMIT)); then
     printf '%s\t%s\n' "$total" "all shader caches use $(_clean_human "$total"); they rebuild while you play, so first runs stutter again"
   else
@@ -297,7 +301,15 @@ _clean_run() {
   scan="$(_clean_scan_all)"
   while IFS=$'\t' read -r -u 3 id bytes detail; do
     # Never ask about (or clean) an item whose scan did not say what it is.
-    [[ "$bytes" =~ ^[0-9]+$ && -n "$detail" ]] || { echo "  skipped $id (could not read its size)"; continue; }
+    if [[ ! "$bytes" =~ ^[0-9]+$ || -z "$detail" ]]; then
+      if [[ " ${want[*]} " == *" $id "* ]]; then
+        echo "bass clean: could not read the size of $id; nothing cleaned" >&2
+        rc=1
+      else
+        echo "  skipped $id (could not read its size)"
+      fi
+      continue
+    fi
     if ((${#want[@]})); then
       [[ " ${want[*]} " == *" $id "* ]] || continue
     fi

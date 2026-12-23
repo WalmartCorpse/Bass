@@ -197,6 +197,7 @@ _fan_game_text() {
     ready) echo "Fans: case fans ramp earlier while you play" ;;
     coolercontrol) echo "Fans: CoolerControl decides (bass fan link)" ;;
     off) echo "Fans: BIOS curve (Bass fan profile switched off)" ;;
+    timeout) echo "Fans: not known right now (the fan check did not answer in time)" ;;
     *) echo "Fans: BIOS curve (fan check failed)" ;;
   esac
 }

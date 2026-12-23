@@ -48,9 +48,9 @@ pings() {
 }
 # a line: 4 x 25 Mb/s down, 20 Mb/s up; idle 11 ms, +38 ms loaded down, +4 ms loaded up
 line_fixtures() {
-  # real curl -w output: "<http code> <bytes/s>" (the stub adds no newline)
-  printf '200 3125000' >"$FX/curl.down"
-  printf '200 2500000' >"$FX/curl.up"
+  # real curl -w output: "<http code> <bytes/s> <bytes>" (the stub adds no newline)
+  printf '200 3125000 31250000' >"$FX/curl.down"
+  printf '200 2500000 25000000' >"$FX/curl.up"
   pings ping.1 10.0 11.2 12.0
   pings ping.2 48.0 49.0 50.1
   pings ping.3 14.0 15.0 16.0
@@ -78,8 +78,8 @@ shape_args() {
   run "$BASS" net measure
   [ "$status" -eq 0 ]
   [ "$(cat "$LINE")" = "$(printf 'DOWN_KBIT=100000\nUP_KBIT=20000\nIDLE_MS=11\nLOADED_DOWN_MS=49\nLOADED_UP_MS=15\nDATE=1797552000\nLINK_MBPS=1000')" ]
-  [ "$(grep -cxF 'curl -s -o /dev/null --fail --max-time 10 -w %{http_code} %{speed_download}\n https://speed.cloudflare.com/__down?bytes=250000000' "$BASS_TEST_LOG")" -eq 4 ]
-  assert_called 'curl -s -o /dev/null --fail --max-time 10 -w %{http_code} %{speed_upload}\n -T - -X POST https://speed.cloudflare.com/__up'
+  [ "$(grep -cxF 'curl -s -o /dev/null --fail --max-time 10 -w %{http_code} %{speed_download} %{size_download}\n https://speed.cloudflare.com/__down?bytes=250000000' "$BASS_TEST_LOG")" -eq 4 ]
+  assert_called 'curl -s -o /dev/null --fail --max-time 10 -w %{http_code} %{speed_upload} %{size_upload}\n -T - -X POST https://speed.cloudflare.com/__up'
   assert_called 'ping -n -i 0.2 -c 20 1.1.1.1'
 }
 
@@ -218,7 +218,7 @@ SH
 @test "the 4 parallel downloads are summed, each curl's output on its own" {
   wired enp5s0 1000
   line_fixtures
-  printf '200 1250000.000' >"$FX/curl.down"
+  printf '200 1250000.000 12500000' >"$FX/curl.down"
   run "$BASS" net measure
   [ "$status" -eq 0 ]
   grep -qx 'DOWN_KBIT=40000' "$LINE"
@@ -227,17 +227,63 @@ SH
 @test "an HTTP error or a non-200 answer (captive portal) stores nothing" {
   wired enp5s0 1000
   line_fixtures
-  printf '302 5000' >"$FX/curl.down"
+  printf '302 5000 5000000' >"$FX/curl.down"
   run "$BASS" net measure
   [ "$status" -ne 0 ]
   [ ! -e "$LINE" ]
   line_fixtures
   rm -f "$(dirname "$BASS_TEST_LOG")/ping.count"
-  printf '503 900' >"$FX/curl.up"
+  printf '503 900 9000000' >"$FX/curl.up"
   echo '22 *__up*' >"$FX/curl.rc"
   run "$BASS" net measure
   [ "$status" -ne 0 ]
   [ ! -e "$LINE" ]
+}
+
+@test "an empty curl output file fails the measurement; nothing stored" {
+  wired enp5s0 1000
+  line_fixtures
+  BIN="$BASS_ROOT/testbin"
+  mkdir -p "$BIN"
+  # one of the 4 downloads exits 0 but writes nothing
+  cat >"$BIN/curl" <<SH
+#!/usr/bin/env bash
+mkdir "$BASS_ROOT/silent" 2>/dev/null && exit 0
+exec "$BASS_REPO_DIR/tests/stubs/curl" "\$@"
+SH
+  chmod +x "$BIN/curl"
+  run env PATH="$BIN:$PATH" "$BASS" net measure
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"download test failed"* ]]
+  [ ! -e "$LINE" ]
+  # the upload's only curl writes nothing
+  : >"$FX/curl.up"
+  rm -f "$(dirname "$BASS_TEST_LOG")/ping.count"
+  run "$BASS" net measure
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"upload test failed"* ]]
+  [ ! -e "$LINE" ]
+}
+
+@test "a 200 answer with almost no data (a captive portal) fails; nothing stored" {
+  wired enp5s0 1000
+  line_fixtures
+  printf '200 3125000 999999' >"$FX/curl.down"
+  run "$BASS" net measure
+  [ "$status" -ne 0 ]
+  [ ! -e "$LINE" ]
+  line_fixtures
+  rm -f "$(dirname "$BASS_TEST_LOG")/ping.count"
+  printf '200 2500000 512' >"$FX/curl.up"
+  run "$BASS" net measure
+  [ "$status" -ne 0 ]
+  [ ! -e "$LINE" ]
+  line_fixtures
+  rm -f "$(dirname "$BASS_TEST_LOG")/ping.count"
+  printf '200 3125000 1000000' >"$FX/curl.down"
+  printf '200 2500000 1000000' >"$FX/curl.up"
+  run "$BASS" net measure
+  [ "$status" -eq 0 ]
 }
 
 @test "a game or shaping that starts during the measurement discards it" {

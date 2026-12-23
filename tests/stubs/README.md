@@ -12,7 +12,8 @@ printed on stdout. Stubs exit 0 unless an `.rc` fixture says otherwise.
 
 Exit codes (optional): `fixtures/<name>.rc` makes the stub exit non-zero. One
 rule per line, `<rc> [glob]`; the first rule whose glob matches the call's
-arguments joined by spaces wins; no glob matches any call; no match = exit 0.
+arguments joined by spaces wins; no glob matches only a call without arguments
+(some newer stubs differ, see below); no match = exit 0.
 Example: `3 --user is-active*` makes `systemctl --user is-active ...` exit 3.
 Point `BASS_STUB_FIXTURES` at a per-test dir to use this (it replaces the
 default fixtures dir, stdout fixtures included).
@@ -74,8 +75,9 @@ rule above (no glob matches only a call without arguments).
 without leading underscores, so `https://speed.cloudflare.com/__down?bytes=…`
 prints `curl.down` and `…/__up` prints `curl.up` (else `curl`). It never reads
 stdin, and it does not interpret `-w`: write a fixture the way real curl
-prints it, without a trailing newline (`printf '200 3125000'`), so a test
-catches output that runs together. `curl.rc` rules match the joined
+prints it for `bass net measure` (`<http code> <bytes/s> <bytes>`), without a
+trailing newline (`printf '200 3125000 31250000'`), so a test catches output
+that runs together. A measurement needs at least 1000000 bytes. `curl.rc` rules match the joined
 arguments, e.g. `6 *__down*`.
 
 `ping` counts its calls in `ping.count` next to `$BASS_TEST_LOG` and prints

@@ -27,7 +27,7 @@
 #                ping stabiliser sentence (never built here); on when the
 #                sentence says "on while you play" or "on now"
 #    fans        _fan_game_state / _fan_game_text (lib/fan.sh); on when ready.
-#                A fan check that does not answer in time counts as failed.
+#                A fan check that does not answer in time says so (off).
 #    shader      bass_shader_cache_bytes (lib/clean.sh), the total of all
 #                shader caches. At or below NVIDIA's per-cache limit
 #                (__GL_SHADER_DISK_CACHE_SIZE, Bass's 12 GiB by default):
@@ -65,6 +65,14 @@ _speed_ask() {
     _ "${BASS_LIB:-/usr/lib/bass}" "$lib" "$@" </dev/null 2>/dev/null
 }
 
+# _speed_fan: _fan_game_state under the timeout; "timeout" if it did not answer.
+_speed_fan() {
+  local out rc=0
+  out="$(_speed_ask fan.sh _fan_game_state)" || rc=$?
+  ((rc != 124)) || out=timeout
+  printf '%s\n' "$out"
+}
+
 # _speed_outside: set sup, fan and bytes from the three outside checks, run
 # at the same time (each bounded by _speed_ask). Unchecked values stay empty.
 _speed_outside() {
@@ -72,7 +80,7 @@ _speed_outside() {
   sup="" fan="" bytes=""
   if t="$(mktemp -d 2>/dev/null)"; then
     _speed_ask game-tearing.sh bass_tearing_supported >"$t/tear" &
-    _speed_ask fan.sh _fan_game_state >"$t/fan" &
+    _speed_fan >"$t/fan" &
     _speed_ask clean.sh bass_shader_cache_bytes >"$t/shader" &
     wait
     sup="$(cat "$t/tear" 2>/dev/null)"
@@ -81,7 +89,7 @@ _speed_outside() {
     rm -rf "$t"
   else
     sup="$(_speed_ask game-tearing.sh bass_tearing_supported)"
-    fan="$(_speed_ask fan.sh _fan_game_state)"
+    fan="$(_speed_fan)"
     bytes="$(_speed_ask clean.sh bass_shader_cache_bytes)"
   fi
   return 0
@@ -137,7 +145,7 @@ _speed_items() {
   printf 'ping\t%s\t%s\n' "$on" "$text"
 
   fan="${fan%% *}"
-  [[ "$fan" =~ ^(ready|coolercontrol|off|failed)$ ]] || fan=failed
+  [[ "$fan" =~ ^(ready|coolercontrol|off|failed|timeout)$ ]] || fan=failed
   on=false
   [[ "$fan" == ready ]] && on=true
   printf 'fans\t%s\t%s\n' "$on" "$(_fan_game_text "$fan")"

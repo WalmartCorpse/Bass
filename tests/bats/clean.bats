@@ -1,4 +1,5 @@
 load helpers
+bats_require_minimum_version 1.5.0
 
 setup() {
   setup_bass_env
@@ -276,4 +277,47 @@ big_caches() { # <gib nvidia> <gib vkd3d> <gib nvidiav1>
   run "$BASS" clean run --yes shaderall
   [ "$status" -eq 0 ]
   [ ! -e "$BASS_ROOT/home/tester/.cache/nvidia" ]
+}
+
+@test "shaderall at exactly 20 GiB is 0 bytes; one byte more offers it" {
+  local f="$BASS_ROOT/home/tester/.cache/nvidia/GLCache/c" over
+  mkdir -p "${f%/*}"
+  : >"$f"
+  # du -sb counts the directories too: fill the file up to exactly 20 GiB
+  over="$(du -sb "$BASS_ROOT/home/tester/.cache/nvidia" | cut -f1)"
+  truncate -s $((21474836480 - over)) "$f"
+  run "$BASS" clean check --json
+  echo "$output" | jq -e '.items[4].bytes == 0'
+  truncate -s $((21474836480 - over + 1)) "$f"
+  run "$BASS" clean check --json
+  echo "$output" | jq -e '.items[4].bytes == 21474836481'
+}
+
+@test "run shaderall says when its size could not be read, exit 1" {
+  big_caches 25 0 0
+  # a du that cannot read anything
+  printf '#!/bin/sh\nexit 1\n' >"$BASS_ROOT/bin/du"
+  chmod +x "$BASS_ROOT/bin/du"
+  run --separate-stderr "$BASS" clean run --yes shaderall
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"bass clean: could not read the size of shaderall; nothing cleaned"* ]]
+  [ -d "$BASS_ROOT/home/tester/.cache/nvidia" ]
+  # an item nobody asked for is only skipped
+  run "$BASS" clean run --yes journal
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skipped shaderall (could not read its size)"* ]]
+}
+
+@test "a symlinked shadercache/<id> is never removed" {
+  big_caches 25 0 0
+  local other="$BASS_ROOT/mnt/other"
+  mkdir -p "$other/nvidiav1"
+  : >"$other/nvidiav1/keep"
+  ln -s "$other" "$STEAM/shadercache/300"
+  : >"$STEAM/appmanifest_300.acf"
+  run "$BASS" clean run --yes shaderall
+  [ "$status" -eq 0 ]
+  [ -f "$other/nvidiav1/keep" ]
+  [ -L "$STEAM/shadercache/300" ]
+  [ ! -e "$STEAM/shadercache/100/nvidiav1" ]
 }

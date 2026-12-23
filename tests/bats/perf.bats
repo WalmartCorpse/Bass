@@ -115,6 +115,19 @@ line_of() {
   [ ! -e "$BASS_ROOT/run/bass/sched" ]
 }
 
+@test "sched-on that times out and cannot stop lavd keeps its record, so sched-off retries" {
+  sched_ext_ready # the plain systemd-run stub: the scheduler never comes up
+  echo '1 stop bass-scx' >"$FX/systemctl.rc"
+  run "$ROOT" sched-on
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"the gaming scheduler did not start within 3 s; Bass will stop it with Boost off"* ]]
+  [ "$(cat "$BASS_ROOT/run/bass/sched")" = bass-scx ]
+  : >"$BASS_TEST_LOG"
+  run "$ROOT" sched-off
+  [ "$status" -eq 0 ]
+  assert_called "systemctl stop bass-scx"
+}
+
 @test "no /sys/kernel/sched_ext or no scx_lavd: note, exit 0" {
   fake_scx_starts
   run "$ROOT" sched-on

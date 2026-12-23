@@ -178,7 +178,8 @@ do_timers_resume() {
 # any state but "disabled" means do nothing and record nothing. Waits up to
 # 3 s (30 polls, 0.1 s apart) for state=enabled and ops naming lavd (the ops
 # name may carry a version suffix, so a "lavd" prefix counts); otherwise the
-# unit is stopped and nothing is recorded.
+# unit is stopped and nothing is recorded; if even that stop fails, lavd may
+# still come up, so it is recorded after all and sched-off stops it.
 do_sched_on() {
   local sx state ops i
   sx="$(bass_path /sys/kernel/sched_ext)"
@@ -209,8 +210,12 @@ do_sched_on() {
     fi
     sleep 0.1
   done
-  systemctl stop bass-scx >/dev/null 2>&1 || true
-  note "the gaming scheduler did not start within 3 s, skipping it"
+  if systemctl stop bass-scx >/dev/null 2>&1; then
+    note "the gaming scheduler did not start within 3 s, skipping it"
+  else
+    bass_state_set sched bass-scx
+    note "the gaming scheduler did not start within 3 s; Bass will stop it with Boost off"
+  fi
   return 0
 }
 
