@@ -546,6 +546,30 @@ SH
   [ ! -e "$RUN/$pid" ]
 }
 
+@test "a stopped watcher (TERM or HUP, as at logout) still runs the teardown and releases Boost" {
+  use_test_hook
+  local sig
+  for sig in TERM HUP; do
+    : >"$BASS_TEST_LOG"
+    rm -f "$BASS_ROOT/stop-t"
+    SteamAppId=570 "$GAME" waitgame t 3>&- & local pid=$!
+    for _ in $(seq 50); do [ -e "$RUN/$pid" ] && grep -q 'bass boost on' "$BASS_TEST_LOG" && break; sleep 0.1; done
+    [ -e "$GB.owned" ]
+    BASS_GAME_WATCH_POLL=0.05 "$GAME" --watch "$pid" 3>&- & local w=$!
+    sleep 0.3
+    kill -"$sig" "$w"
+    wait "$w" || true
+    assert_called "hook $pid APPID=570"
+    assert_called "bass boost off"
+    [ ! -e "$GB.owned" ]
+    touch "$BASS_ROOT/stop-t"
+    wait "$pid" || true
+    # the game's own exit after that does not run the teardown again
+    [ "$(grep -c "^hook $pid " "$BASS_TEST_LOG")" -eq 1 ]
+    [ "$(grep -c '^bass boost off' "$BASS_TEST_LOG")" -eq 1 ]
+  done
+}
+
 @test "teardown runs once: normal exit and watcher at the same time" {
   use_test_hook
   SteamAppId=570 "$GAME" waitgame b 3>&- & local pid=$!

@@ -232,9 +232,11 @@ _boost_fully_on() {
 # a game's Boost (--game) only what the game asked for.
 _BOOST_SCHED=1
 _BOOST_GPU_LOCK=1
+_BOOST_GAME=0
 
 # _boost_root_args: print the bass-root boost-on flags, one word per line.
 _boost_root_args() {
+  ((_BOOST_GAME)) && echo --game
   ((_BOOST_SCHED)) && echo --sched
   ((_BOOST_GPU_LOCK)) && echo --gpu-lock
   bass_net_shape_args
@@ -341,6 +343,40 @@ _boost_key() {
   printf '%s\n' "${k:-none}"
 }
 
+# _boost_game_running: 0 if a game runs (bass_game_running, lib/game-run.sh).
+# Without game-run.sh Bass cannot tell, so it counts as running.
+_boost_game_running() {
+  (
+    # shellcheck source=packages/bass-cli/lib/game-run.sh
+    . "${BASS_LIB:-/usr/lib/bass}/game-run.sh" 2>/dev/null || exit 0
+    bass_game_running
+  ) </dev/null
+}
+
+# _boost_restore_session: login-time cleanup (the user unit
+# bass-boost-restore.service), in an active session.
+#  - A game's Boost left on: the game's session ended (log out, session
+#    crash) before its teardown could run root boost-off (polkit allows it
+#    only from an active session), and the runtime dir with the game's
+#    .owned marker is gone, so no later game would turn it off. When
+#    /run/bass/boost-by says a game turned it on and no game runs, a full
+#    `boost off` undoes every record now. Boost by hand stays on.
+#  - Boost off: KDE animations left reduced and tearing rules of games that
+#    are gone (after a crash or reboot) are put back.
+_boost_restore_session() {
+  local rc=0
+  if bass_boost_is_on; then
+    [[ "$(bass_state_get boost-by)" == game ]] || return 0
+    _boost_game_running && return 0
+    _boost_note "a game's Boost was left on after the last session; turning it off"
+    BASS_SOUND_QUIET=1 _boost_off >/dev/null || rc=1
+    bass_boost_is_on && return 1
+  fi
+  _boost_kde_off
+  _boost_tearing_cleanup
+  return "$rc"
+}
+
 bass_boost_main() {
   local action="" json=0 game=0 sched=0 gpu=0 a
   for a in "$@"; do
@@ -355,6 +391,7 @@ bass_boost_main() {
   done
   # A game's Boost: only what the game asked for. By hand: everything.
   if ((game)); then
+    _BOOST_GAME=1
     _BOOST_SCHED=$sched
     _BOOST_GPU_LOCK=$gpu
   fi
@@ -362,15 +399,7 @@ bass_boost_main() {
     on) _boost_on ;;
     off) _boost_off ;;
     toggle) _boost_toggle ;;
-    restore-session)
-      # Login-time cleanup after a crash/reboot: boost is off but KDE was left
-      # reduced, or tearing rules of games that are gone were left in
-      # kwinrulesrc. Does nothing while boost is on.
-      if ! bass_boost_is_on; then
-        _boost_kde_off
-        _boost_tearing_cleanup
-      fi
-      ;;
+    restore-session) _boost_restore_session ;;
     status)
       local on=false
       bass_boost_is_on && on=true

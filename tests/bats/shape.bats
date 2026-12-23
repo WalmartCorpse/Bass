@@ -554,7 +554,7 @@ SH
   # a game's Boost gets them too
   : >"$BASS_TEST_LOG"
   run "$BASS" boost on --game
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --shape-down 95000 --fans"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --game --shape-down 95000 --fans"
 }
 
 # ---- units, packaging, completion ------------------------------------------------------

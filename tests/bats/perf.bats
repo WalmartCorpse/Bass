@@ -248,20 +248,20 @@ line_of() {
   printf '2520\n' >"$FX/nvidia-smi"
   run "$BASS" boost on --game
   [ "$status" -eq 0 ]
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --fans"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --game --fans"
   ! grep -q '^systemd-run\|-lgc' "$BASS_TEST_LOG" || false
   [ ! -e "$BASS_ROOT/run/bass/sched" ] && [ ! -e "$BASS_ROOT/run/bass/boost-nvidia" ]
   "$BASS" boost off
   : >"$BASS_TEST_LOG"
   run "$BASS" boost on --game --gpu-lock
   [ "$status" -eq 0 ]
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --gpu-lock --fans"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --game --gpu-lock --fans"
   assert_called "nvidia-smi -lgc 2520,2520"
   ! grep -q '^systemd-run' "$BASS_TEST_LOG" || false
   "$BASS" boost off
   : >"$BASS_TEST_LOG"
   run "$BASS" boost on --game --sched
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --fans"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --game --sched --fans"
   [ -f "$BASS_ROOT/run/bass/sched" ]
   run "$BASS" boost on --bogus
   [ "$status" -eq 2 ]
@@ -348,4 +348,97 @@ line_of() {
 @test "bass-root and boost.sh pass shellcheck" {
   command -v /usr/local/bin/shellcheck >/dev/null || skip "shellcheck not installed"
   /usr/local/bin/shellcheck -x "$ROOT" "$BASS_LIB/boost.sh" "$BASS_LIB/game.sh"
+}
+
+# ---- Boost left on by a game after a logout or session crash (1.4 final fix) ----
+# The game's teardown cannot run root boost-off from a closing session (polkit
+# needs an active session), so root records who turned Boost on
+# (/run/bass/boost-by) and restore-session at the next login turns a game's
+# Boost off when no game runs.
+
+@test "bass-root boost-on records who turned Boost on; boost-off removes it" {
+  run "$ROOT" boost-on --game
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BASS_ROOT/run/bass/boost-by")" = game ]
+  "$ROOT" boost-off
+  [ ! -e "$BASS_ROOT/run/bass/boost-by" ]
+  run "$ROOT" boost-on
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BASS_ROOT/run/bass/boost-by")" = hand ]
+  "$ROOT" boost-off
+  [ ! -e "$BASS_ROOT/run/bass/boost-by" ]
+}
+
+@test "a game's Boost passes --game to bass-root; Boost by hand does not" {
+  run "$BASS" boost on --game --sched
+  [ "$status" -eq 0 ]
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --game --sched --fans"
+  [ "$(cat "$BASS_ROOT/run/bass/boost-by")" = game ]
+  "$BASS" boost off
+  : >"$BASS_TEST_LOG"
+  run "$BASS" boost on
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --sched --gpu-lock --fans"
+  [ "$(cat "$BASS_ROOT/run/bass/boost-by")" = hand ]
+}
+
+@test "logout mid-game: at the next login restore-session turns the game's Boost fully off" {
+  sched_ext_ready
+  fake_scx_starts
+  printf '2520\n' >"$FX/nvidia-smi"
+  echo "0.5" >"$FX/kreadconfig6"
+  run "$BASS" boost on --game --sched --gpu-lock
+  [ "$status" -eq 0 ]
+  for f in boost boost-by sched boost-nvidia boost-paused-system; do
+    [ -e "$BASS_ROOT/run/bass/$f" ] || { echo "missing: $f" >&2; return 1; }
+  done
+  # logout: the session's runtime dir (game markers, .owned, holder pid) is
+  # gone; the game's boost off failed (no active session), so /run/bass stays
+  kill "$(cat "$BASS_ROOT/run/user/1000/bass/boost-gamemode.pid")" 2>/dev/null || true
+  rm -rf "$BASS_ROOT/run/user"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" boost restore-session
+  [ "$status" -eq 0 ]
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-off"
+  assert_called "nvidia-smi -rgc"
+  assert_called "systemctl stop bass-scx"
+  assert_called "systemctl start fstrim.timer"
+  assert_called "powerprofilesctl set balanced"
+  assert_called "kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor 0.5"
+  for f in boost boost-by sched boost-nvidia boost-paused-system; do
+    [ ! -e "$BASS_ROOT/run/bass/$f" ] || { echo "left: $f" >&2; return 1; }
+  done
+  [ ! -e "$BASS_ROOT/var/lib/bass/boost-profile-set" ]
+}
+
+@test "restore-session leaves Boost by hand on" {
+  run "$BASS" boost on
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BASS_ROOT/run/bass/boost-by")" = hand ]
+  kill "$(cat "$BASS_ROOT/run/user/1000/bass/boost-gamemode.pid")" 2>/dev/null || true
+  rm -rf "$BASS_ROOT/run/user"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" boost restore-session
+  [ "$status" -eq 0 ]
+  ! grep -q 'boost-off' "$BASS_TEST_LOG" || false
+  [ "$(cat "$BASS_ROOT/run/bass/boost")" = on ]
+  # Boost from before 1.4's record (no boost-by at all) counts as by hand
+  rm -f "$BASS_ROOT/run/bass/boost-by"
+  run "$BASS" boost restore-session
+  ! grep -q 'boost-off' "$BASS_TEST_LOG" || false
+  [ "$(cat "$BASS_ROOT/run/bass/boost")" = on ]
+}
+
+@test "restore-session leaves a game's Boost on while that game still runs" {
+  run "$BASS" boost on --game
+  [ "$status" -eq 0 ]
+  sleep 300 3>&- &
+  local gpid=$!
+  mkdir -p "$BASS_ROOT/run/user/1000/bass/game-run"
+  echo "APPID=570" >"$BASS_ROOT/run/user/1000/bass/game-run/$gpid"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" boost restore-session
+  kill "$gpid" 2>/dev/null || true
+  [ "$status" -eq 0 ]
+  ! grep -q 'boost-off' "$BASS_TEST_LOG" || false
+  [ "$(cat "$BASS_ROOT/run/bass/boost")" = on ]
 }

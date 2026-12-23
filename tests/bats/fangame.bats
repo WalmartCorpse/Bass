@@ -551,7 +551,7 @@ EOF
   : >"$BASS_TEST_LOG"
   run "$BASS" boost on --game
   [ "$status" -eq 0 ]
-  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on"
+  assert_called "pkexec-direct /usr/lib/bass/bass-root boost-on --game"
   ! grep -q -- '--fans' "$BASS_TEST_LOG" || false
 }
 

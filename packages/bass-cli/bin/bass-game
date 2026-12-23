@@ -77,8 +77,14 @@ _gb_release() {
 # every game): wait for the game's bass-game process to end, then run the
 # game's teardown (a no-op if bass-game already ran it) and release its
 # Boost, so everything goes back even when Steam kills bass-game itself.
+# Stopped itself (TERM or HUP: logout, session crash, systemctl stop), it
+# still tries the teardown before it exits. Best-effort: in a dying session
+# the root half of `boost off` may be refused (polkit wants an active
+# session); then `bass boost restore-session` turns the game's Boost off at
+# the next login.
 if [[ "${1:-}" == --watch ]]; then
   [[ "${2:-}" =~ ^[0-9]+$ ]] || exit 2
+  trap 'trap "" TERM HUP; bass_game_teardown "$2"; _gb_release "$2"; exit 0' TERM HUP
   while kill -0 "$2" 2>/dev/null; do sleep "${BASS_GAME_WATCH_POLL:-5}"; done
   bass_game_teardown "$2"
   _gb_release "$2"

@@ -409,15 +409,20 @@ do_net_shape_off() {
   return 0
 }
 
-# boost-on [--sched] [--gpu-lock] [--shape-up <kbit>] [--shape-down <kbit>]
-# [--fans]: system-wide half of Bass Boost (see lib/boost.sh). The user half
-# chooses the flags. Order: power profile, system timers, scheduler, GPU
-# lock, shaping, fans. An unknown flag or a bad rate exits 2 before anything
-# changes.
+# boost-on [--game] [--sched] [--gpu-lock] [--shape-up <kbit>]
+# [--shape-down <kbit>] [--fans]: system-wide half of Bass Boost (see
+# lib/boost.sh). The user half chooses the flags. Order: power profile,
+# system timers, scheduler, GPU lock, shaping, fans. An unknown flag or a bad
+# rate exits 2 before anything changes. --game: a game turned Boost on, so
+# /run/bass/boost-by says "game" (else "hand"); `bass boost restore-session`
+# turns a game's Boost off at the next login if the game's session ended
+# without it (a closing session cannot run boost-off: polkit needs an active
+# session).
 do_boost_on() {
-  local sched=0 gpu=0 up="" down="" fans=0 rc=0
+  local sched=0 gpu=0 up="" down="" fans=0 rc=0 by=hand
   while (($#)); do
     case "$1" in
+      --game) by=game ;;
       --sched) sched=1 ;;
       --gpu-lock) gpu=1 ;;
       --fans) fans=1 ;;
@@ -436,6 +441,7 @@ do_boost_on() {
   ((gpu)) && do_gpu_lock_on
   _shape_on "$up" "$down" || rc=1
   if ((fans)); then do_fan_game_on || rc=1; fi
+  bass_state_set boost-by "$by"
   bass_state_set boost on
   # rc 1: shaping or fans could not be recorded and were undone; the rest is
   # on and recorded, and boost-off still cleans up
@@ -452,7 +458,7 @@ do_boost_off() {
   do_sched_off
   do_timers_resume
   _profile_release show
-  rm -f "$(bass_path /run/bass)/boost"
+  rm -f "$(bass_path /run/bass)/boost" "$(bass_path /run/bass)/boost-by"
 }
 
 # show-on [balanced]: system-wide half of Show Mode (see lib/show.sh):

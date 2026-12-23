@@ -289,13 +289,13 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   done
   d14="$(sed -n '/^### D14. Bass 1.4$/,/^## E. /p' "$R")"
   [ -n "$d14" ]
-  for l in a b c d e f g h i j k l m n o p q r; do
+  for l in a b c d e f g h i j k l m n o p q r s t; do
     grep -q "^- \[ \] \*\*D14$l\. " <<<"$d14" || { echo "no D14$l" >&2; return 1; }
   done
   for l in 'BASS_FAN_CPU_HEADER' 'BASS_FAN_GAME_DEFAULT=auto' 'SERVICE_RESULT=success' 'ATOMIC_ASYNC_PAGE_FLIP' \
     'kde-baloo.service' 'steam_app_1422450' 'BENCH_RUNS=5' 'chrome' 'supportsRotation' 'log out and back in' \
     '046d:4086' 'bass-test-broken' 'ntsync' 'CPUWeight' '__up' 'ifb-bass' 'nvidia-smi -q -d CLOCK' \
-    'channelmix.upmix = false' 'pw-top' 'FORMAT' 'Full sound' 'Stereo'; do
+    'channelmix.upmix = false' 'pw-top' 'FORMAT' 'Full sound' 'Stereo' 'Log out during a game' 'bass-boost-restore'; do
     grep -qiF -- "$l" <<<"$d14" || { echo "D14 lacks: $l" >&2; return 1; }
   done
   # F18: the one line that switches the game fan profile off is really there

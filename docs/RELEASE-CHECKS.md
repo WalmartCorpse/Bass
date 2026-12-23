@@ -606,6 +606,16 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   ```
   Pass: no `plasmashell` line. If there is one, **Record** it and run `bass wallpaper reset`.
 
+- [ ] **D14t. Log out during a game.** Add `NET_SHAPE=on` as in D14f, so there is shaping to undo. Before the game, run `bass speed status` and keep what it prints. Start CS2 and wait for the main menu. Without closing the game, open the start menu and choose **Log Out** (if a window asks, confirm). Log back in, wait 30 seconds, then:
+  ```
+  systemctl status bass-scx bass-fan-game
+  tc qdisc show dev "$(ip route get 1.1.1.1 | awk '{print $5; exit}')"
+  bass speed status
+  bass boost status
+  ```
+  Pass: both units are "could not be found" or `inactive (dead)`, the network line shows `fq` (no `cake`), `bass speed status` prints the same as before the game, and `Bass Boost: off`. Remove the `NET_SHAPE` line afterwards.
+  If something stays on: **Record** which, and the output of `journalctl --user -b -u bass-boost-restore`, then restart the PC (that clears all of it).
+
 ## E. Safety checks
 
 These test the undo button and the crash report. Do them after D passes, so you have a good system to fall back to.
