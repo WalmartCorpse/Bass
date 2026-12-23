@@ -656,7 +656,8 @@ Have ready: one Proton story game started through Bass with 7.1 on (not a compet
   grep -c 'bq_lowpass name = lfe' ~/.config/pipewire/pipewire.conf.d/60-bass-hear.conf
   journalctl --user -b -u bass-boost-restore -u pipewire
   ```
-  Pass: the package lists `/usr/share/bass/hrtf/sadie-ii-ku100-48k.sofa`; status says `Head model: Neumann KU100 (SADIE II)` with no "next time you log in"; the grep prints at least 1; and the log shows PipeWire stopped and started **once** right after that login. Restart the PC once more and run the last command again: this time PipeWire is started and not restarted. You hear sound and Discord finds your mic. Then repeat D13g's "Same loudness" pink noise test: 7.1 and stereo are within about 1 dB. **Record** the status lines, and whether voices and footsteps sound better or worse than before.
+  Pass: the package lists `/usr/share/bass/hrtf/sadie-ii-ku100-48k.sofa`; status says `Head model: Neumann KU100 (SADIE II)` with no "next time you log in"; the grep prints at least 1. You hear sound and Discord finds your mic. Then repeat D13g's "Same loudness" pink noise test: 7.1 and stereo are within about 1 dB. **Record** the status lines, and whether voices and footsteps sound better or worse than before.
+  **Only at the very first login after upgrading from 1.4** (skip this on a fresh install, or if you check later): the log shows PipeWire stopped and started **once** right after that login. Restart the PC once more and run the last command again: this time PipeWire is started and not restarted.
   If `pacman -Ql` fails or there is no `.sofa`, **Record** it: 7.1 then uses the old head model.
 - [ ] **D15g. Deep rumble only.** This plays a rising tone on the deep rumble channel only:
   ```
