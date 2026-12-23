@@ -204,6 +204,8 @@ This happens for games that start through Bass (Control Center, **Games**, *Put 
 
 The scheduler, GPU clocks, paused tasks, ping stabiliser and fans are part of **Bass Boost**, so they need it on for that game.
 
+The login screen after a restart now looks like the lock screen: the same picture, font and mouse pointer.
+
 ### New in the Control Center
 
 - **Speed & screens**, *While you play*: one line per item above, with a green dot for on. A *Clean up* button appears if shader caches pass 20 GB.

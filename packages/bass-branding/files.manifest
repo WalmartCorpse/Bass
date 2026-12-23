@@ -39,7 +39,7 @@ login/metadata.json /usr/share/wallpapers/BassLogin/metadata.json 644
 login/bass-login-preview.png /usr/share/wallpapers/BassLogin/contents/screenshot.png 644
 login/bass-login-2560x1080.png /usr/share/wallpapers/BassLogin/contents/images/2560x1080.png 644
 login/bass-login-1920x1080.png /usr/share/wallpapers/BassLogin/contents/images/1920x1080.png 644
-sddm/10-bass.conf /usr/lib/sddm/sddm.conf.d/10-bass.conf 644
+sddm/zz-bass.conf /usr/lib/sddm/sddm.conf.d/zz-bass.conf 644
 sddm/theme.conf.user /usr/share/sddm/themes/breeze/theme.conf.user 644
 xdg/kscreenlockerrc /etc/xdg/kscreenlockerrc 644
 xdg/ksplashrc /etc/xdg/ksplashrc 644

@@ -275,9 +275,9 @@ ini_get() { awk -v g="$2" -v k="$3" '$0==g {f=1; next} /^\[/ {f=0} f && index($0
 }
 
 @test "SDDM: Breeze with the Bass login picture and its dark colour (no third-party theme)" {
-  [ "$(manifest_dest sddm/10-bass.conf)" = /usr/lib/sddm/sddm.conf.d/10-bass.conf ]
+  [ "$(manifest_dest sddm/zz-bass.conf)" = /usr/lib/sddm/sddm.conf.d/zz-bass.conf ]
   [ "$(manifest_dest sddm/theme.conf.user)" = /usr/share/sddm/themes/breeze/theme.conf.user ]
-  awk '/^\[Theme\]/{g=1;next} /^\[/{g=0} g && /^Current=breeze$/{f=1} END{exit !f}' "$BR/sddm/10-bass.conf"
+  awk '/^\[Theme\]/{g=1;next} /^\[/{g=0} g && /^Current=breeze$/{f=1} END{exit !f}' "$BR/sddm/zz-bass.conf"
   conf="$BR/sddm/theme.conf.user"
   [ "$(ini_get "$conf" '[General]' type)" = image ]
   [ "$(ini_get "$conf" '[General]' color)" = '#0b0d14' ]
@@ -287,6 +287,38 @@ ini_get() { awk -v g="$2" -v k="$3" '$0==g {f=1; next} /^\[/ {f=0} f && index($0
   src="$(manifest_src "$bg")"
   [ -n "$src" ] && [ -f "$BR/$src" ]
   ! awk '!/^#/ && NF {print $2}' "$MAN" | grep -q 'sddm/themes/bass' || false
+}
+
+# What SDDM ends up with: it reads /usr/lib/sddm/sddm.conf.d/* in name order and the
+# last value wins. Arch's sddm ships default.conf there (`sddm --example-config`),
+# with every key written out, the [Theme] ones blank.
+sddm_theme_value() { # <key>
+  local d="$BASS_ROOT/sddm.conf.d" src
+  mkdir -p "$d"
+  printf '[Theme]\nCurrent=\nCursorSize=\nCursorTheme=\nFont=\n' >"$d/default.conf"
+  src="$(awk '!/^#/ && $2 ~ "^/usr/lib/sddm/sddm.conf.d/" {print $1, $2}' "$MAN")"
+  while read -r s dest; do cp "$BR/$s" "$d/${dest##*/}"; done <<<"$src"
+  # shellcheck disable=SC2046
+  awk -F= -v k="$1" '/^\[/{g=($0=="[Theme]")} g && $1==k {v=substr($0,length(k)+2)} END{print v}' \
+    $(printf '%s\n' "$d"/* | LC_ALL=C sort)
+}
+
+@test "SDDM: the Bass settings are not blanked by the sddm package's default.conf" {
+  [ "$(sddm_theme_value Current)" = breeze ]
+}
+
+@test "SDDM: the boot login screen has the lock screen's font and cursor" {
+  # Bass sets no font or cursor of its own, so the desktop and lock screen have Plasma 6's
+  ! grep -qE '^(font|cursorTheme|cursorSize)=' "$BR/xdg/kdeglobals" "$BR/look-and-feel/org.bass.desktop/contents/defaults" || false
+  [ "$(sddm_theme_value Font)" = "Noto Sans,10" ]
+  [ "$(sddm_theme_value CursorTheme)" = breeze_cursors ]
+}
+
+@test "SDDM: the boot login picture is the lock screen's picture" {
+  lock="$(ini_get "$BR/$(manifest_src /etc/xdg/kscreenlockerrc)" '[Greeter][Wallpaper][org.kde.image][General]' Image)"
+  bg="$(ini_get "$BR/$(manifest_src /usr/share/sddm/themes/breeze/theme.conf.user)" '[General]' background)"
+  [ "$bg" = "${lock#file://}/contents/images/2560x1080.png" ]
+  [ -n "$(manifest_src "$bg")" ]
 }
 
 @test "look-and-feel names its splash: Splash.qml, its images, ksplashrc defaults and /etc/xdg/ksplashrc" {

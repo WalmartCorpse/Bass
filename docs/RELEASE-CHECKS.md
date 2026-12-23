@@ -577,6 +577,13 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   busctl --user introspect org.kde.KWin /org/kde/KWin/InputDevice/<the device name from bass mouse status --json>
   ```
 
+- [ ] **D14q. Boot login screen looks like the lock screen.** Restart the PC and take a photo of the login screen with your phone. Move the mouse so the password box shows. Log in, press **Meta+L**, move the mouse, and compare.
+  Pass: same picture (blurred the same way behind the password box), same font in the clock and names, same mouse pointer.
+  If it differs, **Record** which of picture, font, pointer or brightness, send both photos, and add the output of:
+  ```
+  grep -rE '^(Current|Font|CursorTheme)=' /usr/lib/sddm/sddm.conf.d /etc/sddm.conf.d /etc/sddm.conf
+  ```
+
 ## E. Safety checks
 
 These test the undo button and the crash report. Do them after D passes, so you have a good system to fall back to.
