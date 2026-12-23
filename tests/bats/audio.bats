@@ -285,7 +285,7 @@ PY
   done
   python3 -c 'import json,sys; assert "rnnoise#0" in json.load(open(sys.argv[1]))["input"]["plugins_order"]' \
     "$SETTINGS/easyeffects/input/Bass-Mic-Clean.json"
-  [ "$(ls "$SETTINGS"/easyeffects/input/Bass-Mic-*.json | wc -l)" -eq 4 ]
+  [ "$(find "$SETTINGS/easyeffects/input" -maxdepth 1 -name 'Bass-Mic-*.json' | wc -l)" -eq 4 ]
   # "off" is an empty input chain under an input-only name (no output preset
   # of the same name, so loading it never touches the output effects)
   jq -e '.input.plugins_order == [] and (has("output") | not)' "$SETTINGS/easyeffects/input/Bass-Mic-Off.json"
@@ -311,7 +311,7 @@ for k, v in dsp.items():
             assert -9 <= float(v) <= 9, k
 PY
   done
-  [ "$(ls "$SETTINGS"/goxlr/mic-profiles/*.goxlrMicProfile | wc -l)" -eq 3 ]
+  [ "$(find "$SETTINGS/goxlr/mic-profiles" -maxdepth 1 -name '*.goxlrMicProfile' | wc -l)" -eq 3 ]
 }
 
 @test "mic list shows Bass presets and GoXLR profiles as JSON" {
@@ -348,7 +348,7 @@ PY
   run "$BASS" audio mic off
   [ "$status" -eq 0 ]
   assert_called "easyeffects -l Bass-Mic-Off"
-  ! grep -q 'Bass-Neutral' "$BASS_TEST_LOG"
+  ! grep -q 'Bass-Neutral' "$BASS_TEST_LOG" || false
 }
 
 @test "mic goxlr copies profiles without overwriting and loads on the device" {
@@ -393,7 +393,7 @@ spa() { python3 "$BASS_REPO_DIR/tests/bats/spajson.py" "$1"; }
   [ -s "$PWF" ]
   [ "$(stat -c %a "$PWF")" = 644 ]
   [ "$(find "${PWF%/*}" -maxdepth 1 -name '60-bass-hear.conf.*' ! -name '*.tmp' | wc -l)" -eq 0 ]
-  grep -q 'mktemp "$dest.XXXXXX"' "$BASS_REPO_DIR/packages/bass-cli/lib/audio-hear.sh"
+  grep -q "mktemp \"\$dest.XXXXXX\"" "$BASS_REPO_DIR/packages/bass-cli/lib/audio-hear.sh"
   ! grep -q '\.tmp"' "$BASS_REPO_DIR/packages/bass-cli/lib/audio-hear.sh" || false
 }
 
@@ -731,6 +731,7 @@ KU100=/usr/share/bass/hrtf/sadie-ii-ku100-48k.sofa
 KEMAR=/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa
 
 ku100_install() { install -Dm644 /dev/null "$BASS_ROOT$KU100"; }
+head_line() { grep '^Head model:' <<<"$1"; }
 # every head-model node in the drop-in names <file>
 assert_head() {
   [ "$(grep -c 'filename =' "$PWF")" -eq 7 ]
@@ -774,8 +775,8 @@ assert_head() {
   rm "$BASS_ROOT$KU100"
   run "$BASS" audio hear status
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Head model: missing"*"bass audio hear migrate now"* ]]
-  [[ "$output" != *"Head model: Neumann"* ]]
+  [[ "$output" == *"Head model: missing"*"switches to MIT KEMAR next time you log in"* ]]
+  [[ "$(head_line "$output")" != *"migrate"* && "$output" != *"Head model: Neumann"* ]]
   run "$BASS" audio hear status --json
   echo "$output" | jq -e '.head == null'
   # both gone: nothing to switch to
@@ -787,8 +788,8 @@ assert_head() {
   "$BASS" audio hear on
   ku100_install
   run "$BASS" audio hear status
-  [[ "$output" == *"Head model: MIT KEMAR"*"bass audio hear migrate now"* ]]
-  [[ "$output" != *"is missing"* ]]
+  [[ "$output" == *"Head model: MIT KEMAR (switches to the Neumann KU100 next time you log in)"* ]]
+  [[ "$(head_line "$output")" != *"is missing"* && "$(head_line "$output")" != *"migrate"* ]]
   run "$BASS" audio hear status --json
   echo "$output" | jq -e '.head == "kemar"'
 }
@@ -823,6 +824,39 @@ assert_head() {
   ku100_install
   run "$BASS" audio hear migrate
   [ "$status" -eq 0 ] && [ -z "$output" ]
+}
+
+@test "1.5: status says when a rewritten head model is not the one running yet" {
+  hear_env
+  "$BASS" audio hear on
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head == "kemar" and .head_pending == false'
+  # a game start rewrites the drop-in; sound is not restarted
+  ku100_install
+  "$BASS" audio hear migrate
+  run "$BASS" audio hear status
+  [[ "$output" == *"Head model: Neumann KU100 (SADIE II) (switches over next time you log in)"* ]]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head == "ku100" and .head_pending == true'
+  "$BASS" audio hear migrate now
+  run "$BASS" audio hear status
+  [ "$(head_line "$output")" = "Head model: Neumann KU100 (SADIE II)" ]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head_pending == false'
+  "$BASS" audio hear off
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head_pending == false'
+}
+
+@test "1.5: a first rewrite after upgrading (nothing recorded yet) is reported as not running yet" {
+  hear_env
+  "$BASS" audio hear on
+  # a 1.4 install has no record of the running head
+  rm "$BASS_ROOT/home/tester/.local/state/bass/hear-head"
+  ku100_install
+  "$BASS" audio hear migrate
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head_pending == true'
 }
 
 @test "per-game sound rules come before the generic game rule, and a game's own setting wins" {

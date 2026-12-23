@@ -399,6 +399,16 @@ _boost_restore_session() {
   return "$rc"
 }
 
+# _boost_restore_hear: the same login unit brings the 7.1 sound up to date
+# after an upgrade (bass_hear_login). Best effort, in a subshell: nothing in
+# it can stop or fail the Boost cleanup.
+_boost_restore_hear() {
+  (
+    # shellcheck source=packages/bass-cli/lib/audio-hear.sh
+    . "${BASS_LIB:-/usr/lib/bass}/audio-hear.sh" && bass_hear_login
+  ) || true
+}
+
 bass_boost_main() {
   local action="" json=0 game=0 sched=0 gpu=0 a
   for a in "$@"; do
@@ -421,7 +431,12 @@ bass_boost_main() {
     on) _boost_on ;;
     off) _boost_off ;;
     toggle) _boost_toggle ;;
-    restore-session) _boost_restore_session ;;
+    restore-session)
+      local rc=0
+      _boost_restore_session || rc=$?
+      _boost_restore_hear
+      return "$rc"
+      ;;
     status)
       local on=false
       bass_boost_is_on && on=true

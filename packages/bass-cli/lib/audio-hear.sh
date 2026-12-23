@@ -399,10 +399,30 @@ _hear_pulse_conf() {
   echo "]"
 }
 
+# The head model the running sound server loaded: a marker with the file the
+# 7.1 drop-in named when PipeWire last started with it (a restart here, or the
+# login). Empty: no 7.1. No marker: not known.
+_hear_head_marker() { bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/hear-head"; }
+_hear_dropin_head() { sed -n 's/.*filename = "\([^"]*\)".*/\1/p' "$(_hear_pw_file)" 2>/dev/null | head -n1; }
+# _hear_mark_running: record the drop-in's head as the one running. Best effort.
+_hear_mark_running() {
+  local m
+  m="$(_hear_head_marker)"
+  if [[ -f "$(_hear_pw_file)" ]]; then
+    mkdir -p "${m%/*}" 2>/dev/null && { _hear_dropin_head >"$m"; } 2>/dev/null
+  else
+    rm -f "$m"
+  fi
+  return 0
+}
+
 _hear_restart() {
   command -v systemctl >/dev/null 2>&1 || return 0
-  systemctl --user restart pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null ||
+  if systemctl --user restart pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null; then
+    _hear_mark_running
+  else
     echo "bass audio: restart PipeWire (or log out and in) to apply" >&2
+  fi
   # Vesktop (Electron) keeps a device list from before the restart and then
   # shows "No Input Devices" until it is restarted itself (seen on the owner's
   # PC). Not restarted for him: he may be in a call.
@@ -446,7 +466,7 @@ _hear_off() {
 # ku100 or kemar, else nothing (the 7.1 sink cannot load without its file).
 _hear_head() {
   local f
-  f="$(sed -n 's/.*filename = "\([^"]*\)".*/\1/p' "$(_hear_pw_file)" | head -n1)"
+  f="$(_hear_dropin_head)"
   [[ -n "$f" && -f "$(bass_path "$f")" ]] || return 0
   case "$f" in
     "$_HEAR_SOFA_KU100") echo ku100 ;;
@@ -454,22 +474,32 @@ _hear_head() {
   esac
 }
 
-# _hear_head_line <head>: the status line for _hear_head's answer.
+# _hear_head_pending: 0 when the drop-in names another head model than the
+# one the running sound server loaded.
+_hear_head_pending() {
+  local m
+  m="$(_hear_head_marker)"
+  [[ -f "$m" && "$(cat "$m" 2>/dev/null)" != "$(_hear_dropin_head)" ]]
+}
+
+# _hear_head_line <head>: the status line for _hear_head's answer. A drop-in
+# that does not match what is installed is rewritten at the next login.
 _hear_head_line() {
-  local now
+  local now next="MIT KEMAR"
   now="$(_hear_sofa)"
+  [[ "$now" == "$_HEAR_SOFA_KU100" ]] && next="the Neumann KU100"
   case "$1" in
     ku100) echo "Head model: Neumann KU100 (SADIE II)" ;;
     kemar)
       if [[ "$now" == "$_HEAR_SOFA_KU100" ]]; then
-        echo "Head model: MIT KEMAR (the KU100 head model is installed; to switch to it: bass audio hear migrate now)"
+        echo "Head model: MIT KEMAR (switches to the Neumann KU100 next time you log in)"
       else
         echo "Head model: MIT KEMAR (the KU100 head model is missing: install bass-hrtf)"
       fi
       ;;
     *)
       if [[ -f "$(bass_path "$now")" ]]; then
-        echo "Head model: missing (the file the 7.1 uses is gone; to switch to the one installed: bass audio hear migrate now)"
+        echo "Head model: missing (the file the 7.1 uses is gone; switches to $next next time you log in)"
       else
         echo "Head model: missing (install bass-hrtf or libmysofa)"
       fi
@@ -478,23 +508,28 @@ _hear_head_line() {
 }
 
 _hear_status() {
-  local json="$1" on=false sur=false eq=false live=false model=""
+  local json="$1" on=false sur=false eq=false live=false model="" pending=false line
   if [[ -f "$(_hear_pw_file)" ]]; then
     on=true
     grep -q 'type = sofa' "$(_hear_pw_file)" && sur=true
     grep -q 'name = e_pre\|name = eL_pre' "$(_hear_pw_file)" && eq=true
     [[ "$sur" == true ]] && model="$(_hear_head)"
+    [[ -n "$model" ]] && _hear_head_pending && pending=true
     live=null
     if bass_hear_live; then live=true; elif (($? == 1)); then live=false; fi
   fi
   if ((json)); then
     local j sinks='[]'
     [[ "$on" == true ]] && sinks='["bass_hear_game","bass_hear_game_comp","bass_hear_game_stereo"]'
-    j="$(bass_json hear "$on" surround "$sur" eq "$eq" head "${model:-null}")"
+    j="$(bass_json hear "$on" surround "$sur" eq "$eq" head "${model:-null}" head_pending "$pending")"
     printf '%s,"game_sinks":%s,"live":%s}\n' "${j%\}}" "$sinks" "$live"
   else
     echo "Hear-better: $([[ "$on" == true ]] && echo on || echo off) (surround: $sur, HD 280 PRO correction: $eq)"
-    [[ "$sur" == true ]] && _hear_head_line "$model"
+    if [[ "$sur" == true ]]; then
+      line="$(_hear_head_line "$model")"
+      [[ "$pending" == true && "$line" != *"next time you log in"* ]] && line+=" (switches over next time you log in)"
+      echo "$line"
+    fi
     [[ "$live" == false ]] && echo "The 1.3 game sound switches over next time you log in (or now: bass audio hear migrate now)."
     return 0
   fi
@@ -574,8 +609,10 @@ _hear_surround_stale() {
 # Sound is not restarted (a game or a call may be running): the new sinks
 # come with the next login. "now" rewrites whenever hear-better is on and
 # restarts sound. Skipped (exit 0) if surround is on but its head model is gone.
+# Sets _HEAR_MIGRATED=1 when it rewrote the drop-ins.
 bass_hear_migrate() {
   local now="${1:-}" pw pu sur eq
+  _HEAR_MIGRATED=0
   pw="$(_hear_pw_file)"
   pu="$(_hear_pulse_file)"
   [[ -f "$pw" ]] || return 0
@@ -589,13 +626,28 @@ bass_hear_migrate() {
     echo "bass audio: the head model for virtual surround is missing ($(_hear_sofa)); 7.1 left as it is" >&2
     return 0
   fi
+  # nothing recorded yet: PipeWire runs what the drop-in said until now
+  [[ -f "$(_hear_head_marker)" ]] || _hear_mark_running
   _hear_write "$sur" "$eq"
+  _HEAR_MIGRATED=1
   bass_conf_set HEAR "surround=$sur eq=$eq"
   if [[ "$now" == now ]]; then
     _hear_restart
     echo "7.1 updated; sound restarted."
   else
     echo "7.1 was updated: it switches over next time you log in."
+  fi
+}
+
+# bass_hear_login: at login (`bass boost restore-session`). PipeWire has
+# already read the old drop-in, so a rewrite here restarts sound once; an
+# up-to-date drop-in is the one it runs.
+bass_hear_login() {
+  bass_hear_migrate >/dev/null
+  if ((_HEAR_MIGRATED)); then
+    _hear_restart
+  else
+    _hear_mark_running
   fi
 }
 

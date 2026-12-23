@@ -535,3 +535,71 @@ wait_called() {
   run "$BASS" boost status --json
   echo "$output" | jq -e '.key == "none"'
 }
+
+# --- 1.5: the login-time sound update ------------------------------------------
+
+# hear-better on as it was without bass-hrtf, then the log emptied
+hear_kemar() {
+  install -Dm644 /dev/null "$BASS_ROOT/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa"
+  "$BASS" audio hear on >/dev/null
+  PWF="$BASS_ROOT$HOME/.config/pipewire/pipewire.conf.d/60-bass-hear.conf"
+  : >"$BASS_TEST_LOG"
+}
+ku100_install() { install -Dm644 /dev/null "$BASS_ROOT/usr/share/bass/hrtf/sadie-ii-ku100-48k.sofa"; }
+restarts() { grep -c '^systemctl --user restart pipewire' "$BASS_TEST_LOG" || true; }
+
+@test "1.5: restore-session rewrites a stale 7.1 drop-in and restarts sound once" {
+  hear_kemar
+  ku100_install
+  run "$BASS" boost restore-session
+  [ "$status" -eq 0 ]
+  grep -q 'sadie-ii-ku100-48k.sofa' "$PWF"
+  ! grep -q MIT_KEMAR "$PWF" || false
+  [ "$(restarts)" -eq 1 ]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head == "ku100" and .head_pending == false'
+  run "$BASS" boost restore-session
+  [ "$(restarts)" -eq 1 ]
+}
+
+@test "1.5: restore-session does not restart sound when nothing is stale, or hear-better is off" {
+  run "$BASS" boost restore-session
+  [ "$status" -eq 0 ]
+  [ "$(restarts)" -eq 0 ]
+  hear_kemar
+  run "$BASS" boost restore-session
+  [ "$status" -eq 0 ]
+  [ "$(restarts)" -eq 0 ]
+}
+
+@test "1.5: restore-session records the head PipeWire loaded at login" {
+  hear_kemar
+  ku100_install
+  "$BASS" audio hear migrate >/dev/null
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head_pending == true'
+  # logged in again: PipeWire started with the rewritten drop-in
+  : >"$BASS_TEST_LOG"
+  "$BASS" boost restore-session
+  [ "$(restarts)" -eq 0 ]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head_pending == false'
+}
+
+@test "1.5: a failed sound update does not stop the rest of restore-session" {
+  hear_kemar
+  ku100_install
+  echo "0.5" >"$FX/kreadconfig6"
+  "$BASS" boost on
+  rm -rf "$BASS_ROOT/run"
+  : >"$BASS_TEST_LOG"
+  mkdir "$FX/bin"
+  printf '#!/bin/sh\nexit 1\n' >"$FX/bin/mktemp"
+  chmod +x "$FX/bin/mktemp"
+  PATH="$FX/bin:$PATH" run "$BASS" boost restore-session
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not write"* ]]
+  grep -q MIT_KEMAR "$PWF"
+  [ "$(restarts)" -eq 0 ]
+  assert_called "kwriteconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor 0.5"
+}
