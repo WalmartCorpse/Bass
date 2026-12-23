@@ -96,3 +96,9 @@ setup() {
   [ "$status" -eq 1 ]
   [[ "$output" == *wallpaper-engine-kde-plugin-captsilver* ]]
 }
+
+@test "bass-meta ships Spotify (spotify-launcher, from the official Arch repo)" {
+  deps=$(sed 's/#.*$//' "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
+  [[ "$deps" == *"'spotify-launcher'"* ]]
+  grep -q 'spotify-launcher' "$BASS_REPO_DIR/scripts/check-meta.sh"
+}

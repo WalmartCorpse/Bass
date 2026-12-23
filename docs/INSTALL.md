@@ -174,6 +174,8 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 1.4 is about performance. Extra speed settings switch on when a game starts and off when it ends. Nothing new runs all the time.
 
+**Spotify comes with Bass.** Open Spotify from the app menu: the first time it downloads the Spotify app, then keeps it up to date. It plays on your GoXLR **Music** fader.
+
 ### Getting 1.4
 
 - **Fresh install:** download the newest ISO (`bass-1.4-x86_64.iso`) and follow steps 1 to 6.

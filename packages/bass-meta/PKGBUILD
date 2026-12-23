@@ -19,7 +19,7 @@ depends=(
   # desktop
   'plasma-meta' 'sddm' 'konsole' 'yakuake' 'zsh' 'dolphin' 'ark'
   # gaming
-  'steam' 'vesktop' 'wine-staging' 'winetricks' 'proton-ge-custom' 'protonup-qt'
+  'steam' 'vesktop' 'spotify-launcher' 'wine-staging' 'winetricks' 'proton-ge-custom' 'protonup-qt'
   'mangohud' 'gamemode' 'gamescope'
   # gaming CPU scheduler while a game runs (scx_lavd --performance as a
   # transient unit, bass-root sched-on); nothing of it is enabled
