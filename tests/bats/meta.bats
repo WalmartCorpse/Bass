@@ -42,7 +42,7 @@ setup() {
 }
 
 @test "1.1 apps are in bass-meta and the required list" {
-  for p in obs-studio wallpaper-engine-kde-plugin-git coolercontrol coolercontrold it87-dkms-git lsfg-vk \
+  for p in obs-studio wallpaper-engine-kde-plugin-captsilver coolercontrol coolercontrold it87-dkms-git lsfg-vk \
     dkms linux-cachyos-headers lm_sensors cameractrls; do
     grep -q "'$p'" "$META" || { echo "missing in meta: $p" >&2; return 1; }
     grep -qw -- "$p" "$BASS_REPO_DIR/scripts/check-meta.sh" || { echo "missing in check-meta: $p" >&2; return 1; }
@@ -86,4 +86,13 @@ setup() {
 @test "bass-meta depends on scx-scheds (the gaming scheduler scx_lavd, 1.4)" {
   deps=$(sed 's/#.*$//' "$META" | awk '/^depends=\(/{b=1} b{print} b&&/\)/{exit}')
   [[ "$deps" == *"'scx-scheds'"* ]]
+}
+
+@test "1.4: bass-meta pulls the CaptSilver wallpaper plugin, not the old RainyPixel one" {
+  ! grep -q 'wallpaper-engine-kde-plugin-git' "$META" || false
+  ! grep -qw 'wallpaper-engine-kde-plugin-git' "$BASS_REPO_DIR/scripts/check-meta.sh" || false
+  sed "s/ *'wallpaper-engine-kde-plugin-captsilver'//" "$META" >"$BASS_ROOT/PKGBUILD"
+  run "$CHECK" "$BASS_ROOT/PKGBUILD"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *wallpaper-engine-kde-plugin-captsilver* ]]
 }

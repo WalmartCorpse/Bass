@@ -592,6 +592,19 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   Then play two games for a few minutes each, using headphones in the game's own audio settings and 7.1/surround where the game offers it: the story game (it should output 7.1) and the small single-player Proton game (it may only output stereo). For each, run `bass game reset <app id>` first so the game-start window shows, untick *Remember for this game*, and leave *7.1 surround* on (the window says "Full sound"). During the game run `pw-top`, find the game's line under `bass_hear_game` and read the FORMAT column (press `q` to quit): **8** means the game sends 7.1, **2** means stereo.
   Then start the same game again, untick *Remember for this game* and switch *7.1 surround* off (the window says "Stereo"), and play the same scene.
   **Record**, for each game: the FORMAT number (8 or 2); in Full sound, whether sounds on your left and right come from the sides; which sounds clearer and more detailed, Full sound or Stereo; whether loud scenes (explosions, gunfire) sound squashed or pumping in Full sound; and whether the deep bass is too much, too little or right.
+- [ ] **D14s. Wallpaper Engine scene wallpapers.** Before upgrading, note which Wallpaper Engine wallpaper each monitor shows (a phone photo is enough), including the scene with the butterflies and the character that looked wrong. After the upgrade and restart, log in, then:
+  ```
+  grep -c 'wallpaperplugin=com.github.captsilver.wallpaperEngineKde' ~/.config/plasma-org.kde.plasma.desktop-appletsrc
+  grep -c 'wallpaperplugin=com.github.catsout.wallpaperEngineKde' ~/.config/plasma-org.kde.plasma.desktop-appletsrc
+  journalctl --user -b -u plasma-plasmashell | grep -i 'wallpaper engine' | head -n 5
+  ```
+  Pass: each monitor still shows the same wallpaper without picking it again; the first number is the number of monitors that use Wallpaper Engine and the second is 0. If a monitor lost its wallpaper, **Record** the output of the three commands, then pick it again (right-click the desktop, *Configure Desktop and Wallpaper*).
+  Then open the scene with the butterflies and the character and compare with your photo. **Record**: whether the character is whole and sharp (not cut off or blocky), whether the butterflies look 3D and move, whether the colours look normal (not blown out), and which effects (if any) are still missing.
+  Leave it on the desktop for 10 minutes, play a game for a few minutes, then:
+  ```
+  coredumpctl list --since today
+  ```
+  Pass: no `plasmashell` line. If there is one, **Record** it and run `bass wallpaper reset`.
 
 ## E. Safety checks
 

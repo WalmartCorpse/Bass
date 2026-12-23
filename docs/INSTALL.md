@@ -89,8 +89,8 @@ Press **Delete** while the PC starts to open the BIOS.
 
 Everything new is **off until you turn it on**, so nothing extra runs in the background. Each item works from a terminal and from the Control Center's **Extras** page.
 
-- **Wallpaper Engine:** keep Wallpaper Engine installed in Steam (it only downloads your Workshop wallpapers). Run `bass wallpaper setup` once, then right-click the desktop, *Configure Desktop and Wallpaper*, Wallpaper type **Wallpaper Engine**, and pick one per monitor. It pauses in fullscreen games and while Bass Boost is on. If a wallpaper crashes the desktop, run `bass wallpaper reset` (from Yakuake/F12, or a TTY with Ctrl+Alt+F3).
-  - **Which wallpapers look right:** in the Steam Workshop, filter by **Type: Video**. Video wallpapers play through mpv and always look right. **Scene** wallpapers are drawn by the plugin's own re-implementation of Wallpaper Engine (it runs on Vulkan), so some of them load oddly (for example, some pieces show up wrong). That is the plugin, not your PC or Steam. If a Scene wallpaper looks off, pick a Video one.
+- **Wallpaper Engine:** keep Wallpaper Engine installed in Steam (it only downloads your Workshop wallpapers). Run `bass wallpaper setup` once, then right-click the desktop, *Configure Desktop and Wallpaper*, Wallpaper type **Wallpaper Engine**, and pick one per monitor. It pauses while a game or any other window is fullscreen. If a wallpaper crashes the desktop, run `bass wallpaper reset` (from Yakuake/F12, or a TTY with Ctrl+Alt+F3).
+  - **Which wallpapers look right:** in the Steam Workshop, filter by **Type: Video**. Video wallpapers play through mpv and always look right. **Scene** wallpapers are drawn by the plugin's own re-implementation of Wallpaper Engine (it runs on Vulkan). Since Bass 1.4 most of them look right, including 3D objects, glow and moving characters; a few effects are still missing (fluid, shadows, some character animation), so a few can still look odd. That is the plugin, not your PC or Steam. If a Scene wallpaper looks off, pick a Video one.
 - **OBS:** open OBS: the **Bass** profile is ready (NVENC, 2560×1080, 60 fps). Recordings get six audio tracks: 1 stream mix, 2 game, 3 chat, 4 music, 5 system, 6 mic. If OBS was already set up, run `bass obs setup`.
 - **Fan control:** by default your BIOS fan curves run the fans. `bass fan on` turns on CoolerControl (and the driver for your board's fan chip). Then:
   1. Open CoolerControl and make your fan curves.
@@ -183,9 +183,9 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
     ```
     mkdir pkgs && tar -C pkgs -xf bass-packages.tar
     sudo pacman -Syu
-    sudo pacman -U pkgs/bass-meta-*.pkg.tar.zst pkgs/bass-cli-*.pkg.tar.zst pkgs/bass-settings-*.pkg.tar.zst pkgs/bass-branding-*.pkg.tar.zst pkgs/bass-controlcenter-*.pkg.tar.zst pkgs/bass-welcome-*.pkg.tar.zst pkgs/bass-voice-model-*.pkg.tar.zst
+    sudo pacman -U pkgs/bass-meta-*.pkg.tar.zst pkgs/bass-cli-*.pkg.tar.zst pkgs/bass-settings-*.pkg.tar.zst pkgs/bass-branding-*.pkg.tar.zst pkgs/bass-controlcenter-*.pkg.tar.zst pkgs/bass-welcome-*.pkg.tar.zst pkgs/bass-voice-model-*.pkg.tar.zst pkgs/wallpaper-engine-kde-plugin-captsilver-*.pkg.tar.zst
     ```
-    Answer **Y** when pacman asks (it also installs `scx-scheds`, `piper` and `libratbag`).
+    Answer **Y** when pacman asks (it also installs `scx-scheds`, `piper` and `libratbag`, and swaps the Wallpaper Engine plugin for the new one).
 - Then **restart** the PC.
 
 ### While you play
@@ -207,6 +207,8 @@ The scheduler, GPU clocks, paused tasks, ping stabiliser and fans are part of **
 The login screen after a restart now looks like the lock screen: the same picture, font and mouse pointer.
 
 7.1 surround sounds cleaner: loud scenes are mixed more gently so they are not squashed, the deep rumble channel is no longer bent through the virtual head, and stereo games stay stereo. If 7.1 was already on, the change arrives the next time you log in.
+
+Scene wallpapers (Wallpaper Engine) render better: 3D objects, glow and moving characters now show properly. Your wallpaper carries over by itself at the next login; if it didn't, pick your wallpaper again (right-click the desktop, *Configure Desktop and Wallpaper*).
 
 ### New in the Control Center
 
@@ -276,9 +278,9 @@ The Wallpaper Engine plugin and `joycond` on the PC were first built on the PC i
 2. Unzip it. Inside is `bass-packages.tar`; unpack that in a new folder: `mkdir pkgs && tar -C pkgs -xf bass-packages.tar`.
 3. Install the two packages:
    ```
-   sudo pacman -U pkgs/wallpaper-engine-kde-plugin-git-*.pkg.tar.zst pkgs/joycond-git-*.pkg.tar.zst
+   sudo pacman -U pkgs/wallpaper-engine-kde-plugin-captsilver-*.pkg.tar.zst pkgs/joycond-git-*.pkg.tar.zst
    ```
-   They replace the hand-built ones (same package names).
+   They replace the hand-built ones. Since 1.4 the wallpaper plugin is a new package that takes the place of the old `wallpaper-engine-kde-plugin-git`: answer **Y** when pacman asks to remove it.
 4. Log out and back in. If a wallpaper misbehaves afterwards, run `bass wallpaper reset`.
 
 ## 13. If something goes wrong

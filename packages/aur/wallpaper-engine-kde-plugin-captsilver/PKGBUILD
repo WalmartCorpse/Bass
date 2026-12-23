@@ -1,0 +1,97 @@
+# Bass 1.4: CaptSilver's fork of the Wallpaper Engine plugin (3D models, bloom,
+# puppet/particle/colour fixes for Scene wallpapers). It replaces the RainyPixel
+# fork that Bass 1.1-1.3 shipped as wallpaper-engine-kde-plugin-git (pinned
+# f470d34, plugin id com.github.catsout.wallpaperEngineKde); replaces= makes
+# pacman swap it on upgrade. It still runs inside plasmashell (no new process).
+#
+# Based on upstream arch/PKGBUILD (pkgver 1.5.4), which builds from a local
+# checkout (WEK_REPO_ROOT); here it gets a pinned git source and the submodule
+# step instead. Pinned to 4a7d91b (v1.5.4 + 2: Plasma 6.8.4 desktop input,
+# renderer handoff hang fix), checked 2026-12-22. The submodule src/backend_scene
+# (CaptSilver/wallpaper-scene-renderer) follows that commit (5ea52ad).
+# Plugin id com.github.captsilver.wallpaperEngineKde (CMakeLists.txt,
+# plugin/metadata.json.in). Bass moves old desktops over at login
+# (bass wallpaper migrate, from a plasma-plasmashell.service drop-in).
+# CI builds with the portable x86-64-v3 flags from scripts/ci-portable-flags.sh
+# (makepkg.conf.d); CC/CXX=clang as upstream does, which reads the same CFLAGS.
+# Maintainer (upstream): CaptSilver <https://github.com/CaptSilver>
+
+pkgname=wallpaper-engine-kde-plugin-captsilver
+pkgver=1.5.4.r2.g4a7d91b
+pkgrel=1
+pkgdesc="Wallpaper Engine integration for KDE Plasma 6 (Scene / Web / Video), CaptSilver fork"
+arch=('x86_64')
+url="https://github.com/CaptSilver/wallpaper-engine-kde-plugin"
+license=('GPL-2.0-only')
+depends=(
+    'plasma-workspace'
+    'plasma5support'
+    'kwindowsystem'
+    'libplasma'
+    'plasma-activities'
+    'kconfig'
+    'kcoreaddons'
+    'kpackage'
+    'knotifications'
+    'kcrash'
+    'kglobalaccel'
+    'ki18n'
+    'kxmlgui'
+    'fontconfig'
+    'qt6-base'
+    'qt6-declarative'
+    'qt6-webchannel'
+    'qt6-webengine'
+    'mpv'
+    'lz4'
+    'freetype2'
+    'libpulse'
+    'libglvnd'
+    'mesa'
+    'vulkan-icd-loader'
+)
+makedepends=(
+    'git'
+    'clang'
+    'llvm'
+    'cmake'
+    'ninja'
+    'extra-cmake-modules'
+    'vulkan-headers'
+)
+optdepends=(
+    'gst-libav: extra GStreamer codecs for video wallpapers'
+    'qt6-multimedia: QtMultimedia video backend (the fallback when mpv is absent)'
+    'vulkan-tools: vulkaninfo / Vulkan diagnostics'
+)
+provides=('wallpaper-engine-kde-plugin')
+conflicts=('wallpaper-engine-kde-plugin' 'wallpaper-engine-kde-plugin-git')
+replaces=('wallpaper-engine-kde-plugin-git')
+options=(!debug)
+_commit=4a7d91bf25a61c88e322460808f3d37db35f3078
+source=("${pkgname}::git+https://github.com/CaptSilver/wallpaper-engine-kde-plugin.git#commit=${_commit}")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "${pkgname}"
+    git submodule update --init --force --recursive
+}
+
+build() {
+    cd "${pkgname}"
+    export CC=clang CXX=clang++
+    cmake -B build -S . \
+        -GNinja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build build
+}
+
+package() {
+    cd "${pkgname}"
+    DESTDIR="${pkgdir}" cmake --install build
+    # upstream: the vendored third-party licences at the standard path too
+    install -d "${pkgdir}/usr/share/licenses/${pkgname}"
+    ln -sf /usr/share/wek/licenses \
+        "${pkgdir}/usr/share/licenses/${pkgname}/wek-licenses"
+}

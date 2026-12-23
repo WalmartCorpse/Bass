@@ -29,7 +29,7 @@ depends=(
   # streaming / recording (Bass OBS preset: bass obs setup)
   'obs-studio'
   # Wallpaper Engine on the KDE desktop (bass wallpaper setup|reset)
-  'wallpaper-engine-kde-plugin-git'
+  'wallpaper-engine-kde-plugin-captsilver'
   # fan control (off by default; bass fan on): CoolerControl + it87 for the
   # IT8688E (DKMS, needs the matching kernel headers), sensors
   'coolercontrol' 'coolercontrold' 'it87-dkms-git' 'dkms' 'linux-cachyos-headers' 'lm_sensors'

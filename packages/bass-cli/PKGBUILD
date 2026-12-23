@@ -53,6 +53,8 @@ package() {
   # turns it off (kglobalacceld also loads every application with
   # X-KDE-Shortcuts, whatever kglobalaccel/ says).
   install -Dm644 "$src/kglobalaccel/org.bass.voice.desktop" "$pkgdir/usr/share/kglobalaccel/org.bass.voice.desktop"
+  install -Dm644 "$src/systemd/plasma-plasmashell.service.d/bass-wallpaper-migrate.conf" \
+    "$pkgdir/usr/lib/systemd/user/plasma-plasmashell.service.d/bass-wallpaper-migrate.conf"
   install -Dm644 "$src/systemd/80-bass.preset" \
     "$pkgdir/usr/lib/systemd/system-preset/80-bass.preset"
   install -Dm644 "$src/systemd/80-bass-user.preset" \
