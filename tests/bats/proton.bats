@@ -262,6 +262,18 @@ calls() { grep -E "^(bass boost|proton [^ ]+( [^ ]+)* waitfor)" "$BASS_TEST_LOG"
   [[ "$output" == *"; starting without it"* ]]
 }
 
+@test "without game-proton.sh a saved PROTON_RUN gives a plain note and Steam's Proton" {
+  "$BASS" game set 1422450 "proton_run=Proton - Experimental"
+  local lib="$BASS_ROOT/testlib" f
+  mkdir -p "$lib"
+  for f in "$BASS_REPO_DIR"/packages/bass-cli/lib/*.sh; do ln -s "$f" "$lib/"; done
+  rm -f "$lib/game-proton.sh"
+  BASS_LIB="$lib" play "$GE"
+  [ "$status" -eq 0 ]
+  assert_called "proton GE-Proton10-25 waitforexitandrun $BASS_ROOT/game/Game.exe TOOLS=$GE:$SLR"
+  [[ "$output" == *"bass-game: Proton fallback isn't available (game-proton.sh missing); starting without the Proton chosen for this game"* ]]
+}
+
 # --- the crash retry ---
 
 @test "GE crash within 30 s: retried once with Proton - Experimental, Boost still on; after 30 s running PROTON_RUN is saved and the notification text matches the spec" {

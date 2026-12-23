@@ -200,7 +200,7 @@ if declare -F bass_proton_swap >/dev/null; then
     fi
   fi
 elif [[ -n "$G_PROTON_RUN" ]]; then
-  echo "bass-game: the Proton chosen for this game; starting without it" >&2
+  echo "bass-game: Proton fallback isn't available (game-proton.sh missing); starting without the Proton chosen for this game" >&2
 fi
 
 # NVAPI: Proton's NVIDIA layer, needed for DLSS and Reflex (not an injection).

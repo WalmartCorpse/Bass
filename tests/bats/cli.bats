@@ -284,9 +284,12 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   local D="$BASS_REPO_DIR/docs/INSTALL.md" R="$BASS_REPO_DIR/docs/RELEASE-CHECKS.md" l d14
   grep -q '^## 11. New in Bass 1.4$' "$D"
   for l in 'bass-1.4-x86_64.iso' '1.3.6' 'While you play' 'Speed & screens' 'Network' 'Mouse' 'G703' \
-    'Measure' '1080p' 'Vesktop remembers it' 'What to try first' '7.1 surround sounds cleaner'; do
+    'Measure' '1080p' 'Vesktop remembers it' 'What to try first' '7.1 surround sounds cleaner' \
+    'no longer spread into the back speakers' 'with 7.1 turned off for that game' 'pauses only for fullscreen games' \
+    'fullscreen or borderless'; do
     grep -qF -- "$l" "$D" || { echo "INSTALL.md lacks: $l" >&2; return 1; }
   done
+  ! grep -qiF 'stereo games stay stereo' "$D" || { echo "INSTALL.md still says stereo games stay stereo" >&2; return 1; }
   d14="$(sed -n '/^### D14. Bass 1.4$/,/^## E. /p' "$R")"
   [ -n "$d14" ]
   for l in a b c d e f g h i j k l m n o p q r s t; do
