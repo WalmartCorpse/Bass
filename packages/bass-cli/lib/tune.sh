@@ -35,7 +35,8 @@
 # State: ~/.local/state/bass/tune/<appid> (bench.sh _bench_tune_statefile),
 # KEY=value lines, written atomically under flock on .<appid>.lock beside it:
 # STARTED ORIG_SCHED ORIG_GPU_LOCK ORIG_NTSYNC ORIG_FPS_CAP STEPS VAL_<label>
-# STEP BASE CAP_BASE CAND_<cap label> (a cap winner: "<1% low %> <average %>
+# STEP BASE CAP_BASE SKIP_BOOST (plays in a row skipped because Boost was
+# already on) CAND_<cap label> (a cap winner: "<1% low %> <average %>
 # <pct> <by>") RESULT_<label> ("kept <pct> low_1|avg" or "unchanged").
 # Finished: <appid>.done (DATE= TEXT=) stays for `status`; the state goes.
 # Tune and Measure exclude each other: `bass tune` refuses while a Measure is
@@ -55,7 +56,7 @@
 # still counts (the watcher runs both hooks).
 #
 # status --json: {"games":[{"appid","name","state":"running","step",
-#   "testing","plays_left","kept":[...],"text"} | {"appid","name",
+#   "testing","plays_left","skipped_boost","kept":[...],"text"} | {"appid","name",
 #   "state":"done","date","text"}]}, running games first. Always exit 0.
 
 # shellcheck disable=SC1091
@@ -102,7 +103,7 @@ _tune_write() {
   local f k l
   local -a keys=(STARTED ORIG_SCHED ORIG_GPU_LOCK ORIG_NTSYNC ORIG_FPS_CAP STEPS)
   for l in ${_TUNE[STEPS]:-}; do keys+=("VAL_$l"); done
-  keys+=(STEP BASE CAP_BASE)
+  keys+=(STEP BASE CAP_BASE SKIP_BOOST)
   for l in ${_TUNE[STEPS]:-}; do keys+=("CAND_$l"); done
   for l in ${_TUNE[STEPS]:-}; do keys+=("RESULT_$l"); done
   f="$(_bench_tune_statefile "$1")"
@@ -369,7 +370,10 @@ _tune_advance_locked() {
   [[ -z "${2:-}" || "$2" == "$step" ]] || return 0
   [[ " ${_TUNE[STEPS]:-} " == *" $step "* ]] || return 1
   name="$(_tune_name "$id")"
+  # a counted run: the Boost skips in a row start again from 0
+  _TUNE[SKIP_BOOST]=0
   if (($(_tune_runs "$id" "$step") < _TUNE_RUNS)); then
+    _tune_write "$id" || return 1
     _bench_notify "Find best settings for $name: $(_tune_plural "$(_tune_plays_left "$id")" play more) to go."
     return 0
   fi
@@ -423,10 +427,12 @@ _tune_advance() {
 
 # bass_tune_step <appid> <bass-game pid>: print the step this launch tests
 # and return 0 only when a tune runs for the game, no Measure is pending and
-# no other running copy of the game is measuring. The scheduler and GPU
-# clocks steps also wait while Boost is already on (by hand, or another
-# game's) or the profile has Boost off: their value only comes through this
-# game turning Boost on, so such a play would measure nothing. 1 otherwise.
+# no other running copy of the game is measuring. While Boost is already on
+# before this launch (by hand, or another game's) no step runs at all, so
+# every counted run shares one Boost state; such a skip is counted
+# (_tune_skip_boost). The scheduler and GPU clocks steps also wait while the
+# profile has Boost off: their value only comes through this game turning
+# Boost on. 1 otherwise.
 bass_tune_step() {
   local id step
   id="$(_bench_id "${1:-}")" || return 2
@@ -437,13 +443,34 @@ bass_tune_step() {
   [[ "$step" == base || -n "${_TUNE[VAL_$step]:-}" ]] || return 1
   (($(_bench_want "$id") == 0)) || return 1
   ! _bench_others_logging "$2" "$id" || return 1
+  if [[ "$(bass_state_get boost)" == on ]]; then
+    _tune_skip_boost "$id"
+    return 1
+  fi
   case "$step" in
-    sched | gpu_lock)
-      [[ "$(bass_state_get boost)" != on ]] || return 1
-      (bass_game_load "$id" && [[ "$G_BOOST" == 1 ]]) || return 1
-      ;;
+    sched | gpu_lock) (bass_game_load "$id" && [[ "$G_BOOST" == 1 ]]) || return 1 ;;
   esac
   printf '%s\n' "$step"
+}
+
+# _tune_skip_boost <appid>: count a play skipped because Boost was already
+# on; the 3rd in a row tells the owner (once, until a counted run resets the
+# count). Waits at most 2 s for the tune lock (the game is starting); without
+# it, the skip goes uncounted.
+_tune_skip_boost() {
+  local f fd n
+  f="$(_tune_lockfile "$1")"
+  { exec {fd}>>"$f"; } 2>/dev/null || return 0
+  if flock -w 2 "$fd" 2>/dev/null && _tune_read "$1"; then
+    n="${_TUNE[SKIP_BOOST]:-0}"
+    [[ "$n" =~ ^[0-9]{1,6}$ ]] || n=0
+    _TUNE[SKIP_BOOST]=$((10#$n + 1))
+    if _tune_write "$1" && ((_TUNE[SKIP_BOOST] == 3)); then
+      _bench_notify "Find best settings is waiting: Boost was already on, so Bass couldn't test fairly. Turn Boost off before you start the game."
+    fi
+  fi
+  exec {fd}>&-
+  return 0
 }
 
 # bass_tune_apply <appid> <label>: set G_<KEY> to the step's value, for this
@@ -480,7 +507,7 @@ _tune_teardown() {
 
 # _tune_status <json>
 _tune_status() {
-  local d f id name text j left testing date line
+  local d f id name text j left testing date line skipped
   local -a run=() fin=() games=()
   d="$(_bench_tune_statefile 0)"
   for f in "${d%/*}"/*; do
@@ -500,10 +527,12 @@ _tune_status() {
     left="$(_tune_plays_left "$id")"
     testing="$(_tune_testing "${_TUNE[STEP]:-}")"
     text="Testing $testing: $(_tune_plural "$left" play more)."
+    skipped="${_TUNE[SKIP_BOOST]:-0}"
+    [[ "$skipped" =~ ^[0-9]{1,6}$ ]] || skipped=0
     j="$(_tune_kept_items | jq -cR --arg appid "$id" --arg name "$name" --arg step "${_TUNE[STEP]:-}" \
-      --arg testing "$testing" --argjson left "$left" --arg text "$text" -s \
+      --arg testing "$testing" --argjson left "$left" --arg text "$text" --argjson skipped "$((10#$skipped))" -s \
       '{appid: $appid, name: $name, state: "running", step: $step, testing: $testing, plays_left: $left,
-        kept: (split("\n") | map(select(. != ""))), text: $text}')" && games+=("$j")
+        skipped_boost: $skipped, kept: (split("\n") | map(select(. != ""))), text: $text}')" && games+=("$j")
   done
   for id in "${fin[@]}"; do
     date="" text=""

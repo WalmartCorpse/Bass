@@ -538,26 +538,71 @@ notified() {
   grep -qx 'TUNE_STEP=ntsync' "$BASS_ROOT/game-record"
 }
 
-@test "Boost already on: the scheduler and GPU clocks steps wait for a play without it" {
+@test "Boost already on (by hand or another game): the whole tune step waits, base included" {
+  local msg="Find best settings is waiting: Boost was already on, so Bass couldn't test fairly. Turn Boost off before you start the game."
   "$BASS" tune 292030 >/dev/null
-  step sched
+  cp "$STATE/292030" "$BASS_ROOT/before"
   mkdir -p "$BASS_ROOT/run/bass"
   echo on >"$BASS_ROOT/run/bass/boost"
+  # a base run with Boost on by hand: the game starts, nothing measured
   run play 9
   [ "$status" -eq 0 ]
+  assert_called "fakegame -x"
   ! grep -q MANGOHUD_CONFIG "$BASS_ROOT/game-env" || false
   ! grep -q TUNE_STEP "$BASS_ROOT/game-record" || false
   [ -z "$(find "$TUNE" -name '*.json' 2>/dev/null)" ]
-  [ "$(st STEP)" = sched ]
-  # other steps do not depend on Boost
+  [ "$(st STEP)" = base ]
+  [ "$(st SKIP_BOOST)" = 1 ]
+  run "$BASS" tune status --json
+  [ "$(jq '.games[0].skipped_boost' <<<"$output")" = 1 ]
+  # every kind of step waits alike
+  for l in sched gpu_lock ntsync cap_auto; do
+    step "$l"
+    run play 9
+    ! grep -q TUNE_STEP "$BASS_ROOT/game-record" || false
+  done
+  [ -z "$(find "$TUNE" -name '*.json' 2>/dev/null)" ]
+  [ "$(st SKIP_BOOST)" = 5 ]
+}
+
+@test "the third Boost skip in a row tells the owner once; a counted run resets it" {
+  local msg="Find best settings is waiting: Boost was already on, so Bass couldn't test fairly. Turn Boost off before you start the game."
+  "$BASS" tune 292030 >/dev/null
+  mkdir -p "$BASS_ROOT/run/bass"
+  echo on >"$BASS_ROOT/run/bass/boost"
+  play >/dev/null 2>&1
+  play >/dev/null 2>&1
+  sleep 0.5
+  ! grep -q '^notify-send' "$BASS_TEST_LOG" || false
+  play >/dev/null 2>&1
+  [ "$(notified)" = "$msg" ]
+  : >"$BASS_TEST_LOG"
+  play >/dev/null 2>&1
+  sleep 0.5
+  ! grep -q '^notify-send' "$BASS_TEST_LOG" || false
+  [ "$(st SKIP_BOOST)" = 4 ]
+  # Boost off: a counted run resets the count
+  rm -f "$BASS_ROOT/run/bass/boost"
+  play 9 >/dev/null 2>&1
+  [ "$(st SKIP_BOOST)" = 0 ]
+  run "$BASS" tune status --json
+  [ "$(jq '.games[0].skipped_boost' <<<"$output")" = 0 ]
+  # after the reset, the third skip in a row tells again
+  echo on >"$BASS_ROOT/run/bass/boost"
+  : >"$BASS_TEST_LOG"
+  for _ in 1 2 3; do play >/dev/null 2>&1; done
+  [ "$(notified)" = "$msg" ]
+}
+
+@test "a profile with Boost off never tests the scheduler or GPU clocks steps" {
+  "$BASS" tune 292030 >/dev/null
+  "$BASS" game set 292030 boost=0 >/dev/null
+  step sched
+  run play 9
+  ! grep -q TUNE_STEP "$BASS_ROOT/game-record" || false
   step ntsync
   run play 9
   grep -qx 'TUNE_STEP=ntsync' "$BASS_ROOT/game-record"
-  # Boost off again: the step runs
-  rm -f "$BASS_ROOT/run/bass/boost"
-  step sched
-  run play 9
-  grep -qx 'TUNE_STEP=sched' "$BASS_ROOT/game-record"
 }
 
 @test "the third run of a step through bass-game judges it" {
