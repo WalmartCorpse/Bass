@@ -8,7 +8,8 @@
 #     PipeWire filter chains (they run inside PipeWire, only while sound
 #     plays through them; no extra program):
 #       bass_hear_game    "Bass Game (surround)": 7.1 in, headphone virtual
-#                         surround (HRTF, libmysofa's MIT KEMAR head), then
+#                         surround (HRTF: the Neumann KU100 head from
+#                         bass-hrtf, else libmysofa's MIT KEMAR), then
 #                         the HD 280 PRO correction, then a limiter at
 #                         -1 dBFS -> GoXLR Game (Line1)
 #       bass_hear_game_comp    the same plus competitive tuning
@@ -29,8 +30,10 @@
 # clips. "on surround" or "on eq" picks one part; "on" is both.
 # Off removes both files: routing is exactly the 1.0 routing again.
 
-# 1.5: replace with KU100/SADIE II (see research)
-_HEAR_SOFA=/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa
+# Head models for the 7.1: the Neumann KU100 (SADIE II, package bass-hrtf),
+# and MIT KEMAR (libmysofa) when that file is not there. No owner choice.
+_HEAR_SOFA_KU100=/usr/share/bass/hrtf/sadie-ii-ku100-48k.sofa
+_HEAR_SOFA_KEMAR=/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa
 _HEAR_GOXLR=alsa_output.usb-TC-Helicon_GoXLRMini-00.HiFi
 
 # HD 280 PRO, AutoEq oratory1990 ParametricEQ: type freq gain q
@@ -50,6 +53,16 @@ _HEAR_PREAMP=0.5129 # -5.8 dB
 
 _hear_pw_file() { bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire.conf.d/60-bass-hear.conf"; }
 _hear_pulse_file() { bass_path "${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire-pulse.conf.d/60-bass-hear.conf"; }
+
+# _hear_sofa: the head model a drop-in written now names. Its file is missing
+# only when both are.
+_hear_sofa() {
+  if [[ -f "$(bass_path "$_HEAR_SOFA_KU100")" ]]; then
+    echo "$_HEAR_SOFA_KU100"
+  else
+    echo "$_HEAR_SOFA_KEMAR"
+  fi
+}
 
 # _hear_eq_nodes <prefix>: filter-chain nodes for the correction (preamp + 10).
 _hear_eq_nodes() {
@@ -153,8 +166,8 @@ EOF
 # less low end than a subwoofer room). In _HEAR_MIX order FL FR FC LFE RL RR
 # SL SR, the mixer's "Gain 1".."Gain 8".
 # LFE has no direction (and the old elevation -60 was outside the MIT KEMAR
-# set's -40..+90), so it skips the head model: a builtin copy feeds it
-# straight to both ear mixers.
+# set's -40..+90), so it skips the head model: it goes straight to both ear
+# mixers through a 120 Hz low-pass (1.5; the LFE channel is bass only).
 #
 # LSP LV2 plugins (package lsp-plugins-lv2). URIs and control port symbols are
 # from the plugin's own LV2 description, lsp-plugins.lv2/limiter_stereo.ttl
@@ -218,19 +231,21 @@ _hear_game_sink() {
   local node="$1" desc="$2" sur="$3" eq="$4" comp="$5" ch az s i t f g q
   local -a nodes=() links=() ins=()
   local -A head=() tail=()
+  local sofa
   local -a chans=(FL FR FC LFE RL RR SL SR)
   local -A azim=([FL]=30 [FR]=330 [FC]=0 [LFE]=0 [RL]=150 [RR]=210 [SL]=90 [SR]=270)
   if ((sur)); then
     local gains=""
+    sofa="$(_hear_sofa)"
     i=1
     for ch in "${chans[@]}"; do
       if [[ "$ch" == LFE ]]; then
-        _hg_node "{ type = builtin label = copy name = lfe }"
+        _hg_node '{ type = builtin label = bq_lowpass name = lfe control = { "Freq" = 120.0 "Q" = 0.707 } }'
         ins+=("lfe:In")
       else
         az="${azim[$ch]}"
         _hg_node "$(printf '{ type = sofa label = spatializer name = sp%s config = { filename = "%s" } control = { "Azimuth" = %s.0 "Elevation" = 0.0 "Radius" = 3.0 } }' \
-          "$ch" "$_HEAR_SOFA" "$az")"
+          "$ch" "$sofa" "$az")"
         ins+=("sp$ch:In")
       fi
       gains+="\"Gain $i\" = ${_HEAR_MIX[$ch]} "
@@ -297,6 +312,8 @@ EOF
   else
     set -- 2 "FL FR"
   fi
+  # channelmix.upmix = false (also in the pulse rules): a stereo stream stays
+  # on FL/FR of the 7.1 sink instead of being spread over all eight.
   cat <<EOF
             }
             capture.props = {
@@ -409,8 +426,8 @@ _hear_on() {
       esac
     done
   fi
-  if ((sur)) && [[ ! -f "$(bass_path "$_HEAR_SOFA")" ]]; then
-    bass_die 3 "the head model for virtual surround is missing ($_HEAR_SOFA, package libmysofa)"
+  if ((sur)) && [[ ! -f "$(bass_path "$(_hear_sofa)")" ]]; then
+    bass_die 3 "the head model for virtual surround is missing ($_HEAR_SOFA_KU100 from bass-hrtf, or $_HEAR_SOFA_KEMAR from libmysofa)"
   fi
   _hear_write "$sur" "$eq"
   bass_conf_set HEAR "surround=$sur eq=$eq"
@@ -425,22 +442,59 @@ _hear_off() {
   echo "Hear-better: off (normal GoXLR routing)."
 }
 
+# _hear_head: the head model the 7.1 drop-in names, if its file is there:
+# ku100 or kemar, else nothing (the 7.1 sink cannot load without its file).
+_hear_head() {
+  local f
+  f="$(sed -n 's/.*filename = "\([^"]*\)".*/\1/p' "$(_hear_pw_file)" | head -n1)"
+  [[ -n "$f" && -f "$(bass_path "$f")" ]] || return 0
+  case "$f" in
+    "$_HEAR_SOFA_KU100") echo ku100 ;;
+    "$_HEAR_SOFA_KEMAR") echo kemar ;;
+  esac
+}
+
+# _hear_head_line <head>: the status line for _hear_head's answer.
+_hear_head_line() {
+  local now
+  now="$(_hear_sofa)"
+  case "$1" in
+    ku100) echo "Head model: Neumann KU100 (SADIE II)" ;;
+    kemar)
+      if [[ "$now" == "$_HEAR_SOFA_KU100" ]]; then
+        echo "Head model: MIT KEMAR (the KU100 head model is installed; to switch to it: bass audio hear migrate now)"
+      else
+        echo "Head model: MIT KEMAR (the KU100 head model is missing: install bass-hrtf)"
+      fi
+      ;;
+    *)
+      if [[ -f "$(bass_path "$now")" ]]; then
+        echo "Head model: missing (the file the 7.1 uses is gone; to switch to the one installed: bass audio hear migrate now)"
+      else
+        echo "Head model: missing (install bass-hrtf or libmysofa)"
+      fi
+      ;;
+  esac
+}
+
 _hear_status() {
-  local json="$1" on=false sur=false eq=false live=false
+  local json="$1" on=false sur=false eq=false live=false model=""
   if [[ -f "$(_hear_pw_file)" ]]; then
     on=true
     grep -q 'type = sofa' "$(_hear_pw_file)" && sur=true
     grep -q 'name = e_pre\|name = eL_pre' "$(_hear_pw_file)" && eq=true
+    [[ "$sur" == true ]] && model="$(_hear_head)"
     live=null
     if bass_hear_live; then live=true; elif (($? == 1)); then live=false; fi
   fi
   if ((json)); then
     local j sinks='[]'
     [[ "$on" == true ]] && sinks='["bass_hear_game","bass_hear_game_comp","bass_hear_game_stereo"]'
-    j="$(bass_json hear "$on" surround "$sur" eq "$eq")"
+    j="$(bass_json hear "$on" surround "$sur" eq "$eq" head "${model:-null}")"
     printf '%s,"game_sinks":%s,"live":%s}\n' "${j%\}}" "$sinks" "$live"
   else
     echo "Hear-better: $([[ "$on" == true ]] && echo on || echo off) (surround: $sur, HD 280 PRO correction: $eq)"
+    [[ "$sur" == true ]] && _hear_head_line "$model"
     [[ "$live" == false ]] && echo "The 1.3 game sound switches over next time you log in (or now: bass audio hear migrate now)."
     return 0
   fi
@@ -500,10 +554,20 @@ _hear_put() {
   return 1
 }
 
+# _hear_surround_stale <drop-in>: 0 when it has 7.1 and lacks the LFE
+# low-pass or names another head model than a fresh one would.
+_hear_surround_stale() {
+  grep -q 'type = sofa' "$1" || return 1
+  grep -q 'label = bq_lowpass name = lfe' "$1" || return 0
+  grep 'filename =' "$1" | grep -qvF "filename = \"$(_hear_sofa)\""
+}
+
 # bass_hear_migrate [now]: Bass 1.2 left drop-ins without the competitive and
 # stereo game sinks, the limiter and the per-game rules, and `status` still
 # says on; Bass 1.3 left them without the 1.4 7.1 (downmix gains, LFE
-# without HRTF, the channelmix.upmix pin, which marks a 1.4 drop-in).
+# without HRTF, the channelmix.upmix pin, which marks a 1.4 drop-in); Bass 1.4
+# left the LFE without its low-pass. A 7.1 drop-in that names another head
+# model than _hear_sofa (bass-hrtf arrived or went) is out of date too.
 # While hear-better is on and its drop-ins lack them, rewrite both
 # with the same parts (surround, eq). No marker: an up-to-date drop-in is
 # left alone, so it runs on every game start (bass-game) and Sound page load.
@@ -515,13 +579,14 @@ bass_hear_migrate() {
   pw="$(_hear_pw_file)"
   pu="$(_hear_pulse_file)"
   [[ -f "$pw" ]] || return 0
-  if [[ "$now" != now ]] && grep -q 'bass_hear_game_comp' "$pw" && grep -q 'channelmix.upmix' "$pw" &&
+  if [[ "$now" != now ]] && ! _hear_surround_stale "$pw" &&
+    grep -q 'bass_hear_game_comp' "$pw" && grep -q 'channelmix.upmix' "$pw" &&
     grep -q 'bass.game.sound' "$pu" 2>/dev/null && grep -q 'channelmix.upmix' "$pu"; then
     return 0
   fi
   read -r sur eq <<<"$(_hear_parts)"
-  if ((sur)) && [[ ! -f "$(bass_path "$_HEAR_SOFA")" ]]; then
-    echo "bass audio: the head model for virtual surround is missing ($_HEAR_SOFA); 7.1 left as it is" >&2
+  if ((sur)) && [[ ! -f "$(bass_path "$(_hear_sofa)")" ]]; then
+    echo "bass audio: the head model for virtual surround is missing ($(_hear_sofa)); 7.1 left as it is" >&2
     return 0
   fi
   _hear_write "$sur" "$eq"

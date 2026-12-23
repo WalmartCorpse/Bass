@@ -415,10 +415,27 @@ for n, a in by.items():
     assert a["playback.props"]["target.object"] == G + want[n] + "__sink", n
     g = a["filter.graph"]
     names = {x["name"] for x in g["nodes"]}
+    # every port that is named exists on that kind of node
+    kind = {x["name"]: x for x in g["nodes"]}
+    def ports(node):
+        x = kind[node]
+        if x["type"] == "sofa":
+            return ["In"], ["Out L", "Out R"]
+        if x["type"] == "lv2":
+            return ["in_l", "in_r"], ["out_l", "out_r"]
+        if x["label"] == "mixer":
+            return ["In %d" % i for i in range(1, 9)], ["Out"]
+        return ["In"], ["Out"]
+    def has(end, side):
+        node, port = end.split(":", 1)
+        assert node in names and port in ports(node)[side], (n, end)
     for l in g.get("links", []):
-        assert l["output"].split(":")[0] in names and l["input"].split(":")[0] in names, l
-    for io in g.get("inputs", []) + g.get("outputs", []):
-        assert io.split(":")[0] in names, io
+        has(l["output"], 1)
+        has(l["input"], 0)
+    for io in g.get("inputs", []):
+        has(io, 0)
+    for io in g.get("outputs", []):
+        has(io, 1)
 game = by["bass_hear_game"]
 assert game["capture.props"]["audio.channels"] == 8
 assert len(game["filter.graph"]["inputs"]) == 8 and len(game["filter.graph"]["outputs"]) == 2
@@ -480,7 +497,7 @@ PY
   [ "$status" -eq 2 ]
 }
 
-@test "hear on without the head model refuses surround (exit 3)" {
+@test "hear on refuses surround only when neither head model exists" {
   hear_env
   rm "$BASS_ROOT/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa"
   run "$BASS" audio hear on
@@ -488,6 +505,11 @@ PY
   [ ! -e "$PWF" ]
   run "$BASS" audio hear on eq
   [ "$status" -eq 0 ]
+  # KU100 alone is enough
+  install -Dm644 /dev/null "$BASS_ROOT/usr/share/bass/hrtf/sadie-ii-ku100-48k.sofa"
+  run "$BASS" audio hear on
+  [ "$status" -eq 0 ]
+  grep -q 'type = sofa' "$PWF"
 }
 
 @test "the Bass game focus preset is a valid EasyEffects output preset" {
@@ -637,7 +659,7 @@ PY
   grep -q 'BS.775' "$BASS_REPO_DIR/packages/bass-cli/lib/audio-hear.sh"
 }
 
-@test "1.4: LFE is not run through the head model; it reaches both ear mixers directly" {
+@test "1.5: the LFE copy goes through a 120 Hz low-pass before both ears" {
   hear_env
   "$BASS" audio hear on
   spa "$PWF" >"$BASS_ROOT/pw.json"
@@ -646,8 +668,9 @@ a = sinks(sys.argv[1])["bass_hear_game"]; N = nodes(a); g = a["filter.graph"]
 assert "spLFE" not in N and not any(x["type"] == "sofa" and x["name"].endswith("LFE") for x in g["nodes"])
 assert not any(x.get("control", {}).get("Elevation", 0) < -40 for x in g["nodes"]), "outside the KEMAR set"
 lfe = N["lfe"]
-assert lfe["type"] == "builtin" and lfe["label"] == "copy", lfe
-# the 4th input (LFE in FL FR FC LFE RL RR SL SR) is the copy node
+assert lfe["type"] == "builtin" and lfe["label"] == "bq_lowpass", lfe
+assert lfe["control"] == {"Freq": 120.0, "Q": 0.707}, lfe
+# the 4th input (LFE in FL FR FC LFE RL RR SL SR) is the low-pass node
 assert g["inputs"][3] == "lfe:In", g["inputs"]
 dests = sorted(l["input"] for l in g["links"] if l["output"] == "lfe:Out")
 assert dests == ["mixL:In 4", "mixR:In 4"], dests
@@ -656,7 +679,7 @@ PY
 
 @test "1.4: a stereo game is never upmixed into the 7.1 sink (channelmix.upmix = false)" {
   hear_env
-  for mode in "" eq; do
+  for mode in "" surround eq; do
     # shellcheck disable=SC2086
     "$BASS" audio hear on $mode
     spa "$PUF" >"$BASS_ROOT/pu.json"
@@ -685,7 +708,10 @@ PY
   "$BASS" audio hear on
   # as Bass 1.3 left them: no channelmix pin, LFE through the head model
   sed -i '/channelmix.upmix/d' "$PUF" "$PWF"
-  sed -i 's/name = lfe }/name = spLFE }/' "$PWF"
+  sed -i -e 's/{ type = builtin label = bq_lowpass name = lfe .*/{ type = sofa label = spatializer name = spLFE config = { filename = "\/usr\/share\/libmysofa\/MIT_KEMAR_normal_pinna.sofa" } control = { "Azimuth" = 0.0 "Elevation" = -60.0 "Radius" = 3.0 } }/' \
+    -e 's/"lfe:In"/"spLFE:In"/' -e 's/"lfe:Out"/"spLFE:Out L"/' -e 's/"Gain 3" = 0.707/"Gain 3" = 1.0/g' "$PWF"
+  grep -q 'type = sofa label = spatializer name = spLFE' "$PWF"
+  ! grep -q '"Gain 3" = 0.707' "$PWF" || false
   : >"$BASS_TEST_LOG"
   run "$BASS" audio hear migrate
   [ "$status" -eq 0 ]
@@ -693,8 +719,108 @@ PY
   grep -q 'channelmix.upmix = false' "$PUF"
   grep -q 'channelmix.upmix = false' "$PWF"
   ! grep -q spLFE "$PWF" || false
+  grep -q 'label = bq_lowpass name = lfe' "$PWF"
+  [ "$(grep -c '"Gain 3" = 0.707' "$PWF")" -eq 2 ]
   ! grep -q '^systemctl' "$BASS_TEST_LOG" || false
   # up to date now: a second run says nothing
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+}
+
+KU100=/usr/share/bass/hrtf/sadie-ii-ku100-48k.sofa
+KEMAR=/usr/share/libmysofa/MIT_KEMAR_normal_pinna.sofa
+
+ku100_install() { install -Dm644 /dev/null "$BASS_ROOT$KU100"; }
+# every head-model node in the drop-in names <file>
+assert_head() {
+  [ "$(grep -c 'filename =' "$PWF")" -eq 7 ]
+  [ "$(grep -cF "filename = \"$1\"" "$PWF")" -eq 7 ]
+}
+
+@test "1.5: the 7.1 uses the KU100 head when bass-hrtf is installed" {
+  hear_env
+  ku100_install
+  "$BASS" audio hear on
+  assert_head "$KU100"
+  run "$BASS" audio hear status
+  [[ "$output" == *$'\nHead model: Neumann KU100 (SADIE II)'* ]]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head == "ku100"'
+}
+
+@test "1.5: without the KU100 file it falls back to MIT KEMAR, and status says so" {
+  hear_env
+  "$BASS" audio hear on
+  assert_head "$KEMAR"
+  run "$BASS" audio hear status
+  [[ "$output" == *"Head model: MIT KEMAR (the KU100 head model is missing: install bass-hrtf)"* ]]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head == "kemar"'
+  # no head model in play: nothing to name
+  "$BASS" audio hear on eq
+  run "$BASS" audio hear status
+  [[ "$output" != *"Head model"* ]]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e 'has("head") and .head == null'
+  "$BASS" audio hear off
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e 'has("head") and .head == null'
+}
+
+@test "1.5: status does not name a head model whose file is gone, or call KU100 missing when it is there" {
+  hear_env
+  ku100_install
+  "$BASS" audio hear on
+  rm "$BASS_ROOT$KU100"
+  run "$BASS" audio hear status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Head model: missing"*"bass audio hear migrate now"* ]]
+  [[ "$output" != *"Head model: Neumann"* ]]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head == null'
+  # both gone: nothing to switch to
+  rm "$BASS_ROOT$KEMAR"
+  run "$BASS" audio hear status
+  [[ "$output" == *"Head model: missing (install bass-hrtf or libmysofa)"* ]]
+  # still on KEMAR after bass-hrtf arrived
+  hear_env
+  "$BASS" audio hear on
+  ku100_install
+  run "$BASS" audio hear status
+  [[ "$output" == *"Head model: MIT KEMAR"*"bass audio hear migrate now"* ]]
+  [[ "$output" != *"is missing"* ]]
+  run "$BASS" audio hear status --json
+  echo "$output" | jq -e '.head == "kemar"'
+}
+
+@test "1.5: hear migrate rewrites 1.4 drop-ins (no LFE low-pass, or another head) without restarting sound" {
+  hear_env
+  "$BASS" audio hear on
+  # as Bass 1.4 left it: the LFE is a plain copy
+  sed -i 's/{ type = builtin label = bq_lowpass name = lfe .*/{ type = builtin label = copy name = lfe }/' "$PWF"
+  grep -q 'label = copy name = lfe' "$PWF"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"next time you log in"* ]]
+  grep -q 'label = bq_lowpass name = lfe' "$PWF"
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  # bass-hrtf arrives, then goes again
+  ku100_install
+  run "$BASS" audio hear migrate
+  [[ "$output" == *"next time you log in"* ]]
+  assert_head "$KU100"
+  run "$BASS" audio hear migrate
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  rm "$BASS_ROOT$KU100"
+  run "$BASS" audio hear migrate
+  [[ "$output" == *"next time you log in"* ]]
+  assert_head "$KEMAR"
+  ! grep -q '^systemctl' "$BASS_TEST_LOG" || false
+  # no 7.1, so no low-pass and no head to look for
+  "$BASS" audio hear on eq
+  ku100_install
   run "$BASS" audio hear migrate
   [ "$status" -eq 0 ] && [ -z "$output" ]
 }
