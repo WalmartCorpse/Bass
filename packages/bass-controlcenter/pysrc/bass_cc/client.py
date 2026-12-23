@@ -565,11 +565,45 @@ class BassClient:
         return self._bench_do("clear", str(appid))
 
     def _bench_do(self, *args: str) -> str:
-        rc, err = self._run_err([BASS, "bench", *args])
+        return self._why("bench", *args)
+
+    def _why(self, *args: str) -> str:
+        """Run a command: "" on success, else what bass said."""
+        rc, err = self._run_err([BASS, *args])
         if rc == 0:
             return ""
         lines = [ln.strip().removeprefix("bass: ") for ln in err.splitlines() if ln.strip()]
-        return " ".join(lines) or f"bass bench failed (exit {rc})"
+        return " ".join(lines) or f"bass {args[0]} failed (exit {rc})"
+
+    # -- 1.5 tune and the stutter causes --------------------------------------
+    def tune_start(self, appid: str) -> str:
+        """Find the game's best settings over the next plays."""
+        if not str(appid).isdigit():
+            raise ValueError(appid)
+        return self._why("tune", str(appid))
+
+    def tune_cancel(self, appid: str) -> str:
+        """Stop; settings already kept stay."""
+        if not str(appid).isdigit():
+            raise ValueError(appid)
+        return self._why("tune", "cancel", str(appid))
+
+    def tune_status(self) -> dict[str, dict]:
+        """Running and finished tunes by app id (status always exits 0)."""
+        rc, out = self._run([BASS, "tune", "status", "--json"])
+        if rc != 0:
+            return {}
+        try:
+            return {str(g["appid"]): g for g in json.loads(out)["games"]}
+        except (ValueError, KeyError, TypeError) as e:
+            raise BassError("bass tune status: unexpected output") from e
+
+    def game_report(self, appid: str) -> dict:
+        """The stutter report of the game's newest measured log; {} if none."""
+        if not str(appid).isdigit():
+            raise ValueError(appid)
+        rc, d = self._json("game", "report", str(appid))
+        return d if rc == 0 else {}
 
     @staticmethod
     def game_add_all_argv() -> list[str]:

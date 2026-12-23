@@ -33,6 +33,8 @@ class FakeClient(BassClient):
                                               fps_cap="auto" if appid == "1422450" else "off",
                                               competitive=True)
     def game_prompt(self): return True
+    def tune_status(self): return {}
+    def game_report(self, appid): return {}
     def bench_show(self, appid): return {"pending": 0, "before": None, "after": None, "text": ""}
     def set_game_prompt(self, on): self.calls.append(("prompt", on))
     def game_add_all_argv(self):

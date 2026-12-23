@@ -43,6 +43,16 @@ CLEAR_QUESTION = "Stop measuring this game and delete all its results? This cann
 NOT_THROUGH_TEXT = ("This game doesn't start through Bass yet. Press 'Use these settings in Steam' first, "
                     "or nothing gets measured.")
 SAVE_FIRST_TEXT = "Save first: Measure uses the saved settings."
+STUTTER_TEXT = "Find stutter causes (Bass watches every play of this game and says why it stuttered)"
+TUNE_TEXT = "Find best settings"
+TUNE_STOP_TEXT = "Stop finding best settings"
+TUNE_STARTED_TEXT = ("Play this game normally the next few times. Bass changes one setting per session and keeps "
+                     "only what clearly helps.")
+TUNE_STOP_QUESTION = "Stop finding best settings? Settings Bass already kept stay."
+TUNE_STOPPED_TEXT = "Stopped. Settings Bass already kept stay."
+TUNE_WAIT_TEXT = ("Find best settings is waiting: Boost was already on, so Bass couldn't test fairly. Turn Boost "
+                  "off before you start the game.")
+TUNE_WAIT_AFTER = 3      # plays skipped in a row, as when bass notifies
 THROUGH_ROLE = 257       # list item: Steam starts the game through Bass
 
 
@@ -62,6 +72,22 @@ def bench_html(b: dict) -> str:
             + f'<tr><td>Verdict</td><td colspan="2">{html.escape(str(b.get("text", "")))}</td></tr></table>')
 
 
+def causes_text(r: dict) -> str:
+    """bass game report's causes as lines; "" when the play was not watched."""
+    if not r.get("watched"):
+        return ""
+    lines = ["Stutter causes (last play):"] + [str(c.get("text", "")) for c in r.get("causes") or []]
+    before = r.get("unchecked_before")   # a long play: the oldest samples are gone
+    if len(lines) == 1:
+        lines.append("No stutters in the part Bass checked." if before
+                     else "No stutters in the last recorded play.")
+    elif r.get("more"):
+        lines.append(f"(and {r['more']} more spikes)")
+    if before:
+        lines.append(f"Spikes before {before} weren't checked: Bass keeps the last 2 hours of samples.")
+    return "\n".join(lines)
+
+
 class GamesPage(Page):
     """Per-game Bass profiles (bass game ...). Frame generation and the DLSS
     override are off for every game until switched on here for that game."""
@@ -73,11 +99,14 @@ class GamesPage(Page):
         super().__init__(client, parent)
         self.current: str | None = None
         self._loaded = False     # the form shows the current game's profile
-        self._busy = False       # save, Steam button, Measure or delete running
+        self._busy = False       # save, Steam button, Measure, tune or delete running
         self._tearing = "unknown"
         self._competitive = False
         self._saved: dict = {}   # the form as last loaded or saved
         self._bench_read = 0     # only the newest read of the results counts
+        self._tune_read = 0      # ... of the tune status
+        self._report_read = 0    # ... of the stutter report
+        self._tuning = False     # Find best settings runs for the game shown
 
         def note(text=""):
             w = QLabel(text)
@@ -141,6 +170,8 @@ class GamesPage(Page):
         speed.addRow(self.ntsync)
         self.ntsync_note = note()
         speed.addRow(self.ntsync_note)
+        self.stutter = QCheckBox(STUTTER_TEXT)
+        speed.addRow(self.stutter)
         form.addRow(self.speed_group)
         self.boost.toggled.connect(self._sync_speed)
         warn = QLabel("Frame generation and the DLSS override hook into the game: keep them off in games "
@@ -152,9 +183,11 @@ class GamesPage(Page):
         form.addRow(self.save_btn)
         form.addRow(self.add_btn)
         self.measure_btn = QPushButton("Measure")
+        self.tune_btn = QPushButton(TUNE_TEXT)
         self.bench_clear_btn = QPushButton(CLEAR_TEXT)
         bench_row = QHBoxLayout()
         bench_row.addWidget(self.measure_btn)
+        bench_row.addWidget(self.tune_btn)
         bench_row.addWidget(self.bench_clear_btn)
         bench_row.addStretch(1)
         form.addRow(bench_row)
@@ -163,6 +196,10 @@ class GamesPage(Page):
         self.bench_table = note()
         self.bench_table.setTextFormat(Qt.TextFormat.RichText)
         form.addRow(self.bench_table)
+        self.tune_note, self.causes_view = note(), note()
+        for w in (self.tune_note, self.causes_view):   # game and process names are not markup
+            w.setTextFormat(Qt.TextFormat.PlainText)
+            form.addRow(w)
         row.addWidget(form_w, 1)
         self.lay.addLayout(row)
         # Every game at once, and the game-start window (bass.conf GAME_PROMPT).
@@ -182,13 +219,14 @@ class GamesPage(Page):
         self.add_btn.clicked.connect(self.add)
         self.measure_btn.clicked.connect(self.measure)
         self.bench_clear_btn.clicked.connect(self.bench_clear)
+        self.tune_btn.clicked.connect(self.tune)
         self._reset_form()
         self._sync_enabled()
 
     def _sync_enabled(self):
         """One thing at a time, and nothing before the profile is shown."""
         ready = self._loaded and not self._busy
-        for w in (self.save_btn, self.add_btn, self.measure_btn, self.bench_clear_btn):
+        for w in (self.save_btn, self.add_btn, self.measure_btn, self.tune_btn, self.bench_clear_btn):
             w.setEnabled(ready)
 
     def _sync_speed(self):
@@ -278,7 +316,7 @@ class GamesPage(Page):
         can be saved into this one."""
         self.args.clear()
         self.ultrawide.setCurrentIndex(0)
-        for box in (self.mangohud, self.framegen, self.dlss):
+        for box in (self.mangohud, self.framegen, self.dlss, self.stutter):
             box.setChecked(False)
         self.boost.setChecked(True)
         self.mult.setCurrentIndex(0)
@@ -295,6 +333,8 @@ class GamesPage(Page):
         self._competitive = False
         self._sync_speed()
         self._show_bench({})
+        self._show_tune({})
+        self._show_report({})
 
     def _pick(self, item, _prev=None):
         self._loaded = False
@@ -336,6 +376,7 @@ class GamesPage(Page):
             self.ntsync.setChecked(p.ntsync)
             self.ntsync_note.setText(f"NTSync: {p.ntsync_last} (last run)")
             self.ntsync_note.setVisible(bool(p.ntsync_last))
+            self.stutter.setChecked(p.stutter)
             self._show_proton(p)
             self._sync_speed()
             self._saved = self.values()
@@ -344,6 +385,8 @@ class GamesPage(Page):
             self.say("")
         call_async(lambda: self.client.game(appid), done, self)
         self._load_bench(appid)
+        self._load_tune(appid)
+        self._load_report(appid)
 
     def _show_proton(self, p):
         self.proton_note.setText(PROTON_NOTE.format(p.proton_run_label or p.proton_run))
@@ -369,6 +412,38 @@ class GamesPage(Page):
         self.bench_table.setVisible(bool(text))
         self.bench_clear_btn.setVisible(bool(text))
 
+    def _load_tune(self, appid):
+        self._tune_read += 1
+        read = self._tune_read
+
+        def done(games, err):
+            if self.current == appid and read == self._tune_read:
+                self._show_tune({} if err or games is None else games.get(appid, {}))
+        call_async(self.client.tune_status, done, self)
+
+    def _show_tune(self, t: dict):
+        self._tuning = t.get("state") == "running"
+        self.tune_btn.setText(TUNE_STOP_TEXT if self._tuning else TUNE_TEXT)
+        text = str(t.get("text", ""))
+        if self._tuning and (t.get("skipped_boost") or 0) >= TUNE_WAIT_AFTER:
+            text += "\n" + TUNE_WAIT_TEXT
+        self.tune_note.setText(text)
+        self.tune_note.setVisible(bool(text))
+
+    def _load_report(self, appid):
+        self._report_read += 1
+        read = self._report_read
+
+        def done(r, err):
+            if self.current == appid and read == self._report_read:
+                self._show_report({} if err or r is None else r)
+        call_async(lambda: self.client.game_report(appid), done, self)
+
+    def _show_report(self, r: dict):
+        text = causes_text(r)
+        self.causes_view.setText(text)
+        self.causes_view.setVisible(bool(text))
+
     def values(self) -> dict:
         return dict(args=self.args.text().strip(), ultrawide=self.ultrawide.currentData(),
                     surround=self.surround.isChecked(), sound=self.sound.currentData(),
@@ -377,7 +452,7 @@ class GamesPage(Page):
                     dlss=self.dlss.isChecked(), fps_cap=self.fps_cap.currentData(),
                     proton=self.proton.text().strip(), sched=self.sched.currentData(),
                     gpu_lock=self.gpu_lock.currentData(), tearing=self.tearing.currentData(),
-                    ntsync=self.ntsync.isChecked())
+                    ntsync=self.ntsync.isChecked(), stutter=self.stutter.isChecked())
 
     def _act(self, fn, done):
         """Run one bass command for the current game; ignored while another
@@ -424,27 +499,41 @@ class GamesPage(Page):
                      else "Done: Steam now starts this game with your Bass settings.")
         self._act(self.client.game_add, done)
 
-    def measure(self):
-        if self._busy or not self._loaded:
-            return
+    def _can_measure(self) -> bool:
+        """What gets measured: the saved settings of a game that starts through Bass."""
         if not self.list.currentItem().data(THROUGH_ROLE):
             self.say(NOT_THROUGH_TEXT)
-            return
+            return False
         if self.values() != self._saved:
             self.say(SAVE_FIRST_TEXT)
+            return False
+        return True
+
+    def measure(self):
+        if self._busy or not self._loaded or not self._can_measure():
             return
         self._bench_action(self.client.bench_arm, MEASURE_TEXT)
+
+    def tune(self):
+        if self._busy or not self._loaded:
+            return
+        if not self._tuning:
+            if self._can_measure():
+                self._bench_action(self.client.tune_start, TUNE_STARTED_TEXT)
+        elif self._confirm(TUNE_TEXT, TUNE_STOP_QUESTION):
+            self._bench_action(self.client.tune_cancel, TUNE_STOPPED_TEXT)
 
     def bench_clear(self):
         if self._busy or not self._loaded:
             return
+        if self._confirm("Delete measurements", CLEAR_QUESTION):
+            self._bench_action(self.client.bench_clear, "Results deleted.")
+
+    def _confirm(self, title: str, question: str) -> bool:
+        """Yes/No, default No; also False if another game was picked meanwhile."""
         appid = self.current
         yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
-        if QMessageBox.question(self, "Delete measurements", CLEAR_QUESTION, yes | no, no) != yes:
-            return
-        if self.current != appid:
-            return
-        self._bench_action(self.client.bench_clear, "Results deleted.")
+        return QMessageBox.question(self, title, question, yes | no, no) == yes and self.current == appid
 
     def _bench_action(self, fn, success: str):
         def done(appid, message, err):
@@ -452,4 +541,5 @@ class GamesPage(Page):
             self.say(f"That did not work: {problem}" if problem else success)
             if self.current == appid:
                 self._load_bench(appid)
+                self._load_tune(appid)
         self._act(fn, done)

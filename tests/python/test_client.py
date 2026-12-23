@@ -381,3 +381,36 @@ def test_set_game_accepts_stutter():
     assert ["bass", "game", "set", "730", "stutter=1"] in run.calls
     with pytest.raises(ValueError):    # only tune writes it
         c.set_game("730", tuned="2026-12-23")
+
+
+def test_client_tune_start_cancel_status():
+    calls = []
+    c = BassClient(error_runner=lambda argv: calls.append(argv) or (0, ""))
+    assert c.tune_start("292030") == "" and c.tune_cancel("292030") == ""
+    assert calls == [["bass", "tune", "292030"], ["bass", "tune", "cancel", "292030"]]
+    said = "bass: Bass is still measuring Dota 2 (1 run to go). Find best settings can start after that.\n"
+    assert BassClient(error_runner=lambda argv: (1, said)).tune_start("570") == said[6:-1]
+    assert BassClient(error_runner=lambda argv: (1, "")).tune_cancel("570") == "bass tune failed (exit 1)"
+    running = {"appid": "570", "state": "running", "skipped_boost": 0, "text": "Testing NTSync: 1 more play."}
+    done = {"appid": "730", "state": "done", "text": "Kept: NTSync off (1% low +9%)."}
+    run = fake({("bass", "tune", "status", "--json"): (0, J({"games": [running, done]}))})
+    assert BassClient(run).tune_status() == {"570": running, "730": done}
+    for rc in (1, 2, 3):   # status itself always exits 0: anything else means no status
+        assert BassClient(lambda argv: (rc, "")).tune_status() == {}
+    for bad in ("../1", "cancel"):
+        with pytest.raises(ValueError):
+            c.tune_start(bad)
+        with pytest.raises(ValueError):
+            c.tune_cancel(bad)
+
+
+def test_client_game_report_reads_causes():
+    report = {"watched": True, "causes": [{"text": "Spike at 20:00:01 (48 ms): disk busy"}], "more": 2,
+              "log": "/x.csv"}
+    run = fake({("bass", "game", "report", "570", "--json"): (0, J(report))})
+    assert BassClient(run).game_report("570") == report
+    assert BassClient(lambda argv: (3, "")).game_report("570") == {}   # no log yet
+    with pytest.raises(BassError):
+        BassClient(lambda argv: (2, "")).game_report("570")
+    with pytest.raises(ValueError):
+        BassClient(run).game_report("/etc/passwd")
