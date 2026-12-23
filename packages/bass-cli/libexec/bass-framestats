@@ -12,6 +12,8 @@ and saved runs are only data).
   bass-framestats --compare <runs dir> the bench comparison (bass bench show)
   bass-framestats --causes <log.csv> <detective dir>
                                        the stutter report's causes (below)
+  bass-framestats --tune <tune dir> <label A> <label B>
+                                       bass tune's verdict on B against A
 
 A log that cannot be read ("the log could not be read (not a MangoHud log,
 or damaged)") or has fewer than 10 frames ("the log has too few frames to
@@ -25,6 +27,17 @@ its runs and spread_pct = (max - min) / mean * 100 of its 1% lows. Noise
 rule: a difference counts only if both groups have at least 3 runs and the
 1% low differs by more than the larger spread, with a floor of 1% (capped runs
 have none), and rounds to at least 1%.
+
+Tune: the runs in the folder (as for compare) are grouped by their
+"tune_step" label. Both groups need 3 runs, else verdict need_runs. The same
+noise rule, on the mean 1% low first: B is better or worse "by": "low_1".
+When the 1% low stays inside the spread the average decides, by the same rule
+on avg_fps ("by": "avg"). "pct" is the rounded change in %. "veto" is true
+when B's 0.1% low is worse by more than its spread (floor 1% too).
+"low_1_pct" and "avg_pct" are both changes (one decimal), so bass tune can
+pick the best of several FPS cap winners.
+  {"verdict": "better|worse|none|need_runs", "by": "low_1"|"avg"|null,
+   "pct": int|null, "veto": bool, "low_1_pct": f|null, "avg_pct": f|null}
 
 Causes: the detective dir is one game's session folder or the detective root
 (lib/game-detective.sh; its sessions hold `session` and ring.0/ring.1 of
@@ -142,10 +155,8 @@ def group_summary(runs):
         "low_1_fps": round(float(mean_low), 1),
         "low_01_fps": round(float(statistics.mean(r["low_01_fps"] for r in runs)), 1),
         "spikes": round(float(statistics.mean(r["spikes"] for r in runs)), 1),
-        "spread_pct": round((max(lows) - min(lows)) / mean_low * 100, 1) if mean_low > 0 else 0.0,
+        "spread_pct": round(spread_pct(lows), 1),
         "settings": newest["settings"],
-        "_mean_low": mean_low,
-        "_spread": (max(lows) - min(lows)) / mean_low * 100 if mean_low > 0 else 0.0,
     }
 
 
@@ -165,23 +176,67 @@ def compare(folder):
             groups.append((key, [r]))
     after = group_summary(groups[-1][1]) if groups else None
     before = group_summary(groups[-2][1]) if len(groups) > 1 else None
-    if not after or not before or after["runs"] < 3 or before["runs"] < 3 or before["_mean_low"] <= 0:
+    rule = None
+    if after and before and after["runs"] >= 3 and before["runs"] >= 3:
+        rule = noise_rule([r["low_1_fps"] for r in groups[-2][1]], [r["low_1_fps"] for r in groups[-1][1]])
+    if rule is None:
         verdict, text = "need_runs", "Needs 3 runs of each to judge"
     else:
-        delta = (after["_mean_low"] - before["_mean_low"]) / before["_mean_low"] * 100
-        # floor 1%: frame-capped runs have no spread at all, and a change has
-        # to show as at least 1% in the text to count
-        spread = max(after["_spread"], before["_spread"], 1.0)
-        if abs(delta) > spread and round(abs(delta)) >= 1:
+        delta, spread, clear = rule
+        if clear:
             word = "Better" if delta > 0 else "Worse"
             verdict = word.lower()
             text = f"{word}: 1% low {delta:+.0f}% (beyond the usual \u00b1{spread:.0f}% between runs)"
         else:
             verdict, text = "none", "No clear difference"
-    for g in (before, after):
-        if g:
-            del g["_mean_low"], g["_spread"]
     return {"before": before, "after": after, "verdict": verdict, "text": text}
+
+
+def spread_pct(vals):
+    """(max - min) / mean * 100, or 0 for a mean of 0."""
+    m = statistics.mean(vals)
+    return (max(vals) - min(vals)) / m * 100 if m > 0 else 0.0
+
+
+def noise_rule(a, b):
+    """The noise rule (bench and tune) for the values of group a (before)
+    and b (after): (delta %, spread %, clear), or None when a's mean is not
+    above 0. The spread is the larger of the two, with a floor of 1%:
+    frame-capped runs have no spread at all, and a change has to show as at
+    least 1% to count. clear: |delta| beyond the spread, rounding to >= 1%."""
+    ma = statistics.mean(float(v) for v in a)
+    if ma <= 0:
+        return None
+    delta = (statistics.mean(float(v) for v in b) - ma) / ma * 100
+    spread = max(spread_pct([float(v) for v in a]), spread_pct([float(v) for v in b]), 1.0)
+    return delta, spread, abs(delta) > spread and round(abs(delta)) >= 1
+
+
+def tune(folder, la, lb):
+    """bass tune's verdict on the runs labelled lb against those labelled la."""
+    out = {"verdict": "need_runs", "by": None, "pct": None, "veto": False, "low_1_pct": None, "avg_pct": None}
+    runs = load_runs(folder)
+    a = [r for r in runs if r.get("tune_step") == la]
+    b = [r for r in runs if r.get("tune_step") == lb]
+    if len(a) < 3 or len(b) < 3:
+        return out
+    low = noise_rule([r["low_1_fps"] for r in a], [r["low_1_fps"] for r in b])
+    avg = noise_rule([r["avg_fps"] for r in a], [r["avg_fps"] for r in b])
+    if low is None or avg is None:
+        return out
+    out["low_1_pct"], out["avg_pct"] = round(low[0], 1), round(avg[0], 1)
+    out["verdict"] = "none"
+    if low[2]:
+        delta, by = low[0], "low_1"
+    elif abs(low[0]) <= low[1] and avg[2]:
+        delta, by = avg[0], "avg"
+    else:
+        delta = by = None
+    if by:
+        out.update(verdict="better" if delta > 0 else "worse", by=by, pct=int(round(delta)))
+    v = noise_rule([r["low_01_fps"] for r in a], [r["low_01_fps"] for r in b])
+    out["veto"] = v is not None and v[0] < -v[1]
+    return out
 
 
 # -- stutter causes (--causes) -------------------------------------------------
@@ -426,6 +481,9 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "--compare":
         print(json.dumps(compare(argv[1]), ensure_ascii=False))
         return 0
+    if len(argv) == 4 and argv[0] == "--tune":
+        print(json.dumps(tune(argv[1], argv[2], argv[3])))
+        return 0
     if len(argv) == 3 and argv[0] == "--causes":
         print(json.dumps(causes(argv[1], argv[2]), ensure_ascii=False))
         return 0
@@ -434,7 +492,7 @@ def main(argv):
         mode, argv = argv[0], argv[1:]
     if len(argv) != 1:
         print("usage: bass-framestats [--text|--bench] <log.csv> | --compare <runs dir>"
-              " | --causes <log.csv> <detective dir>", file=sys.stderr)
+              " | --causes <log.csv> <detective dir> | --tune <tune dir> <label A> <label B>", file=sys.stderr)
         return 2
     r, ft = stats(argv[0])
     if mode == "--text":

@@ -1,0 +1,399 @@
+#!/usr/bin/env bats
+# bass tune (lib/tune.sh, bass-framestats --tune): a queue of bench sessions,
+# one setting per session; a variant that clearly beats the baseline is kept
+# through `bass game set`, everything else stays as it was.
+load helpers
+
+setup() {
+  setup_bass_env
+  BASS="$BASS_REPO_DIR/packages/bass-cli/bin/bass"
+  FS="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-framestats"
+  export HOME=/home/tester XDG_RUNTIME_DIR=/run/user/1000
+  unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME
+  export BASS_DISPLAY_HELPER="$BASS_REPO_DIR/packages/bass-cli/libexec/bass-display"
+  # kscreen-good.json: the game screen at 200 Hz, so refresh - 10 = 190
+  export KSCREEN_JSON="$BASS_REPO_DIR/tests/stubs/fixtures/kscreen-good.json"
+  STATE="$BASS_ROOT/home/tester/.local/state/bass/tune"
+  TUNE="$BASS_ROOT/home/tester/.local/share/bass/bench/292030/tune"
+  PROFILE="$BASS_ROOT/home/tester/.config/bass/games/292030.conf"
+  STEAM="$BASS_ROOT/home/tester/.local/share/Steam"
+  mkdir -p "$STEAM/steamapps"
+  # 292030 is not on the competitive list (570, Dota 2, is)
+  printf '"AppState"\n{\n\t"appid"\t\t"292030"\n\t"name"\t\t"The Witcher 3"\n}\n' >"$STEAM/steamapps/appmanifest_292030.acf"
+  printf '"AppState"\n{\n\t"appid"\t\t"570"\n\t"name"\t\t"Dota 2"\n}\n' >"$STEAM/steamapps/appmanifest_570.acf"
+  install -Dm644 "$BASS_REPO_DIR/packages/bass-settings/games/competitive.list" "$BASS_ROOT/usr/share/bass/games/competitive.list"
+  NRUN=0
+}
+teardown() { teardown_bass_env; }
+
+# lib: source the libraries, then run the given bash code
+lib() {
+  bash -c 'for f in common game game-run bench tune; do source "$1/packages/bass-cli/lib/$f.sh" || exit 99; done
+    eval "$2"' _ "$BASS_REPO_DIR" "$1"
+}
+
+# st <KEY>: the value in the tune state file of 292030
+st() { sed -n "s/^$1=//p" "$STATE/292030"; }
+
+# trun <label> <low_1> [<avg>] [<low_01>]: one saved tune run of 292030 (as
+# Task 7's save leaves it), then _tune_advance, as the teardown calls it
+trun() {
+  NRUN=$((NRUN + 1))
+  mkdir -p "$TUNE"
+  printf '{"avg_fps":%s,"low_1_fps":%s,"low_01_fps":%s,"spikes":2,"start":%s,"tune_step":"%s"}\n' \
+    "${3:-150}" "$2" "${4:-60}" "$((1766400000 + NRUN * 600))" "$1" >"$TUNE/20261223-1$(printf %05d "$NRUN")-4242.json"
+  lib "_tune_advance 292030"
+}
+
+# notified: the notify-send lines (they are sent in the background)
+notified() {
+  for _ in $(seq 30); do grep -q '^notify-send' "$BASS_TEST_LOG" && break; sleep 0.1; done
+  sleep 0.2
+  grep '^notify-send' "$BASS_TEST_LOG" | sed 's/^notify-send --app-name=Bass --icon=bass-game Bass //' || true
+}
+
+@test "tune writes the queue for a default profile" {
+  run "$BASS" tune 292030
+  [ "$status" -eq 0 ]
+  [ "$output" = "Play this game normally the next few times. Bass changes one setting per session and keeps only what clearly helps. (18 plays)" ]
+  [ "$(st STEPS)" = "base sched gpu_lock ntsync cap_auto cap_r10" ]
+  [ "$(st VAL_sched)" = off ]
+  [ "$(st VAL_gpu_lock)" = on ]
+  [ "$(st VAL_ntsync)" = 0 ]
+  [ "$(st VAL_cap_auto)" = auto ]
+  [ "$(st VAL_cap_r10)" = 190 ]
+  [ "$(st STEP)" = base ]
+  [ "$(st BASE)" = base ]
+  [ "$(st ORIG_SCHED)" = auto ]
+  [ "$(st ORIG_GPU_LOCK)" = auto ]
+  [ "$(st ORIG_NTSYNC)" = 1 ]
+  [ "$(st ORIG_FPS_CAP)" = off ]
+  [[ "$(st STARTED)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+  # tune never writes the profile when it starts
+  [ ! -e "$PROFILE" ]
+}
+
+@test "tune empties the game's old tune runs when it starts" {
+  mkdir -p "$TUNE"
+  echo '{}' >"$TUNE/old.json"
+  run "$BASS" tune 292030
+  [ "$status" -eq 0 ]
+  [ ! -e "$TUNE/old.json" ]
+}
+
+@test "BOOST=0 leaves out the scheduler and GPU clocks steps" {
+  "$BASS" game set 292030 boost=0 fps_cap=auto >/dev/null
+  run "$BASS" tune 292030
+  [ "$status" -eq 0 ]
+  [ "$(st STEPS)" = "base ntsync cap_off cap_r10" ]
+  [ "$(st VAL_cap_off)" = off ]
+  [[ "$output" == *"(12 plays)" ]]
+}
+
+@test "refresh rate unreadable: no refresh-10 step" {
+  export KSCREEN_JSON="$BASS_ROOT/nothing.json"
+  run "$BASS" tune 292030
+  [ "$status" -eq 0 ]
+  [ "$(st STEPS)" = "base sched gpu_lock ntsync cap_auto" ]
+  ! grep -q '^VAL_cap_r10=' "$STATE/292030"
+}
+
+@test "a competitive game's GPU lock flips the other way; NTSync off is tried on" {
+  "$BASS" game set 570 ntsync=0 >/dev/null
+  run "$BASS" tune 570
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 's/^VAL_gpu_lock=//p' "$STATE/570")" = off ]
+  [ "$(sed -n 's/^VAL_ntsync=//p' "$STATE/570")" = 1 ]
+}
+
+@test "tune refuses while Measure is pending; bench refuses while tune runs" {
+  "$BASS" bench 292030 >/dev/null
+  run "$BASS" tune 292030
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Bass is still measuring The Witcher 3 (3 runs to go). Find best settings can start after that."* ]]
+  [ ! -e "$STATE/292030" ]
+  "$BASS" bench clear 292030 >/dev/null
+  "$BASS" tune 292030 >/dev/null
+  run "$BASS" bench 292030
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Bass is finding the best settings for The Witcher 3; Measure can start after that (or stop it: bass tune cancel 292030)."* ]]
+  [ ! -e "$BASS_ROOT/home/tester/.local/state/bass/bench/292030.want" ]
+  # clearing the saved runs would wipe the tune runs too
+  trun base 100
+  run "$BASS" bench clear 292030
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Bass is finding the best settings for The Witcher 3; Measure can start after that (or stop it: bass tune cancel 292030)."* ]]
+  [ -n "$(ls "$TUNE")" ]
+}
+
+@test "tune twice says it is already running, exit 0, queue unchanged" {
+  "$BASS" tune 292030 >/dev/null
+  trun base 100
+  cp "$STATE/292030" "$BASS_ROOT/before"
+  run "$BASS" tune 292030
+  [ "$status" -eq 0 ]
+  [ "$output" = "Bass is already finding the best settings for The Witcher 3 (17 plays to go)." ]
+  cmp "$STATE/292030" "$BASS_ROOT/before"
+  [ -n "$(ls "$TUNE")" ]
+}
+
+@test "bad app ids are usage errors" {
+  run "$BASS" tune abc
+  [ "$status" -eq 2 ]
+  run "$BASS" tune
+  [ "$status" -eq 2 ]
+  run "$BASS" tune cancel
+  [ "$status" -eq 2 ]
+}
+
+@test "judge: tune groups by tune_step and follows the noise rule" {
+  local d="$BASS_ROOT/j" i=0 v
+  mkdir -p "$d"
+  w() { i=$((i + 1)); printf '{"avg_fps":%s,"low_1_fps":%s,"low_01_fps":%s,"spikes":0,"start":%s,"tune_step":"%s"}\n' "$3" "$2" "$4" "$i" "$1" >"$d/r$i.json"; }
+  w base 100 150 60
+  w base 100 150 60
+  run python3 -I "$FS" --tune "$d" base sched
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '[.verdict, .by, .pct, .veto]' <<<"$output")" = '["need_runs",null,null,false]' ]
+  w base 101 150 60
+  for v in 112 113 112; do w sched "$v" 150 60; done
+  run python3 -I "$FS" --tune "$d" base sched
+  [ "$(jq -c '[.verdict, .by, .pct, .veto]' <<<"$output")" = '["better","low_1",12,false]' ]
+  run python3 -I "$FS" --tune "$d" sched base
+  [ "$(jq -c '[.verdict, .by, .pct]' <<<"$output")" = '["worse","low_1",-11]' ]
+  # a damaged run file is skipped, never a traceback
+  echo 'not json' >"$d/bad.json"
+  run python3 -I "$FS" --tune "$d" base sched
+  [ "$status" -eq 0 ]
+  [[ "$output" != *Traceback* ]]
+  run python3 -I "$FS" --tune "$d"
+  [ "$status" -eq 2 ]
+}
+
+@test "judge: better on 1% low beyond spread: kept, written through bass game set, baseline moves" {
+  "$BASS" tune 292030 >/dev/null
+  trun base 100
+  trun base 100
+  trun base 101
+  [ "$(st STEP)" = sched ]
+  [ ! -e "$PROFILE" ]
+  trun sched 112
+  trun sched 113
+  [ ! -e "$PROFILE" ]
+  trun sched 112
+  grep -qx 'SCHED=off' "$PROFILE"
+  [ "$(st BASE)" = sched ]
+  [ "$(st RESULT_sched)" = "kept 12 low_1" ]
+  [ "$(st STEP)" = gpu_lock ]
+  # nothing else in the profile changed
+  grep -qx 'GPU_LOCK=auto' "$PROFILE"
+  grep -qx 'NTSYNC=1' "$PROFILE"
+  grep -qx 'FPS_CAP=off' "$PROFILE"
+  grep -qx 'TUNED=' "$PROFILE"
+}
+
+@test "judge: 1% low inside spread, average clearly up: kept (average +N%)" {
+  "$BASS" tune 292030 >/dev/null
+  trun base 100 150
+  trun base 105 150
+  trun base 100 150
+  trun sched 102 160
+  trun sched 103 160
+  trun sched 102 160
+  [ "$(st RESULT_sched)" = "kept 7 avg" ]
+  grep -qx 'SCHED=off' "$PROFILE"
+  run "$BASS" tune status --json
+  [ "$(jq -r '.games[0].kept[0]' <<<"$output")" = "gaming scheduler off (average +7%)" ]
+}
+
+@test "judge: a worse 0.1% low vetoes a 1% low win" {
+  "$BASS" tune 292030 >/dev/null
+  trun base 100 150 80
+  trun base 100 150 80
+  trun base 100 150 80
+  trun sched 112 150 70
+  trun sched 112 150 70
+  trun sched 112 150 70
+  [ "$(st RESULT_sched)" = unchanged ]
+  [ "$(st BASE)" = base ]
+  [ ! -e "$PROFILE" ]
+}
+
+@test "a losing step writes nothing and the next step is tested" {
+  "$BASS" tune 292030 >/dev/null
+  trun base 100
+  trun base 100
+  trun base 100
+  trun sched 90
+  trun sched 90
+  trun sched 90
+  [ "$(st RESULT_sched)" = unchanged ]
+  [ "$(st BASE)" = base ]
+  [ "$(st STEP)" = gpu_lock ]
+  [ ! -e "$PROFILE" ]
+  [[ "$(notified)" == *"Find best settings for The Witcher 3: 12 more plays to go."* ]]
+}
+
+@test "after each play the owner hears how many plays are left" {
+  "$BASS" tune 292030 >/dev/null
+  trun base 100
+  [ "$(notified)" = "Find best settings for The Witcher 3: 17 more plays to go." ]
+}
+
+@test "the FPS cap step keeps the best of its variants" {
+  "$BASS" game set 292030 boost=0 >/dev/null
+  cp "$PROFILE" "$BASS_ROOT/orig"
+  "$BASS" tune 292030 >/dev/null
+  [ "$(st STEPS)" = "base ntsync cap_auto cap_r10" ]
+  for _ in 1 2 3; do trun base 100; done
+  for _ in 1 2 3; do trun ntsync 100; done
+  [ "$(st RESULT_ntsync)" = unchanged ]
+  [ "$(st STEP)" = cap_auto ]
+  [ "$(st CAP_BASE)" = base ]
+  for _ in 1 2 3; do trun cap_auto 106; done
+  # a cap winner is only a candidate until the last cap step
+  cmp "$PROFILE" "$BASS_ROOT/orig"
+  [ "$(st BASE)" = base ]
+  [ "$(st STEP)" = cap_r10 ]
+  for _ in 1 2 3; do trun cap_r10 112; done
+  grep -qx 'FPS_CAP=190' "$PROFILE"
+  grep -qx 'NTSYNC=1' "$PROFILE"
+  [ ! -e "$STATE/292030" ]
+  grep -qx 'TEXT=Kept: FPS cap 190 (1% low +12%). Unchanged: gaming scheduler, steady GPU clocks, NTSync.' "$STATE/292030.done"
+}
+
+@test "the FPS cap: with equal 1% low gains the higher average wins" {
+  "$BASS" game set 292030 boost=0 >/dev/null
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do trun base 100 150; done
+  for _ in 1 2 3; do trun ntsync 100 150; done
+  for _ in 1 2 3; do trun cap_auto 110 140; done
+  for _ in 1 2 3; do trun cap_r10 110 145; done
+  grep -qx 'FPS_CAP=190' "$PROFILE"
+}
+
+@test "finish: TUNED written, finished message exact, queue removed, .done kept" {
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do trun base 100; done
+  trun sched 112
+  trun sched 113
+  trun sched 112
+  for _ in 1 2 3; do trun gpu_lock 112; done
+  for _ in 1 2 3; do trun ntsync 112; done
+  for _ in 1 2 3; do trun cap_auto 112; done
+  : >"$BASS_TEST_LOG"
+  for _ in 1 2 3; do trun cap_r10 110; done
+  [ ! -e "$STATE/292030" ]
+  grep -qx 'SCHED=off' "$PROFILE"
+  grep -qx 'GPU_LOCK=auto' "$PROFILE"
+  grep -qx 'FPS_CAP=off' "$PROFILE"
+  grep -qx "TUNED=$(date +%F)" "$PROFILE"
+  grep -qx "DATE=$(date +%F)" "$STATE/292030.done"
+  grep -qx 'TEXT=Kept: gaming scheduler off (1% low +12%). Unchanged: steady GPU clocks, NTSync, FPS cap.' "$STATE/292030.done"
+  [[ "$(notified)" == *"Find best settings for The Witcher 3 is done. Kept: gaming scheduler off (1% low +12%). Unchanged: steady GPU clocks, NTSync, FPS cap."* ]]
+  run "$BASS" tune status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The Witcher 3: Kept: gaming scheduler off (1% low +12%)."* ]]
+}
+
+@test "finish with nothing kept, and with everything kept" {
+  "$BASS" game set 292030 boost=0 >/dev/null
+  "$BASS" tune 292030 >/dev/null
+  for l in base base base ntsync ntsync ntsync cap_auto cap_auto cap_auto cap_r10 cap_r10 cap_r10; do trun "$l" 100; done
+  grep -qx 'TEXT=Kept: nothing (your settings were already the best). Unchanged: gaming scheduler, steady GPU clocks, NTSync, FPS cap.' "$STATE/292030.done"
+  # everything: Boost on, every step wins in turn
+  "$BASS" game reset 292030 >/dev/null
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do trun base 100; done
+  for _ in 1 2 3; do trun sched 110; done
+  for _ in 1 2 3; do trun gpu_lock 121; done
+  for _ in 1 2 3; do trun ntsync 133; done
+  for _ in 1 2 3; do trun cap_auto 146; done
+  for _ in 1 2 3; do trun cap_r10 140; done
+  grep -qx 'TEXT=Kept: gaming scheduler off (1% low +10%), steady GPU clocks on (1% low +10%), NTSync off (1% low +10%), FPS cap automatic (1% low +10%).' "$STATE/292030.done"
+  grep -qx 'GPU_LOCK=on' "$PROFILE"
+  grep -qx 'NTSYNC=0' "$PROFILE"
+  grep -qx 'FPS_CAP=auto' "$PROFILE"
+}
+
+@test "a winner is not written when the owner changed that setting during tune" {
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do trun base 100; done
+  trun sched 112
+  "$BASS" game set 292030 sched=on >/dev/null
+  trun sched 113
+  trun sched 112
+  grep -qx 'SCHED=on' "$PROFILE"
+  [ "$(st RESULT_sched)" = unchanged ]
+  [ "$(st BASE)" = base ]
+  [ "$(st STEP)" = gpu_lock ]
+}
+
+@test "a step judged without a baseline (runs gone) counts as unchanged" {
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do trun base 100; done
+  rm -f "$TUNE"/*.json
+  for _ in 1 2 3; do trun sched 120; done
+  [ "$(st RESULT_sched)" = unchanged ]
+  [ ! -e "$PROFILE" ]
+}
+
+@test "cancel removes the queue; kept settings stay" {
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do trun base 100; done
+  for _ in 1 2 3; do trun sched 112; done
+  run "$BASS" tune cancel 292030
+  [ "$status" -eq 0 ]
+  [ "$output" = "Stopped finding best settings for The Witcher 3. Settings Bass already kept stay." ]
+  [ ! -e "$STATE/292030" ]
+  grep -qx 'SCHED=off' "$PROFILE"
+  run "$BASS" tune cancel 292030
+  [ "$status" -eq 0 ]
+  [ "$output" = "Bass is not finding settings for game 292030." ]
+  # a run saved after the cancel changes nothing
+  trun gpu_lock 130
+  [ ! -e "$STATE/292030" ]
+  grep -qx 'GPU_LOCK=auto' "$PROFILE"
+  # Measure can start again
+  run "$BASS" bench 292030
+  [ "$status" -eq 0 ]
+}
+
+@test "status --json lists running and done games with plays_left" {
+  run "$BASS" tune status --json
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"games":[]}' ]
+  "$BASS" tune 292030 >/dev/null
+  for _ in 1 2 3; do trun base 100; done
+  for _ in 1 2 3; do trun sched 112; done
+  trun gpu_lock 112
+  printf 'DATE=2026-12-20\nTEXT=Kept: nothing (your settings were already the best). Unchanged: NTSync, FPS cap.\n' >"$STATE/570.done"
+  run "$BASS" tune status --json
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '.games | map(.appid)' <<<"$output")" = '["292030","570"]' ]
+  [ "$(jq -c '.games[0] | [.name, .state, .step, .testing, .plays_left, .kept, .text]' <<<"$output")" = \
+    '["The Witcher 3","running","gpu_lock","steady GPU clocks",11,["gaming scheduler off (1% low +12%)"],"Testing steady GPU clocks: 11 more plays."]' ]
+  [ "$(jq -c '.games[1] | [.name, .state, .date, .text]' <<<"$output")" = \
+    '["Dota 2","done","2026-12-20","Kept: nothing (your settings were already the best). Unchanged: NTSync, FPS cap."]' ]
+  run "$BASS" tune status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The Witcher 3: Testing steady GPU clocks: 11 more plays."* ]]
+  [[ "$output" == *"Dota 2: Kept: nothing"* ]]
+}
+
+@test "status: one play left says play, not plays" {
+  "$BASS" game set 292030 boost=0 >/dev/null
+  "$BASS" tune 292030 >/dev/null
+  for l in base base base ntsync ntsync ntsync cap_auto cap_auto cap_auto cap_r10 cap_r10; do trun "$l" 100; done
+  run "$BASS" tune status --json
+  [ "$(jq -r '.games[0].text' <<<"$output")" = "Testing FPS cap: 1 more play." ]
+  [ "$(jq -r '.games[0].testing' <<<"$output")" = "FPS cap" ]
+}
+
+@test "completion knows tune; tune.sh passes shellcheck" {
+  local c="$BASS_REPO_DIR/packages/bass-cli/completion/_bass"
+  grep -qE '^modules=\(.*\btune\b' "$c"
+  grep -qF 'tune "cancel status"' "$c"
+  command -v shellcheck >/dev/null || skip "shellcheck not installed"
+  shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/tune.sh" "$BASS_REPO_DIR/packages/bass-cli/lib/bench.sh"
+}

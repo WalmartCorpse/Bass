@@ -6,7 +6,8 @@
 #
 # Arm: `bass bench <appid> [--runs N]` writes the number of runs still wanted
 # (N 1-10; default BENCH_RUNS in bass.conf, else 3) to
-# ~/.local/state/bass/bench/<appid>.want. Sourced by bin/bass-game, which
+# ~/.local/state/bass/bench/<appid>.want. It refuses (and so does `bench
+# clear`) while `bass tune` runs for the game (lib/tune.sh). Sourced by bin/bass-game, which
 # then (bass_bench_pending) wraps the game in MangoHud with
 # bass_bench_mangohud_opts: logging starts 20 s in and lasts 60 s, into
 # ~/.local/share/bass/bench/<appid>/incoming. no_display stays (no overlay
@@ -57,6 +58,19 @@ _bench_home_data() { printf '%s/bass/bench/%s\n' "${XDG_DATA_HOME:-$HOME/.local/
 _bench_data() { bass_path "$(_bench_home_data "$1")"; }
 _bench_statedir() { bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/bench"; }
 _bench_wantfile() { printf '%s/%s.want\n' "$(_bench_statedir)" "$1"; }
+
+# _bench_tune_statefile <appid>: bass tune's queue for the game (lib/tune.sh);
+# it exists while tune runs. Tune and Measure exclude each other: Measure and
+# `bench clear` (which would wipe the tune runs) refuse while it exists.
+_bench_tune_statefile() { bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass/tune/$1"; }
+
+# _bench_tune_refuse <appid>: exit 1 with the plain refusal while tune runs.
+_bench_tune_refuse() {
+  local name
+  [[ -e "$(_bench_tune_statefile "$1")" ]] || return 0
+  name="$(_game_name "$1")"
+  bass_die 1 "Bass is finding the best settings for ${name:-game $1}; Measure can start after that (or stop it: bass tune cancel $1)."
+}
 
 # _bench_id <appid>: print the app id without leading zeros; 2 if it is not
 # a Steam app id (0 is a non-Steam shortcut: nothing to compare it by).
@@ -285,6 +299,7 @@ _bench_arm() {
     bass_die 2 "--runs needs a number from 1 to 10"
   fi
   n=$((10#$n))
+  _bench_tune_refuse "$id"
   _bench_want_set "$id" "$n" || bass_die 1 "could not save the bench request"
   name="$(_game_name "$id")"
   echo "Bench ready: play ${name:-game $id} $n time$( ((n == 1)) || echo s), the same map or route each time. Bass measures 60 s of each, starting 20 s in."
@@ -322,6 +337,7 @@ _bench_show() {
 _bench_clear() {
   local id d fd=""
   id="$(_bench_id "${1:-}")" || bass_die 2 "usage: bass bench clear <appid>"
+  _bench_tune_refuse "$id"
   d="$(_bench_data "$id")"
   if [[ ! -e "$(_bench_wantfile "$id")" && ! -e "$d" ]]; then
     echo "Nothing to clear for game $id"
