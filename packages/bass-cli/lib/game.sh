@@ -680,8 +680,13 @@ _game_report() {
     jq -c --argjson c "$c" --arg log "$f" '. + $c + {log: $log}' <<<"$s"
   else
     printf '%s\n' "$s"
-    jq -r 'select(.watched) | if (.causes | length) == 0 then "Stutter causes: no stutters in this play."
-      else "Stutter causes:", (.causes[] | "  " + .text), (select(.more > 0) | "  (and \(.more) more spikes)") end' <<<"$c"
+    jq -r 'select(.watched) |
+      if (.causes | length) > 0 then
+        "Stutter causes:", (.causes[] | "  " + .text), (select(.more > 0) | "  (and \(.more) more spikes)")
+      elif .unchecked_before then "Stutter causes: no stutters in the part Bass checked."
+      else "Stutter causes: no stutters in this play." end,
+      (.unchecked_before // empty | "  Spikes before \(.) weren'"'"'t checked: Bass keeps the last 2 hours of samples.")' \
+      <<<"$c"
   fi
 }
 

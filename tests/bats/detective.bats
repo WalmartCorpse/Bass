@@ -394,12 +394,48 @@ Stutter causes:
   run "$BASS" game report "$log"
   [[ "$output" == *"
   Spike at 10:00:20 (60 ms): the game building shaders (NVIDIA shader cache grew)" ]]
-  # a session without PROC_EVERY: only the shortest period (1 s) counts
+  # a session without PROC_EVERY: the watcher's default, 2
   sed -i '/^PROC_EVERY=/d' "$d/session"
   run "$BASS" game report 570
   [[ "$output" == *"
-  Spike at 10:00:12 (84 ms): timer shadow started
+  Spike at 10:00:12 (84 ms): the game building shaders (NVIDIA shader cache grew), timer shadow started
   Spike at 10:00:20 (60 ms): no outside cause found (likely inside the game)" ]]
+}
+
+@test "a program counts up to one process scan after the spike (PROC_EVERY samples), not PROC_EVERY seconds" {
+  stutterlog 570 30 12:84 20:60
+  # PROC_EVERY=2 at 0.25 s samples: the processes are scanned every 0.5 s
+  ring "$(session 570 2)" -5 31 '12.4={"top":[["Game.exe",3,1],["steamwebhelper",1.6,0]]}' \
+    '21.2={"top":[["Game.exe",3,1],["kwin_wayland",1.2,0]],"fz":2}'
+  run "$BASS" game report 570
+  [[ "$output" == *"
+  Spike at 10:00:12 (84 ms): steamwebhelper using 2 cores
+  Spike at 10:00:20 (60 ms): no outside cause found (likely inside the game)" ]]
+}
+
+@test "a long play whose ring kept only its last part: causes from then on, and the spikes before are said unchecked" {
+  log="$(stutterlog 570 30 5:90 20:60 25:40)"
+  ring "$(session 570)" 10 31 '20={"io":0.5}'
+  run "$BASS" game report 570
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(plain "$log")
+Stutter causes:
+  Spike at 10:00:20 (60 ms): disk busy
+  Spike at 10:00:25 (40 ms): no outside cause found (likely inside the game)
+  Spikes before 10:00:10 weren't checked: Bass keeps the last 2 hours of samples." ]
+  run "$BASS" game report 570 --json
+  echo "$output" | jq -e '.watched and .more == 0 and (.causes | length) == 2
+    and .unchecked_before == "10:00:10" and .unchecked_before_epoch == 1798020010'
+  # no spike in the checked part
+  stutterlog 570 30 5:90 >/dev/null
+  run "$BASS" game report 570
+  [ "$output" = "$(plain "$log")
+Stutter causes: no stutters in the part Bass checked.
+  Spikes before 10:00:10 weren't checked: Bass keeps the last 2 hours of samples." ]
+  # a whole play: no such line, no such key
+  ring "$(session 570)" -5 31
+  run "$BASS" game report 570 --json
+  echo "$output" | jq -e '.watched and has("unchecked_before") == false'
 }
 
 @test "a log no watcher saw keeps the plain report: text unchanged, json watched false" {
@@ -414,7 +450,7 @@ Stutter causes:
   run "$BASS" game report --json
   [ "$status" -eq 0 ]
   echo "$output" | jq -e --arg log "$log" '.watched == false and .causes == [] and .more == 0 and .log == $log and .spikes == 1'
-  # a session that saw only part of the play (it ended at 15 s) does not count
+  # a session that stopped before the play's end (at 15 s) does not count
   ring "$(session 570)" -5 15 '12={"io":0.9}'
   run "$BASS" game report
   [ "$output" = "$(plain "$log")" ]

@@ -30,15 +30,21 @@ Causes: the detective dir is one game's session folder or the detective root
 (lib/game-detective.sh; its sessions hold `session` and ring.0/ring.1 of
 libexec/bass-detective). The log's start on the wall clock = its mtime - its
 last `elapsed` (ns since the log's start). A session watched the log when its
-samples cover the log's time span (within 1 s at each end). Spikes are frames
+samples reach the log's end (within 1 s), from its start or from partway. Spikes are frames
 over twice the median frame time; spikes less than 1 s apart are one event,
 shown at its worst frame. Each event takes the samples from 0.5 s before it:
-PSI (io, mem, cpu) up to 0.5 s after, the process notes (top, fz) and the
-cache growth (nv, vk) up to one scan period after (the session's PROC_EVERY
-seconds; 1 if it is not recorded), timers (tm) up to 1 s after (looked for
-once a second). The 10 worst events are listed in time order:
+PSI (io, mem, cpu) up to 0.5 s after, and each slower note up to one scan
+period after: the process notes (top, fz) PROC_EVERY samples, the cache growth
+(nv, vk) PROC_EVERY seconds (the session's PROC_EVERY, 2 if it is not
+recorded; the sample interval is the samples' median spacing), timers (tm)
+1 s (looked for once a second). The 10 worst events are listed in time order:
   {"watched": bool, "causes": [{"time": "HH:MM:SS", "epoch": f, "ms": int,
    "causes": [str...], "text": str}...], "more": <events not listed>}
+A long play whose session kept only its last part (the ring holds the last
+1 to 2 hours) is watched from the first sample on: only spikes from then are
+listed and counted, and "unchecked_before": "HH:MM:SS" with
+"unchecked_before_epoch" say from when. A session that does not reach the
+log's end never watched it.
 A log without a usable `elapsed` column, or one no session watched, gives
 watched false. Unreadable ring lines and sessions are skipped quietly.
 """
@@ -236,8 +242,9 @@ def spike_events(frames, start):
 
 
 def read_session(folder):
-    """(START or None, PROC_EVERY) from a session file; PROC_EVERY 1 when unknown."""
-    start, every = None, 1
+    """(START or None, PROC_EVERY) from a session file; PROC_EVERY 2 (the
+    watcher's default) when unknown."""
+    start, every = None, 2
     try:
         with open(os.path.join(folder, "session"), encoding="utf-8", errors="replace") as fh:
             for line in fh:
@@ -305,11 +312,13 @@ def session_folders(d):
 
 
 def watching_session(d, start, end):
-    """(samples, PROC_EVERY) of the newest session whose samples cover
-    start..end, or None."""
+    """(samples, PROC_EVERY, covered from) of the newest session whose
+    samples reach the log's end, or None. A long play can be covered only from
+    partway (the ring keeps the last 1 to 2 hours): covered from is then the
+    first sample's time, else the log's start."""
     for f in session_folders(d):
         began, every = read_session(f)
-        if began is not None and began > start + COVER:
+        if began is not None and began >= end:
             continue
         try:  # the ring's last write is its last sample
             last = max(os.stat(os.path.join(f, seg)).st_mtime for seg in ("ring.0", "ring.1")
@@ -319,9 +328,15 @@ def watching_session(d, start, end):
         if last < end - COVER:
             continue
         samples = read_ring(f)
-        if samples and samples[0]["t"] <= start + COVER and samples[-1]["t"] >= end - COVER:
-            return samples, every
+        if samples and samples[0]["t"] < end and samples[-1]["t"] >= end - COVER:
+            return samples, every, max(start, samples[0]["t"])
     return None
+
+
+def sample_interval(samples):
+    """The watcher's sample interval: the median spacing of the samples."""
+    gaps = [b["t"] - a["t"] for a, b in zip(samples, samples[1:]) if b["t"] > a["t"]]
+    return statistics.median(gaps) if gaps else 0.25
 
 
 def plural_cores(c):
@@ -329,12 +344,16 @@ def plural_cores(c):
     return "1 core" if n == 1 else f"{n} cores"
 
 
-def spike_causes(t, samples, every):
-    """The causes named for a spike at epoch t, in the report's order."""
+def spike_causes(t, samples, every, interval):
+    """The causes named for a spike at epoch t, in the report's order. The
+    watcher (libexec/bass-detective) scans the processes every <every>
+    samples and the shader caches every <every> seconds (whole samples)."""
     def near(after):
         return [s for s in samples if t - BEFORE - EPS <= s["t"] <= t + after + EPS]
 
-    psi, proc, timers = near(PSI_AFTER), near(every), near(TIMER_AFTER)
+    per_sec = max(1, round(1 / interval)) if interval > 0 else 4
+    psi, timers = near(PSI_AFTER), near(TIMER_AFTER)
+    proc, cache = near(every * interval), near(every * per_sec * interval)
 
     def peak(rows, k):
         return max((s[k] for s in rows), default=0.0)
@@ -357,9 +376,9 @@ def spike_causes(t, samples, every):
     for name, c in sorted(others.items(), key=lambda kv: (-kv[1], kv[0])):
         if c >= PROC_CORES:
             out.append(f"{name} using {plural_cores(c)}")
-    if peak(proc, "nv") > 0:
+    if peak(cache, "nv") > 0:
         out.append("the game building shaders (NVIDIA shader cache grew)")
-    if peak(proc, "vk") > 0:
+    if peak(cache, "vk") > 0:
         out.append("the game building DX12 shaders (vkd3d cache grew)")
     seen = []
     for s in timers:
@@ -385,17 +404,22 @@ def causes(path, d):
     found = watching_session(d, start, end)
     if not found:
         return none
-    samples, every = found
-    events = spike_events(frames, start)
+    samples, every, covered = found
+    interval = sample_interval(samples)
+    events = [e for e in spike_events(frames, start) if e[0] >= covered - EPS]
     worst = sorted(sorted(events, key=lambda e: -e[1])[:LISTED])
     listed = []
     for t, ms in worst:
         hms = time.strftime("%H:%M:%S", time.localtime(t))
         ms_i = int(ms + 0.5)
-        named = spike_causes(t, samples, every)
+        named = spike_causes(t, samples, every, interval)
         listed.append({"time": hms, "epoch": round(t, 3), "ms": ms_i, "causes": named,
                        "text": f"Spike at {hms} ({ms_i} ms): {', '.join(named)}"})
-    return {"watched": True, "causes": listed, "more": len(events) - len(listed)}
+    out = {"watched": True, "causes": listed, "more": len(events) - len(listed)}
+    if covered > start + COVER:
+        out["unchecked_before"] = time.strftime("%H:%M:%S", time.localtime(covered))
+        out["unchecked_before_epoch"] = round(covered, 3)
+    return out
 
 
 def main(argv):
