@@ -94,19 +94,25 @@ bass_run_stamp() {
   printf '%s-%s\n' "$(date -d "@$1" +%Y%m%d-%H%M%S 2>/dev/null)" "$2"
 }
 
-# bass_keep_newest <n> <dir> <regex> [<skip regex>]: keep the newest <n>
-# entries of <dir> (by modification time) whose names match <regex> and not
-# <skip regex>; remove the older ones (folders with what they hold). Other
-# entries are not touched. 0 also when <dir> is missing.
+# bass_keep_newest [--by-name] <n> <dir> <regex> [<skip regex>]: keep the
+# newest <n> entries of <dir> whose names match <regex> and not <skip regex>;
+# remove the older ones (folders with what they hold). Newest by modification
+# time, or with --by-name by the name itself (names that start with a
+# bass_run_stamp). Other entries are not touched. 0 also when <dir> is missing.
 bass_keep_newest() {
-  local keep="$1" dir="$2" re="$3" skip="${4:-}" t name i=0
+  local fmt='%T@ %f\n' order=-rn keep dir re skip t name i=0
+  if [[ "${1:-}" == --by-name ]]; then
+    fmt='%f %f\n' order=-r
+    shift
+  fi
+  keep="$1" dir="$2" re="$3" skip="${4:-}"
   [[ "$keep" =~ ^[0-9]+$ ]] || return 2
   [[ -d "$dir" ]] || return 0
   while IFS=' ' read -r t name; do
     [[ -n "$t" && "$name" =~ $re ]] || continue
     [[ -n "$skip" && "$name" =~ $skip ]] && continue
     ((i++ < keep)) || rm -rf -- "${dir:?}/$name"
-  done < <(find "$dir" -mindepth 1 -maxdepth 1 -printf '%T@ %f\n' 2>/dev/null | sort -rn)
+  done < <(find "$dir" -mindepth 1 -maxdepth 1 -printf "$fmt" 2>/dev/null | LC_ALL=C sort "$order")
   return 0
 }
 

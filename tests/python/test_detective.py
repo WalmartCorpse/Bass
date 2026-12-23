@@ -104,7 +104,7 @@ def test_game_flag_from_descendants_of_pid(d, tmp_path):
     put_proc(root, 101, "wine64", 100, 0)
     put_proc(root, 102, "Game.exe", 101, 0)
     put_proc(root, 200, "firefox", 1, 0)
-    s = d.Sampler(root=str(root), pid=100, nv=[], vk=[], clk_tck=100)
+    s = d.Sampler(root=str(root), pid=100, nv=[], vk=[], clk_tck=100, proc_every=1)
     s.sample(0.0, 1000.0)
     put_proc(root, 102, "Game.exe", 101, 75)  # 3 cores in 0.25 s
     put_proc(root, 200, "firefox", 1, 25)  # 1 core
@@ -120,7 +120,7 @@ def test_fossilize_cores_summed(d, tmp_path):
     put_proc(root, 300, "fossilize_repla", 1, 0)
     put_proc(root, 301, "fossilize_repla", 1, 0)
     put_proc(root, 400, "steam", 1, 0)
-    s = d.Sampler(root=str(root), pid=100, nv=[], vk=[], clk_tck=100)
+    s = d.Sampler(root=str(root), pid=100, nv=[], vk=[], clk_tck=100, proc_every=1)
     assert s.sample(0.0, 1000.0)["fz"] == 0
     put_proc(root, 300, "fossilize_repla", 1, 50)
     put_proc(root, 301, "fossilize_repla", 1, 25)
@@ -133,7 +133,7 @@ def test_psi_fields_in_a_sample(d, tmp_path):
     put_proc(root, 100, "bass-game", 1, 0)
     for n in ("cpu", "io", "memory"):
         put_psi(root, n, 1000)
-    s = d.Sampler(root=str(root), pid=100, nv=[], vk=[], clk_tck=100)
+    s = d.Sampler(root=str(root), pid=100, nv=[], vk=[], clk_tck=100, proc_every=1)
     first = s.sample(0.0, 1000.0)
     assert (first["cpu"], first["io"], first["mem"]) == (0.0, 0.0, 0.0)
     put_psi(root, "cpu", 1000 + 62500)  # 25% of 250 ms
@@ -159,20 +159,30 @@ def test_new_service_cgroup_with_a_timer_unit_is_reported_once(d, tmp_path, monk
     (root / "usr/lib/systemd/system").mkdir(parents=True)
     (root / "home/tester/.config/systemd/user").mkdir(parents=True)
     (root / "usr/lib/systemd/system/sshd.timer").write_text("")
-    s = d.Sampler(root=str(root), pid=100, nv=[], vk=[], clk_tck=100)
-    assert s.sample(0.0, 1000.0)["tm"] == []
+    s = d.Sampler(root=str(root), pid=100, nv=[], vk=[], clk_tck=100, interval=0.25)
+    t = [0.0]
+
+    def tms():
+        # one second of samples: the timers are looked for on its first one
+        out = []
+        for _ in range(4):
+            out.append(s.sample(t[0], 1000 + t[0])["tm"])
+            t[0] += 0.25
+        return out
+
+    assert tms() == [[], [], [], []]
     (sysd / "updatedb.service").mkdir()
     (root / "usr/lib/systemd/system/updatedb.timer").write_text("")
     (sysd / "plain.service").mkdir()  # no timer: not reported
     (userd / "backup.service").mkdir()
     (root / "home/tester/.config/systemd/user/backup.timer").write_text("")
-    assert s.sample(0.25, 1000.25)["tm"] == ["backup.service", "updatedb.service"]
-    assert s.sample(0.5, 1000.5)["tm"] == []
+    assert tms() == [["backup.service", "updatedb.service"], [], [], []]
+    assert tms() == [[], [], [], []]
     # gone and back: a new run, reported again
     (sysd / "updatedb.service").rmdir()
-    assert s.sample(0.75, 1000.75)["tm"] == []
+    assert tms() == [[], [], [], []]
     (sysd / "updatedb.service").mkdir()
-    assert s.sample(1.0, 1001.0)["tm"] == ["updatedb.service"]
+    assert tms() == [["updatedb.service"], [], [], []]
 
 
 def test_cache_growth_counted_once_per_second(d, tmp_path):
@@ -185,7 +195,7 @@ def test_cache_growth_counted_once_per_second(d, tmp_path):
         p.mkdir(parents=True)
     (nv1 / "old.bin").write_bytes(b"x" * 1000)
     s = d.Sampler(root=str(root), pid=100, nv=[str(nv1), str(nv2), str(root / "missing")], vk=[str(vk)],
-                  clk_tck=100, interval=0.25)
+                  clk_tck=100, interval=0.25, proc_every=1)
     t = 0.0
     recs = []
 
@@ -224,6 +234,8 @@ def test_cache_scan_follows_proc_every(d, tmp_path):
 
 
 def test_process_scan_every_nth_sample_keeps_the_last_numbers(d, tmp_path):
+    # 2 is the default (the overhead target): every 2nd sample
+    assert d.Sampler(root=str(tmp_path), pid=100, nv=[], vk=[]).proc_every == 2
     root = tmp_path
     put_proc(root, 100, "bass-game", 1, 0)
     put_proc(root, 200, "steam", 1, 0)

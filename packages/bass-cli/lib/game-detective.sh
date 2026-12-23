@@ -16,7 +16,8 @@
 # holds `session` (APPID= PID= START=) and the ring segments ring.0 and ring.1
 # (bass-detective). The newest 10 sessions per game are kept. STUTTER=1 logs
 # go to ~/.local/share/bass/stutter/<appid>/ (the newest 10 per game kept).
-# Overhead knob: DETECTIVE_PROC_EVERY=1..4 in bass.conf (default 1).
+# Overhead knob: DETECTIVE_PROC_EVERY=1..4 in bass.conf (default 2: the
+# process scan every 2nd sample, the cache scan every 2 s).
 
 # bass_detective_path: the watcher program. BASS_DETECTIVE overrides it;
 # installed beside the libraries; from the source tree ../libexec/ next to lib/.
@@ -50,22 +51,23 @@ bass_detective_begin() {
   [[ "$pid" =~ ^[0-9]+$ ]] || return 2
   id="$(_detective_id "${2:-}")" || return 2
   d="$(bass_detective_dir "$id")"
-  bass_keep_newest 9 "$d" '^[0-9]{8}-[0-9]{6}-[0-9]+$'
+  # by the name's stamp: a session's folder time changes when ring.1 is made
+  bass_keep_newest --by-name 9 "$d" '^[0-9]{8}-[0-9]{6}-[0-9]+$'
   start="$(date +%s)"
   s="$d/$(bass_run_stamp "$start" "$pid")" || return 1
   mkdir -p "$s" 2>/dev/null || return 1
-  printf '%s\n' "APPID=$id" "PID=$pid" "START=$start" >"$s/session" 2>/dev/null || return 1
+  printf '%s\n' "APPID=$id" "PID=$pid" "START=$start" 2>/dev/null >"$s/session" || return 1
   bass_run_record "$pid" "DETECTIVE=$s"
 }
 
-# _detective_proc_every: DETECTIVE_PROC_EVERY from bass.conf if 1-4, else 1.
+# _detective_proc_every: DETECTIVE_PROC_EVERY from bass.conf if 1-4, else 2.
 _detective_proc_every() {
   local v
   v="$(bass_conf_get DETECTIVE_PROC_EVERY | tail -n1)"
   if [[ "$v" =~ ^[1-4]$ ]]; then
     printf '%s\n' "$v"
   else
-    echo 1
+    echo 2
   fi
 }
 

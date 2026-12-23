@@ -20,10 +20,10 @@ top: the 3 largest CPU users (game = 1 for the bass-game pid and its
 descendants). fz: the cores of fossilize_replay (Steam shader processing).
 nv/vk: growth of the NVIDIA / vkd3d shader cache folders (file sizes to depth
 3), reported on the sample that measured it. tm: *.service cgroups newly seen
-that have a .timer unit (a timer started them).
+that have a .timer unit (a timer started them), looked for once a second.
 
-Overhead knob: --proc-every N (1-4) runs the process scan every Nth sample
-and the cache scan every N seconds (once a second at 1). In between, the last
+Overhead knob: --proc-every N (1-4, default 2) runs the process scan every
+Nth sample and the cache scan every N seconds (once a second at 1). In between, the last
 scan's numbers are repeated. The process list is refreshed once a second; the
 stat files stay open and are read with pread.
 
@@ -135,7 +135,7 @@ def _read(path):
 class Sampler:
     """One sample per call of sample(<monotonic s>, <wall clock s>)."""
 
-    def __init__(self, root, pid, nv, vk, clk_tck=None, interval=0.25, proc_every=1):
+    def __init__(self, root, pid, nv, vk, clk_tck=None, interval=0.25, proc_every=2):
         self.root = root.rstrip("/")
         self.pid = pid
         self.nv = list(nv)
@@ -269,7 +269,8 @@ class Sampler:
             rec["nv"], rec["vk"] = self._caches()
         else:
             rec["nv"], rec["vk"] = 0, 0
-        rec["tm"] = self._timers()
+        # once a second: a timer's service lives far longer than that
+        rec["tm"] = self._timers() if n % self.per_sec == 0 else []
         return rec
 
 
@@ -313,13 +314,13 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--nv", action="append", default=[])
     ap.add_argument("--vk", action="append", default=[])
-    ap.add_argument("--proc-every", type=int, default=1)
+    ap.add_argument("--proc-every", type=int, default=2)
     ap.add_argument("--interval", type=_positive(float), default=0.25)
     ap.add_argument("--seg-lines", type=_positive(int), default=14400)
     ap.add_argument("--root", default="")
     ap.add_argument("--max-samples", type=int, default=0)
     a = ap.parse_args(argv)
-    every = a.proc_every if 1 <= a.proc_every <= 4 else 1
+    every = a.proc_every if 1 <= a.proc_every <= 4 else 2
 
     stop = []
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))

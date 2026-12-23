@@ -116,7 +116,7 @@ gamepid() { sed -n 's/^systemd-run .*--unit=bass-game-boost-\([0-9]*\) .*/\1/p' 
   assert_called "systemd-run --user --quiet --collect --unit=bass-game-helper-$pid-detective -- /usr/bin/bass-game --helper detective $pid 0"
 }
 
-@test "the detective helper passes the game's cache folders and DETECTIVE_PROC_EVERY (bad value: 1)" {
+@test "the detective helper passes the game's cache folders and DETECTIVE_PROC_EVERY (default and bad value: 2)" {
   # a second Steam library
   mkdir -p "$BASS_ROOT/games/steamapps"
   printf '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"/home/tester/.local/share/Steam"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"/games"\n\t}\n}\n' \
@@ -133,18 +133,18 @@ PY
   local want="--pid 4242 --out $DET/570/20261223-120000-4242 --nv $BASS_ROOT/home/tester/.cache/nvidia"
   want+=" --nv $STEAM/steamapps/shadercache/570/nvidiav1 --nv $BASS_ROOT/games/steamapps/shadercache/570/nvidiav1"
   want+=" --vk $BASS_ROOT/home/tester/.cache/bass/vkd3d/570"
-  for v in 3:3 2:2 4:4 1:1 9:1 0:1 x:1 '':1; do
+  for v in 3:3 2:2 4:4 1:1 9:2 0:2 x:2 '':2; do
     printf 'DETECTIVE_PROC_EVERY=%s\n' "${v%%:*}" >"$BASS_ROOT/home/tester/.config/bass/bass.conf"
     : >"$BASS_TEST_LOG"
     run "$GAME" --helper detective 4242 0
     [ "$status" -eq 0 ]
     assert_called "bass-detective $want --proc-every ${v#*:}"
   done
-  # no setting at all: 1
+  # no setting at all: 2
   rm "$BASS_ROOT/home/tester/.config/bass/bass.conf"
   : >"$BASS_TEST_LOG"
   run "$GAME" --helper detective 4242 0
-  assert_called "bass-detective $want --proc-every 1"
+  assert_called "bass-detective $want --proc-every 2"
   # no session folder recorded: nothing runs
   printf '%s\n' APPID=570 >"$RUN/4242"
   : >"$BASS_TEST_LOG"
@@ -170,6 +170,14 @@ PY
   for i in 10 11 12; do [ ! -e "$DET/570/202612$i-120000-1$i" ]; done
   for i in $(seq 13 21); do [ -d "$DET/570/202612$i-120000-1$i" ]; done
   [ -d "$DET/730/20261201-120000-1" ]
+  # sessions go by their name's stamp, not the folder's time (ring.1, made
+  # an hour in, makes an old session's folder look new)
+  touch -d "2026-12-30 12:00" "$DET/570/20261213-120000-113"
+  run lib 'bass_detective_begin 4243 570'
+  [ "$status" -eq 0 ]
+  [ "$(ls "$DET/570" | wc -l)" -eq 10 ]
+  [ ! -e "$DET/570/20261213-120000-113" ]
+  [ -d "$DET/570/20261214-120000-114" ]
   run lib 'bass_stutter_mangohud_opts 570'
   [ "$status" -eq 0 ]
   [ "$output" = "autostart_log=1,output_folder=/home/tester/.local/share/bass/stutter/570" ]
