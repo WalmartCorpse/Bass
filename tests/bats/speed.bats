@@ -352,5 +352,5 @@ nodrm() {
 }
 
 @test "speed.sh passes shellcheck" {
-  /usr/local/bin/shellcheck -x "$BASS_LIB/speed.sh"
+  shellcheck -x "$BASS_LIB/speed.sh"
 }

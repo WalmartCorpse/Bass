@@ -346,8 +346,8 @@ line_of() {
 }
 
 @test "bass-root and boost.sh pass shellcheck" {
-  command -v /usr/local/bin/shellcheck >/dev/null || skip "shellcheck not installed"
-  /usr/local/bin/shellcheck -x "$ROOT" "$BASS_LIB/boost.sh" "$BASS_LIB/game.sh"
+  command -v shellcheck >/dev/null || skip "shellcheck not installed"
+  shellcheck -x "$ROOT" "$BASS_LIB/boost.sh" "$BASS_LIB/game.sh"
 }
 
 # ---- Boost left on by a game after a logout or session crash (1.4 final fix) ----
