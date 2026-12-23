@@ -57,6 +57,9 @@ RC
   grep -qx "license=('GPL-2.0-only')" "$PKG"
   # builds with clang like upstream; CI's portable flags come from makepkg.conf
   grep -q "'clang'" "$PKG"
+  # upstream's scoped -Werror (clang only) is switched off: a newer compiler
+  # warning must not fail the build
+  grep -q 'WekWerrorScoped.cmake' "$PKG"
   ! grep -q 'native' "$PKG" || false
 }
 
@@ -178,10 +181,10 @@ CustomConf={"123":{"schemecolor":"0.1 0.2 0.3"}}
 PauseMode=5
 PauseOnGamemode=true
 SpanScreens=false
-SteamLibraryPath=/mnt/games/SteamLibrary
+SteamLibraryPath[\$e]=\$HOME/.local/share/Steam
 VideoBackend=0
 Volume=40
-WallpaperSource=/mnt/games/SteamLibrary/steamapps/workshop/content/431960/123
+WallpaperSource[\$e]=\$HOME/.local/share/Steam/steamapps/workshop/content/431960/123/scene.pkg
 WallpaperWorkShopId=123
 
 [Containments][2]
@@ -217,9 +220,11 @@ group() {
   # the keys the new plugin has carry over; the rest are left to its defaults
   [ "$(group "[Containments][1][Wallpaper][$NEW][General]")" = "$(printf '%s\n' \
     'CustomConf={"123":{"schemecolor":"0.1 0.2 0.3"}}' PauseMode=5 \
-    SteamLibraryPath=/mnt/games/SteamLibrary Volume=40 \
-    WallpaperSource=/mnt/games/SteamLibrary/steamapps/workshop/content/431960/123 \
+    'SteamLibraryPath[$e]=$HOME/.local/share/Steam' Volume=40 \
+    'WallpaperSource[$e]=$HOME/.local/share/Steam/steamapps/workshop/content/431960/123/scene.pkg' \
     WallpaperWorkShopId=123)" ]
+  # KConfig Path entries keep their [$e] flag and the unexpanded $HOME
+  grep -qxF 'WallpaperSource[$e]=$HOME/.local/share/Steam/steamapps/workshop/content/431960/123/scene.pkg' "$RC"
   # the second monitor (image wallpaper now) keeps its Wallpaper Engine pick for later
   [ "$(group "[Containments][2][Wallpaper][$NEW][General]")" = \
     "WallpaperSource=/mnt/games/SteamLibrary/steamapps/workshop/content/431960/456" ]
@@ -243,6 +248,28 @@ group() {
   [ -z "$output" ]
   cmp "$BASS_ROOT/once" "$RC"
   [ "$(stat -c %i "$RC")" = "$ino" ]
+  # without the marker the rewrite itself is a no-op on a moved file
+  rm "$BASS_ROOT/home/tester/.local/state/bass/wallpaper-captsilver-migrated"
+  run "$BASS" wallpaper migrate
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  cmp "$BASS_ROOT/once" "$RC"
+  [ "$(stat -c %i "$RC")" = "$ino" ]
+}
+
+@test "migrate and reset edit the target of a symlinked appletsrc and keep the link" {
+  old_appletsrc
+  mkdir -p "$BASS_ROOT/dotfiles"
+  mv "$RC" "$BASS_ROOT/dotfiles/appletsrc"
+  ln -s "$BASS_ROOT/dotfiles/appletsrc" "$RC"
+  run "$BASS" wallpaper migrate
+  [ "$status" -eq 0 ]
+  [ -L "$RC" ]
+  grep -qx "wallpaperplugin=$NEW" "$BASS_ROOT/dotfiles/appletsrc"
+  run "$BASS" wallpaper reset
+  [ "$status" -eq 0 ]
+  [ -L "$RC" ]
+  ! grep -q '^wallpaperplugin=com.github' "$BASS_ROOT/dotfiles/appletsrc" || false
 }
 
 @test "migrate leaves a file without the old id untouched, and no file is fine" {

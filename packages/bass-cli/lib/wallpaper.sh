@@ -81,10 +81,13 @@ _wp_migrate_awk() {
       }
       return ""
     }
-    function key(line,   k) {
+    function key(line,   k) {   # "WallpaperSource[$e]=..." -> WallpaperSource
       k = line
       sub(/=.*/, "", k)
       gsub(/^[ \t]+|[ \t]+$/, "", k)
+      # KConfig flags such as [$e] (Path entries are written with it); the
+      # line itself is copied as it is, flag and unexpanded $HOME included
+      while (k ~ /\[\$[a-zA-Z]+\]$/) sub(/\[\$[a-zA-Z]+\]$/, "", k)
       return k
     }
     function flush(   k, n, i) {
@@ -164,6 +167,7 @@ _wp_migrate() {
   mk="$(_wp_migrate_marker)"
   [[ -e "$mk" ]] && return 0
   f="$(_wp_appletsrc)"
+  [[ -L "$f" ]] && f="$(readlink -f "$f")" # a dotfiles link: edit what it points to
   if [[ -f "$f" ]] && grep -qF "$_WP_OLD_ID" "$f"; then
     if pgrep -u "$(id -u)" -x plasmashell >/dev/null 2>&1; then
       echo "bass wallpaper: the desktop is running; the move to the new Wallpaper Engine plugin happens at the next login" >&2
@@ -248,6 +252,7 @@ _wp_reset() {
   fi
   systemctl --user stop plasma-plasmashell.service 2>/dev/null || true
   _wp_migrate || true
+  [[ -L "$f" ]] && f="$(readlink -f "$f")" # a dotfiles link: edit what it points to
   tmp="$(mktemp "$f.XXXXXX")" || bass_die 1 "cannot write next to $f"
   if ! { sed -E "s/^wallpaperplugin=(${_WP_ID//./\\.}|${_WP_OLD_ID//./\\.})\$/wallpaperplugin=$_WP_SAFE/" "$f" >"$tmp" &&
     chmod --reference="$f" "$tmp" && mv -f "$tmp" "$f"; }; then

@@ -272,7 +272,7 @@ Do this once the backup drive arrives.
 
 ### D10. Bass 1.1 extras
 
-- [ ] **D10a. Wallpaper Engine.** `bass wallpaper setup`, pick a video and a scene wallpaper on each monitor. Pass: they play; start a fullscreen game and `bass boost on`: the wallpaper pauses (GPU use drops). `bass wallpaper reset` brings back the Bass image.
+- [ ] **D10a. Wallpaper Engine.** `bass wallpaper setup`, pick a video and a scene wallpaper on each monitor. Pass: they play; start a fullscreen game: the wallpaper pauses (GPU use drops). Since 1.4 only a fullscreen game (or any fullscreen window) pauses it; Bass Boost on its own no longer does. `bass wallpaper reset` brings back the Bass image.
 - [ ] **D10b. OBS.** Open OBS, Profile **Bass**. Record 30 s of a game with Discord and music playing. Pass: encoder is NVENC, no FPS loss you can feel, the .mkv has 6 audio tracks (check in a video player or `ffprobe`), each with the right GoXLR channel.
 - [ ] **D10c. Fans.** `bass fan on`, then `sensors`. Pass: an `it8688` section with fan speeds shows; CoolerControl lists the motherboard fans and the GPU. Make a curve and hear it change. Save Modes Quiet, Balanced, Performance, run `bass fan link`, then `bass boost on`: CoolerControl shows Performance active and the fans speed up; `bass boost off`: back to Balanced about 10 s later. `bass fan off`: fans go back to the BIOS curve. Record if it87 fails to load (photo of `sudo dmesg | grep it87`).
 - [ ] **D10d. Boot sound and sounds.** Reboot: the bass hit plays once at the desktop. Log out and in: no sound. Plug in a USB stick: a "device added" sound. `bass sound boot off`, reboot: silence.

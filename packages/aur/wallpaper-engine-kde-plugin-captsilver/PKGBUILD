@@ -75,6 +75,16 @@ sha256sums=('SKIP')
 prepare() {
     cd "${pkgname}"
     git submodule update --init --force --recursive
+    # Upstream adds -Werror to its shippable targets when built with clang
+    # (src/backend_scene/cmake/WekWerrorScoped.cmake, no switch to turn it off;
+    # -DWEK_WERROR=ON makes the whole project -Werror). A warning from a newer
+    # compiler must not fail the owner's build, so the gate is disabled here.
+    local w=src/backend_scene/cmake/WekWerrorScoped.cmake
+    grep -q '^if(NOT WEK_WERROR AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")$' "$w" || {
+        echo "WekWerrorScoped.cmake changed upstream; check the -Werror gate" >&2
+        return 1
+    }
+    sed -i 's/^if(NOT WEK_WERROR AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")$/if(FALSE)/' "$w"
 }
 
 build() {
