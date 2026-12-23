@@ -5,7 +5,7 @@
 1. Open **https://github.com/WalmartCorpse/bass/actions** (signed in to GitHub).
 2. Click the newest run with a **green check** on branch `bass-1.0`.
 3. Scroll to **Artifacts** and download **bass-iso**. You get a .zip, about 4–6 GB.
-4. Unzip it. Inside are `bass-1.4-x86_64.iso` and a `.sha256` file.
+4. Unzip it. Inside are `bass-1.5-x86_64.iso` and a `.sha256` file.
 5. Optional check, on Nobara, in the folder you unzipped to:
    ```
    sha256sum -c *.sha256
@@ -21,7 +21,7 @@ You need a USB stick of **8 GB or more**. Everything on it gets erased.
 - **Easiest:** use **Fedora Media Writer** or **balenaEtcher**. Pick "custom image", choose the .iso, pick the USB stick, and write it.
 - **Terminal (Nobara):** find the stick with `lsblk`. Be sure: it's the one the size of your USB stick. Then run:
   ```
-  sudo dd if=bass-1.4-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+  sudo dd if=bass-1.5-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync
   ```
   Replace `sdX` with the stick, e.g. `sdb`. **Never** use your main drive here.
 
@@ -128,7 +128,7 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 ### Getting 1.3
 
-1.3 is part of Bass 1.4 now: get 1.4 (section 11). If your PC ran 1.2, also do this once after the upgrade.
+1.3 is part of Bass 1.5 now: get 1.5 (section 12). If your PC ran 1.2, also do this once after the upgrade.
 
 - **After upgrading:**
   1. Restart the PC. The boot image is rebuilt by itself during the upgrade, so the new boot splash shows. If you still see the old one, run this once and restart again:
@@ -178,17 +178,7 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 ### Getting 1.4
 
-- **Fresh install:** download the newest ISO (`bass-1.4-x86_64.iso`) and follow steps 1 to 6.
-- **Upgrade a PC that runs 1.2 or 1.3** (keeps everything). This also replaces the test builds 1.3.5 and 1.3.6.
-  - If you set up the signing key (`docs/SIGNING.md`): Control Center, **Updates**, *Update now*.
-  - If not: download **bass-packages** from the newest green run (like step 1, but the **bass-packages** artifact), unzip it, then in that folder:
-    ```
-    mkdir pkgs && tar -C pkgs -xf bass-packages.tar
-    sudo pacman -Syu
-    sudo pacman -U pkgs/bass-meta-*.pkg.tar.zst pkgs/bass-cli-*.pkg.tar.zst pkgs/bass-settings-*.pkg.tar.zst pkgs/bass-branding-*.pkg.tar.zst pkgs/bass-controlcenter-*.pkg.tar.zst pkgs/bass-welcome-*.pkg.tar.zst pkgs/bass-voice-model-*.pkg.tar.zst pkgs/wallpaper-engine-kde-plugin-captsilver-*.pkg.tar.zst
-    ```
-    Answer **Y** when pacman asks (it also installs `scx-scheds`, `piper` and `libratbag`, and swaps the Wallpaper Engine plugin for the new one).
-- Then **restart** the PC.
+1.4 is part of Bass 1.5 now: get 1.5 (section 12).
 
 ### While you play
 
@@ -208,7 +198,7 @@ The scheduler, GPU clocks, paused tasks, ping stabiliser and fans are part of **
 
 The login screen after a restart now looks like the lock screen: the same picture, font and mouse pointer.
 
-7.1 surround sounds cleaner: loud scenes are mixed more gently so they are not squashed, and the deep rumble channel is no longer bent through the virtual head. Stereo games are no longer spread into the back speakers, but a game that only makes stereo sounds best with 7.1 turned off for that game (in the game-start window, or Control Center, **Games**). If 7.1 was already on, the change arrives the next time you log in.
+7.1 surround sounds cleaner: loud scenes are mixed more gently so they are not squashed, and the deep rumble channel is no longer bent through the virtual head. Stereo games are no longer spread into the back speakers, but a game that only makes stereo sounds best with 7.1 turned off for that game (in the game-start window, or Control Center, **Games**). Since 1.5 Bass switches such a game to stereo by itself (section 12). If 7.1 was already on, the change arrives the next time you log in.
 
 Scene wallpapers (Wallpaper Engine) render better: 3D objects, glow and moving characters now show properly. Your wallpaper carries over by itself at the next login; if it didn't, pick your wallpaper again (right-click the desktop, *Configure Desktop and Wallpaper*). The new wallpaper plugin pauses only for fullscreen games, so play in fullscreen or borderless mode to save the graphics card.
 
@@ -250,7 +240,68 @@ It can't use the graphics card on Linux yet, so there is no switch for it. Bass 
 4. Try the **Mouse** swipe test.
 5. Go through check **D14** in `docs/RELEASE-CHECKS.md` when you have an evening.
 
-## 12. Ultrawide: smoothest and sharpest
+## 12. New in Bass 1.5
+
+1.5 is about measuring and fine-tuning. Bass can now find a game's best speed settings by itself, tell you why a game stuttered, and the 7.1 headphone sound is cleaner. Nothing new runs all the time: the new watchers run only while a game runs.
+
+### Getting 1.5
+
+- **Fresh install:** download the newest ISO (`bass-1.5-x86_64.iso`) and follow steps 1 to 6.
+- **Upgrade a PC that runs 1.2, 1.3 or 1.4** (keeps everything). This also replaces the test builds 1.3.5 and 1.3.6.
+  - If you set up the signing key (`docs/SIGNING.md`): Control Center, **Updates**, *Update now*.
+  - If not: download **bass-packages** from the newest green run (like step 1, but the **bass-packages** artifact), unzip it, then in that folder:
+    ```
+    mkdir pkgs && tar -C pkgs -xf bass-packages.tar
+    sudo pacman -Syu
+    sudo pacman -U pkgs/bass-meta-*.pkg.tar.zst pkgs/bass-cli-*.pkg.tar.zst pkgs/bass-settings-*.pkg.tar.zst pkgs/bass-branding-*.pkg.tar.zst pkgs/bass-controlcenter-*.pkg.tar.zst pkgs/bass-welcome-*.pkg.tar.zst pkgs/bass-voice-model-*.pkg.tar.zst pkgs/bass-hrtf-*.pkg.tar.zst pkgs/wallpaper-engine-kde-plugin-captsilver-*.pkg.tar.zst
+    ```
+    Answer **Y** when pacman asks.
+- Then **restart** the PC. The 7.1 changes arrive at that first login.
+
+### Find best settings
+
+Control Center, **Games**, pick a game, **Save**, then *Find best settings*. The game has to start through Bass (*Put every game through Bass*).
+
+- **What to do:** just play the game the way you normally do, the same kind of thing each time (the same map or route is best). Play at least 90 seconds each time, or the play does not count.
+- **How long:** about **18 plays**. First it measures your current settings for 3 plays. Then it changes **one setting per play** and tries each change for 3 plays: the gaming scheduler, steady GPU clocks, fast Windows sync (NTSync) and the FPS cap. It can be fewer or a few more plays, depending on your settings. The page shows what is being tested and how many plays are left.
+- **Boost already on:** if Bass Boost was already on when the game started (you turned it on, or another game did), that play does not count. After 3 such plays in a row Bass tells you. Turn Boost off and play again.
+- **When it is done**, a popup and the Games page say what happened, for example: *Kept: NTSync off (1% low +6%). Unchanged: gaming scheduler, steady GPU clocks, FPS cap.* **Kept** settings clearly helped and are now saved for that game. "1% low" is how smooth the slowest moments are; "average" is the average frame rate. **Unchanged** means no clear gain, so your setting stays. "Nothing" kept means your settings were already the best.
+- **Stop:** *Stop finding best settings*. Settings Bass already kept stay.
+- *Measure* and deleting a game's results wait until it is done or stopped.
+
+In a terminal: `bass tune <app id>`, `bass tune status`, `bass tune cancel <app id>`.
+
+### Find stutter causes
+
+Control Center, **Games**, pick a game, tick *Find stutter causes*, **Save**. From then on Bass watches every play of that game (it has to start through Bass). After a play, the Games page shows **Stutter causes (last play):**, or run `bass game report <app id>`.
+
+Each line is one stutter: the time, how long the slow frame took, and what else was going on at that moment. For example `Spike at 21:14:07 (85 ms): disk busy`. The words you can see:
+
+- **disk busy**, **memory nearly full**, **CPU busy**: the PC was short of that.
+- **a program name using N cores**: something else was taking the processor. `fossilize_replay` is Steam building shaders in the background.
+- **the game building shaders**: the game was preparing new effects. This goes away the more you play.
+- **timer ... started**: a scheduled background job began.
+- **no outside cause found (likely inside the game)**: nothing on your PC explains it.
+
+It shows the 10 worst stutters. In a very long play only the last 2 hours are checked, and the report says from when.
+
+### Cleaner 7.1
+
+- **A better head model** (the **Neumann KU100** dummy head), so sounds are placed more cleanly. It switches over at your first login after the upgrade, with one short restart of the sound. If Discord was already open and can't find your mic, quit it and start it again. To check: `bass audio hear status`.
+- **The deep rumble channel** now carries only deep bass, no more voices or other middle sounds.
+- **Stereo-only games switch to stereo by themselves.** A game that only sends stereo is moved to the stereo sound a few seconds after it starts. This happens once: if you move it back, it stays where you put it.
+- **One limit:** a game that sends 7.1 but puts sound only in the front speakers still sounds narrow, because Bass can't tell. Turn *7.1 surround* off for that game (Control Center, **Games**).
+
+### Choices Bass made for you
+
+- Find best settings changes one setting per play, so it knows what made the difference.
+- *Stop* keeps what was already kept.
+- Your own change always wins: if you change a setting while Bass is testing it, Bass leaves yours.
+- Bass never changes frame generation, the DLSS setting or tearing for you.
+- There is no head model to choose: it is the KU100 whenever it is installed.
+- No game has a built-in benchmark that Bass could start by itself yet, so you play.
+
+## 13. Ultrawide: smoothest and sharpest
 
 For the MSI MAG301CR2 (2560×1080, 200 Hz, FreeSync Premium 48–200 Hz).
 
@@ -285,7 +336,7 @@ The Wallpaper Engine plugin and `joycond` on the PC were first built on the PC i
    They replace the hand-built ones. Since 1.4 the wallpaper plugin is a new package that takes the place of the old `wallpaper-engine-kde-plugin-git`: answer **Y** when pacman asks to remove it.
 4. Log out and back in. If a wallpaper misbehaves afterwards, run `bass wallpaper reset`.
 
-## 13. If something goes wrong
+## 14. If something goes wrong
 
 - **It won't boot:** the **Bass Boot Report** screen appears. Take a photo and send it to Claude. Press **3** for a repair terminal.
 - **It stops very early and says "root account is locked":** the boot stopped before Bass started (in the initramfs). The Bass Boot Report is printed just above that line: take a photo and send it to Claude. To repair, boot the USB stick and run `bass rescue list` (or `bass rescue chroot`).

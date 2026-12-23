@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build-iso.sh [--packages DIR]
-# Build out/bass-1.4-x86_64.iso on your own PC (Nobara/Fedora: podman), the
+# Build out/bass-1.5-x86_64.iso on your own PC (Nobara/Fedora: podman), the
 # same way CI does:
 #   1. packages: scripts/ci-build-job.sh in an archlinux container (tests +
 #      every PKGBUILD) -> out/*.pkg.tar.zst. Skipped with --packages DIR
@@ -67,11 +67,11 @@ podman run --rm --privileged -v "$build/src:/work:Z" -v "$build/work:/build-work
   docker.io/library/archlinux:latest scripts/ci-iso-job.sh /work/out /build-out /build-work/w
 
 mkdir -p "$repo/out"
-cp -- "$build/iso/bass-1.4-x86_64.iso" "$build/iso/bass-1.4-x86_64.iso.sha256" "$repo/out/"
+cp -- "$build/iso/bass-1.5-x86_64.iso" "$build/iso/bass-1.5-x86_64.iso.sha256" "$repo/out/"
 if [[ -n "${SUDO_UID:-}" ]]; then
-  chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$repo/out" "$repo/out/bass-1.4-x86_64.iso" "$repo/out/bass-1.4-x86_64.iso.sha256"
+  chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$repo/out" "$repo/out/bass-1.5-x86_64.iso" "$repo/out/bass-1.5-x86_64.iso.sha256"
 fi
 rm -rf "$build"
 trap - EXIT
-echo "done: $repo/out/bass-1.4-x86_64.iso"
-echo "write it to a USB stick (erases the stick!): sudo dd if=out/bass-1.4-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync"
+echo "done: $repo/out/bass-1.5-x86_64.iso"
+echo "write it to a USB stick (erases the stick!): sudo dd if=out/bass-1.5-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync"

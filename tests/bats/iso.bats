@@ -18,25 +18,25 @@ py() { python3 -I -c "$@"; }
   # shellcheck disable=SC1091
   ( declare -A file_permissions=()
     . "$ISO/profiledef.sh"
-    [ "$iso_name" = bass ] && [ "$iso_label" = BASS_1_4 ] && [ "$iso_version" = 1.4 ] &&
+    [ "$iso_name" = bass ] && [ "$iso_label" = BASS_1_5 ] && [ "$iso_version" = 1.5 ] &&
     [ "${bootmodes[*]}" = uefi.systemd-boot ] && [ "$install_dir" = arch ] )
   grep -q '"/run/archiso/bootmnt/arch/x86_64/airootfs.sfs"' "$CAL/modules/unpackfs-bass.conf"
   grep -q '"/run/archiso/bootmnt/arch/boot/x86_64/vmlinuz-linux-cachyos"' "$CAL/modules/unpackfs-bass.conf"
 }
 
-@test "Bass 1.4 everywhere: ISO file bass-1.4-x86_64.iso, boot menu, installer; no 1.3 left" {
+@test "Bass 1.5 everywhere: ISO file bass-1.5-x86_64.iso, boot menu, installer; no 1.4 left" {
   local f
   for f in "$BASS_REPO_DIR/build-iso.sh" "$BASS_REPO_DIR/scripts/ci-iso-job.sh" "$WF" "$ISO/README.md" \
     "$ISO/profiledef.sh" "$BASS_REPO_DIR/docs/INSTALL.md"; do
-    grep -q 'bass-1\.4-x86_64\.iso' "$f" || { echo "no bass-1.4-x86_64.iso in $f" >&2; return 1; }
+    grep -q 'bass-1\.5-x86_64\.iso' "$f" || { echo "no bass-1.5-x86_64.iso in $f" >&2; return 1; }
   done
-  grep -qx 'title    Bass 1.4 (try or install)' "$ISO/efiboot/loader/entries/01-bass-live.conf"
-  grep -qx 'title    Bass 1.4 (safe graphics)' "$ISO/efiboot/loader/entries/02-bass-live-safe.conf"
-  grep -qx '    versionedName:       Bass 1.4' "$CAL/branding/bass/branding.desc"
-  grep -qx '    version:             1.4' "$CAL/branding/bass/branding.desc"
-  grep -q 'Installing Bass 1.4\.' "$CAL/branding/bass/show.qml"
-  grep -q 'Install Bass 1.4 on this PC' "$ISO/airootfs/usr/local/share/applications/bass-install.desktop"
-  ! grep -rnE 'bass-1\.3-x86_64|BASS_1_3|Bass 1\.3([^.0-9]|$)' "$ISO" "$BASS_REPO_DIR/build-iso.sh" \
+  grep -qx 'title    Bass 1.5 (try or install)' "$ISO/efiboot/loader/entries/01-bass-live.conf"
+  grep -qx 'title    Bass 1.5 (safe graphics)' "$ISO/efiboot/loader/entries/02-bass-live-safe.conf"
+  grep -qx '    versionedName:       Bass 1.5' "$CAL/branding/bass/branding.desc"
+  grep -qx '    version:             1.5' "$CAL/branding/bass/branding.desc"
+  grep -q 'Installing Bass 1.5\.' "$CAL/branding/bass/show.qml"
+  grep -q 'Install Bass 1.5 on this PC' "$ISO/airootfs/usr/local/share/applications/bass-install.desktop"
+  ! grep -rnE 'bass-1\.4-x86_64|BASS_1_4|Bass 1\.4([^.0-9]|$)' "$ISO" "$BASS_REPO_DIR/build-iso.sh" \
     "$BASS_REPO_DIR/scripts" "$BASS_REPO_DIR/.github" "$BASS_REPO_DIR/tests/iso" || false
 }
 
@@ -282,12 +282,12 @@ fake_vm() {
 }
 
 @test "boot driver passes on a VM that is Bass (fake QEMU)" {
-  printf 'NAME="Bass"\nID=bass\nPRETTY_NAME="Bass 1.4"\n' >"$BASS_ROOT/osrel"
+  printf 'NAME="Bass"\nID=bass\nPRETTY_NAME="Bass 1.5"\n' >"$BASS_ROOT/osrel"
   export FAKE_OSREL="$BASS_ROOT/osrel"
   fake_vm
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *'PASS os-release has NAME="Bass"'* ]]
-  [[ "$output" == *'PASS bass version prints "Bass 1.4"'* ]]
+  [[ "$output" == *'PASS bass version prints "Bass 1.5"'* ]]
   [[ "$output" == *'PASS installer (Calamares) finds all its libraries'* ]]
   grep -q 'accel=kvm' "$BASS_TEST_LOG"
   grep -q 'if=pflash,format=raw,readonly=on' "$BASS_TEST_LOG"

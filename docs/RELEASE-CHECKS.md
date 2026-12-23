@@ -1,10 +1,10 @@
-# Bass 1.4 release checks (on the real PC)
+# Bass 1.5 release checks (on the real PC)
 
 Do these in order, on your own PC. Tick each box as you go.
 
 **If anything fails:** take a photo of the screen, or copy the command output, and send it to Claude. Don't try to fix it first. Write down which item number it was (for example "D4").
 
-**Don't tag v1.4 until everything in A to E passes** (or each failure has been fixed). Section F is optional and goes last.
+**Don't tag v1.5 until everything in A to E passes** (or each failure has been fixed). Section F is optional and goes last.
 
 Before you start, have these ready:
 
@@ -80,7 +80,7 @@ Log in.
   ```
   cat /etc/os-release | head -5
   ```
-  Pass: `NAME="Bass"`, `ID=bass`, and `PRETTY_NAME="Bass 1.4"`.
+  Pass: `NAME="Bass"`, `ID=bass`, and `PRETTY_NAME="Bass 1.5"`.
 - [ ] **C5. The GPU is set up correctly (NVIDIA early KMS).**
   ```
   cat /sys/module/nvidia_drm/parameters/modeset
@@ -304,11 +304,11 @@ Do this once the backup drive arrives.
 
 Have ready: a friend in a Discord call (for D13j), the small speaker, CS2 or Deadlock installed, and grandMA3 installed (D7f).
 
-- [ ] **D13a. Upgrade from 1.2** (only if you upgraded from 1.2 instead of installing the ISO; steps in `docs/INSTALL.md`, sections 10 and 11).
+- [ ] **D13a. Upgrade from 1.2** (only if you upgraded from 1.2 instead of installing the ISO; steps in `docs/INSTALL.md`, sections 10 to 12).
   ```
   bass version
   ```
-  Pass: it says `Bass 1.4`. After a restart the new boot splash shows (if not: `sudo limine-mkinitcpio`, restart, and record that you needed it). The **Bass Boost** button sits right after the Control Center in the taskbar, and is still there (only once) after you log out and in a second time.
+  Pass: it says `Bass 1.5`. After a restart the new boot splash shows (if not: `sudo limine-mkinitcpio`, restart, and record that you needed it). The **Bass Boost** button sits right after the Control Center in the taskbar, and is still there (only once) after you log out and in a second time.
   If 7.1 was on in 1.2: before you log out, Control Center, **Sound** says "7.1 was updated for Bass 1.3: it switches over next time you log in". After logging out and in, that line is gone and D13g's sink check shows three lines.
 - [ ] **D13b. Boot splash on both screens.** Restart. Pass: the Bass logo and the moving sound-wave bars are in the middle of the MSI (2560x1080) and in the middle of the Philips (1920x1080), not cut off or squashed.
 - [ ] **D13c. Boot report from the initramfs.** Restart. In the Limine menu press `e` on the Bass entry, change `root=` to something wrong (for example add `x` to the end of the UUID), and boot it once (nothing is saved).
@@ -342,7 +342,7 @@ Have ready: a friend in a Discord call (for D13j), the small speaker, CS2 or Dea
     pactl list short sinks
     pactl list sink-inputs | grep -E "Sink:|application.name|bass.game.sound"
     ```
-    Pass: each game shows its `bass.game.sound` line, and its `Sink:` number is the number of `bass_hear_game_comp` (CS2), `bass_hear_game` (the story game) and `bass_hear_game_stereo` (the surround=0 game) in the first list. If a native game's stream has **no** `bass.game.sound` line (the game talks to PipeWire directly through SDL), write down which game and tell Claude. The likely fix is to start that game with `SDL_AUDIODRIVER=pulseaudio` (or `SDL_AUDIO_DRIVER=pulseaudio`).
+    Pass: each game shows its `bass.game.sound` line, and its `Sink:` number is the number of `bass_hear_game_comp` (CS2), `bass_hear_game` (the story game; since 1.5, one that only sends stereo moves to `bass_hear_game_stereo` after a few seconds) and `bass_hear_game_stereo` (the surround=0 game) in the first list. If a native game's stream has **no** `bass.game.sound` line (the game talks to PipeWire directly through SDL), write down which game and tell Claude. The likely fix is to start that game with `SDL_AUDIODRIVER=pulseaudio` (or `SDL_AUDIO_DRIVER=pulseaudio`).
   - **Competitive versus full, by ear:** play CS2 or Deadlock (competitive tuning), then a story game (full sound). Pass: footsteps and callouts are clearly easier to hear in the competitive game; the story game sounds full and not thin. Nothing clips or pumps. Record what you hear.
 - [ ] **D13h. Bass Boost.** Start a game through Bass. Pass: `bass boost status` says on while it runs, off after you quit. Then press **Meta+Shift+B** twice: a popup says Boost on, then off, with the boost sounds; the taskbar **Bass Boost** button does the same.
 - [ ] **D13i. Game-start window.** Quit Steam, then Control Center, Games, *Put every game through Bass* (it lists how many games it added; with Steam open it must refuse). Start a game that has no Bass settings yet.
@@ -374,12 +374,12 @@ Have ready: the Ethernet cable, CS2 (app id 730) and Deadlock (1422450) installe
 
 Commands go in a terminal (Konsole). `sudo` asks for your password. "During a game" means: start the game, wait a minute, then Alt+Tab to the terminal. Send Claude everything marked **Record**.
 
-- [ ] **D14a. Upgrade and version.** Get 1.4 (`docs/INSTALL.md`, section 11), restart, then:
+- [ ] **D14a. Upgrade and version.** Get 1.5 (`docs/INSTALL.md`, section 12), restart, then:
   ```
   bass version
   systemctl --user is-enabled bass-net-measure.timer
   ```
-  Pass: `Bass 1.4` and `enabled`. The Control Center has a **Mouse** page.
+  Pass: `Bass 1.5` and `enabled`. The Control Center has a **Mouse** page.
   If not: the upgrade did not finish. Copy the output of the upgrade command.
 
 - [ ] **D14b. Gaming scheduler.** During CS2:
@@ -589,7 +589,7 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   pactl list short sinks | grep -wE 'bass_hear_game(_comp|_stereo)?'
   ```
   Pass: a number of 3 or more, and exactly three lines. If the second command shows fewer, the 7.1 sink did not load: **Record** the output of `journalctl --user -u pipewire -b | grep -i filter-chain | tail -n 20`.
-  Then play two games for a few minutes each, using headphones in the game's own audio settings and 7.1/surround where the game offers it: the story game (it should output 7.1) and the small single-player Proton game (it may only output stereo). For each, run `bass game reset <app id>` first so the game-start window shows, untick *Remember for this game*, and leave *7.1 surround* on (the window says "Full sound"). During the game run `pw-top`, find the game's line under `bass_hear_game` and read the FORMAT column (press `q` to quit): **8** means the game sends 7.1, **2** means stereo.
+  Then play two games for a few minutes each, using headphones in the game's own audio settings and 7.1/surround where the game offers it: the story game (it should output 7.1) and the small single-player Proton game (it may only output stereo). For each, run `bass game reset <app id>` first so the game-start window shows, untick *Remember for this game*, and leave *7.1 surround* on (the window says "Full sound"). During the game run `pw-top`, find the game's line under `bass_hear_game` (since 1.5 a stereo game moves to `bass_hear_game_stereo` after a few seconds) and read the FORMAT column (press `q` to quit). It shows something like `F32LE 8 48000`: the middle number is the number of channels. **8** means the game sends 7.1, **2** means stereo. For a stereo game the two settings below now sound the same.
   Then start the same game again, untick *Remember for this game* and switch *7.1 surround* off (the window says "Stereo"), and play the same scene.
   **Record**, for each game: the FORMAT number (8 or 2); in Full sound, whether sounds on your left and right come from the sides; which sounds clearer and more detailed, Full sound or Stereo; whether loud scenes (explosions, gunfire) sound squashed or pumping in Full sound; and whether the deep bass is too much, too little or right.
 - [ ] **D14s. Wallpaper Engine scene wallpapers.** Before upgrading, note which Wallpaper Engine wallpaper each monitor shows (a phone photo is enough), including the scene with the butterflies and the character that looked wrong. After the upgrade and restart, log in, then:
@@ -615,6 +615,68 @@ Commands go in a terminal (Konsole). `sudo` asks for your password. "During a ga
   ```
   Pass: both units are "could not be found" or `inactive (dead)`, the network line shows `fq` (no `cake`), `bass speed status` prints the same as before the game, and `Bass Boost: off`. Remove the `NET_SHAPE` line afterwards.
   If something stays on: **Record** which, and the output of `journalctl --user -b -u bass-boost-restore`, then restart the PC (that clears all of it).
+
+### D15. Bass 1.5
+
+This section checks what 1.5 adds. CI has no graphics card, real sound server or head model listening test, so only your PC can.
+
+Have ready: one Proton story game started through Bass with 7.1 on (not a competitive one), a second game that only makes stereo, and your headphones in the GoXLR. Get the app ids with `bass game list`. Replace `<id>` below with the number. Send Claude everything marked **Record**.
+
+- [ ] **D15a. Find best settings finishes.** First run `bass game show <id>` and keep what it prints. Then Control Center, **Games**, pick the game, **Save**, *Find best settings*, and play it (at least 90 seconds each time) until the finished popup comes, about 18 plays. Now and then:
+  ```
+  bass tune status
+  ```
+  Pass: the plays-left number goes down by one after each play, and at the end:
+  ```
+  bass game show <id>
+  cat ~/.config/bass/games/<id>.conf
+  ```
+  The only speed settings that differ from before are the ones the popup lists as **Kept**, and the file has a `TUNED=` line with today's date. Frame generation, DLSS and tearing are as before. **Record** the popup text.
+- [ ] **D15b. Stop in the middle.** On another game (or the same one again), *Find best settings*, play a few times, then *Stop finding best settings* while a setting is being tested. Pass: `bass game show <id>` shows what it showed before you started, except settings that were already kept, and `bass tune status` no longer shows the game as being tested.
+- [ ] **D15c. A crash at the start counts for nothing.** While Find best settings runs, note the plays left, start the game and close it within 30 seconds. Pass: the number has not changed, and the next full play tests the same setting.
+- [ ] **D15d. Stutter report.** Tick *Find stutter causes*, **Save**, play for 10 minutes while something else is busy (a Steam download is good), quit, then:
+  ```
+  bass game report <id>
+  ```
+  Pass: the Games page and the command show `Stutter causes` lines with times that match the play, or say there were no stutters. **Record** the lines.
+- [ ] **D15e. The watcher is light.** With *Find stutter causes* on, Steam open and the game running, wait 10 minutes, then Alt+Tab to a terminal:
+  ```
+  systemctl --user list-units 'bass-game-helper-*-detective.service'
+  systemctl --user show <the name it lists> -p CPUUsageNSec
+  ```
+  Pass: the number is under `3000000000` (3 seconds, which is 0.5% of one processor core). The default is `DETECTIVE_PROC_EVERY=2`. If the number is higher, slow the watcher down with one line, then repeat (try 4 if 3 is still too high):
+  ```
+  mkdir -p ~/.config/bass && echo DETECTIVE_PROC_EVERY=3 >> ~/.config/bass/bass.conf
+  ```
+  **Record** the number.
+- [ ] **D15f. The new head model, once.** After the upgrade, restart and log in (7.1 must have been set up before). Then:
+  ```
+  pacman -Ql bass-hrtf
+  bass audio hear status
+  grep -c 'bq_lowpass name = lfe' ~/.config/pipewire/pipewire.conf.d/60-bass-hear.conf
+  journalctl --user -b -u bass-boost-restore -u pipewire
+  ```
+  Pass: the package lists `/usr/share/bass/hrtf/sadie-ii-ku100-48k.sofa`; status says `Head model: Neumann KU100 (SADIE II)` with no "next time you log in"; the grep prints at least 1; and the log shows PipeWire stopped and started **once** right after that login. Restart the PC once more and run the last command again: this time PipeWire is started and not restarted. You hear sound and Discord finds your mic. Then repeat D13g's "Same loudness" pink noise test: 7.1 and stereo are within about 1 dB. **Record** the status lines, and whether voices and footsteps sound better or worse than before.
+  If `pacman -Ql` fails or there is no `.sofa`, **Record** it: 7.1 then uses the old head model.
+- [ ] **D15g. Deep rumble only.** This plays a rising tone on the deep rumble channel only:
+  ```
+  ffmpeg -y -f lavfi -i "aevalsrc=0.3*sin(2*PI*(30*t+24.25*t*t)):d=20" -af "pan=7.1|LFE=c0" /tmp/bass-lfe.wav
+  pw-play --target bass_hear_game /tmp/bass-lfe.wav
+  ```
+  Pass: it starts as a deep hum, gets quieter quickly as the pitch rises, and is almost gone well before the end. No clear mid-pitched tone comes through.
+- [ ] **D15h. A stereo-only game moves to stereo.** Start the stereo-only game with *7.1 surround* on, wait 5 seconds, then:
+  ```
+  pactl list short sinks
+  pactl list sink-inputs | grep -E "Sink:|application.name|Sample Specification|bass.game.sound"
+  pw-top
+  ```
+  Pass: the game's `Sink:` number is the number of `bass_hear_game_stereo`, and in `pw-top` (press `q` to quit) the middle number of the game's FORMAT column is **2**. Then move the game back to *Bass Game (surround)* in the volume applet. Pass: it stays there. If the game never moves, **Record** the `pactl` output.
+- [ ] **D15i. A 7.1 game stays on 7.1.** Start the story game, set its audio to 7.1 or surround, and run the same commands. Pass: it stays on `bass_hear_game` and the middle number in FORMAT is **8**.
+- [ ] **D15j. Nothing is left behind.** Quit all games, wait 10 seconds, then:
+  ```
+  systemctl --user list-units 'bass-game-helper-*'
+  ```
+  Pass: it lists 0 units. Bass ships no built-in benchmark yet. If one is added later: a game with one runs its benchmark by itself in every measured play.
 
 ## E. Safety checks
 
@@ -717,4 +779,5 @@ This test makes the boot fail on purpose, using a reversible change, then undoes
 - [ ] Results of the "record either way" items are sent to Claude: MA3 install (D7f/D7g) and CurseForge AppImage (D1d).
 - [ ] Results of D13 (Bass 1.3) and the two owner questions in D13l are sent to Claude.
 - [ ] Results of D14 (Bass 1.4), with everything marked **Record**, are sent to Claude.
-- [ ] Then tag the release: `git tag v1.4 && git push --tags`.
+- [ ] Results of D15 (Bass 1.5), with everything marked **Record**, are sent to Claude.
+- [ ] Then tag the release: `git tag v1.5 && git push --tags`.

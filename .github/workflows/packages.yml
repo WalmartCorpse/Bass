@@ -176,7 +176,7 @@ jobs:
             archlinux:latest scripts/ci-iso-job.sh /work/bass-packages /big/out /big/work
           sudo chown -R "$(id -u):$(id -g)" "$BIG" "$GITHUB_WORKSPACE"
           mkdir -p out
-          mv "$BIG/out/bass-1.4-x86_64.iso" "$BIG/out/bass-1.4-x86_64.iso.sha256" out/
+          mv "$BIG/out/bass-1.5-x86_64.iso" "$BIG/out/bass-1.5-x86_64.iso.sha256" out/
           ls -la out
 
       - name: Upload the ISO
@@ -184,8 +184,8 @@ jobs:
         with:
           name: bass-iso
           path: |
-            out/bass-1.4-x86_64.iso
-            out/bass-1.4-x86_64.iso.sha256
+            out/bass-1.5-x86_64.iso
+            out/bass-1.5-x86_64.iso.sha256
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
@@ -203,14 +203,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
 
       - name: Boot test (live ISO, serial console)
-        run: tests/iso/smoke.sh out/bass-1.4-x86_64.iso out/smoke-logs/live
+        run: tests/iso/smoke.sh out/bass-1.5-x86_64.iso out/smoke-logs/live
 
       # Best effort: Calamares has no unattended mode, so this replays its job
       # sequence (tests/iso/install-replay.sh) onto a blank disk and boots it.
       # A failure here is reported but does not fail the run.
       - name: Install test (best effort, Calamares job replay)
         continue-on-error: true
-        run: tests/iso/smoke.sh --install out/bass-1.4-x86_64.iso out/smoke-logs/install
+        run: tests/iso/smoke.sh --install out/bass-1.5-x86_64.iso out/smoke-logs/install
 
       - name: Upload boot test logs
         if: always()
