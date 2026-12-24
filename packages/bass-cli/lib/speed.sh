@@ -69,7 +69,7 @@ _speed_ask() {
 _speed_fan() {
   local out rc=0
   out="$(_speed_ask fan.sh _fan_game_state)" || rc=$?
-  ((rc != 124)) || out=timeout
+  ((rc != 124)) || out="timeout"
   printf '%s\n' "$out"
 }
 
