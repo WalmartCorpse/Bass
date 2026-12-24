@@ -37,8 +37,9 @@ pkg_fn() {
   grep -qF "md5sums=('4850c1eb8e63e2d4f605edcdb4d5c883'" "$P"
   grep -qF "'0ba5044c64ef53cb0189c9546081e228')" "$P"
   ! grep -q 'SKIP' "$P" || false
-  # Follow-up: once the first CI build has logged the sha256 of both sources,
-  # pin sha256sums in the PKGBUILD and assert two 64-hex values here.
+  # sha256sums pinned from the first CI build's log, beside the md5sums.
+  grep -qF "sha256sums=('366321fa78f211bacc0ec6bea96701625b196a5db54ec16748b0eab0b9705f75'" "$P"
+  grep -qF "'49bbe9114e49214df2ccc324cb3ac8d1d1aa1c3a0947f94c286765e86647b32e')" "$P"
   ! grep -Ei '^install=|systemd|autostart|\.service|\.timer|\.socket' "$P" || false
 }
 
