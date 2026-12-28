@@ -1,12 +1,12 @@
 # Maintainer: Bass <https://github.com/WalmartCorpse/bass>
 pkgname=bass-cli
 pkgver=1.5
-pkgrel=1
+pkgrel=2
 pkgdesc='Bass command-line tool, root helper and polkit policy'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
 license=('GPL-3.0-or-later')
-depends=('bash' 'polkit' 'jq' 'pacman-contrib' 'python' 'dmidecode' 'bubblewrap' 'sbctl' 'terminus-font' 'qrencode' 'kbd' 'gzip' 'coreutils' 'util-linux' 'btrfs-progs' 'arch-install-scripts' 'ethtool' 'restic' 'libsecret' 'libnotify' 'python-gobject' 'kde-cli-tools' 'systemd' 'procps-ng' 'libpulse')
+depends=('bash' 'polkit' 'jq' 'pacman-contrib' 'python' 'dmidecode' 'bubblewrap' 'sbctl' 'terminus-font' 'qrencode' 'kbd' 'gzip' 'coreutils' 'util-linux' 'btrfs-progs' 'arch-install-scripts' 'ethtool' 'restic' 'libsecret' 'libnotify' 'python-gobject' 'kde-cli-tools' 'systemd' 'procps-ng' 'libpulse' 'at-spi2-core')
 install=bass-cli.install
 source=()
 
@@ -18,6 +18,9 @@ package() {
   install -Dm755 "$src/libexec/bass-obs-ws" "$pkgdir/usr/lib/bass/bass-obs-ws"
   install -Dm755 "$src/libexec/bass-display" "$pkgdir/usr/lib/bass/bass-display"
   install -Dm755 "$src/libexec/bass-voice-recognise" "$pkgdir/usr/lib/bass/bass-voice-recognise"
+  install -Dm755 "$src/libexec/bass-voice-open" "$pkgdir/usr/lib/bass/bass-voice-open"
+  install -Dm755 "$src/libexec/bass-voice-vacuum" "$pkgdir/usr/lib/bass/bass-voice-vacuum"
+  install -Dm644 "$src/libexec/bass_voice_targets.py" "$pkgdir/usr/lib/bass/bass_voice_targets.py"
   local f
   for f in "$src"/lib/*.sh; do
     install -Dm644 "$f" "$pkgdir/usr/lib/bass/$(basename "$f")"

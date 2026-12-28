@@ -853,6 +853,14 @@ J
   grep -qF '/usr/share/bass/voice/model' "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-voice-recognise"
 }
 
+@test "the package installs everything bass voice runs" {
+  local f
+  for f in bass-voice-recognise bass-voice-open bass-voice-vacuum bass_voice_targets.py; do
+    [ -f "$BASS_REPO_DIR/packages/bass-cli/libexec/$f" ]
+    grep -qF "/usr/lib/bass/$f" "$BASS_REPO_DIR/packages/bass-cli/PKGBUILD"
+  done
+}
+
 @test "bass-meta pulls in python-vosk (Arch extra) and bass-voice-model" {
   local meta="$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
   grep -q "'python-vosk'" "$meta"
@@ -867,11 +875,162 @@ J
 @test "zsh completion knows bass voice" {
   local c="$BASS_REPO_DIR/packages/bass-cli/completion/_bass"
   grep -qE '^modules=\(.*\bvoice\b' "$c"
-  grep -qF 'voice "listen shutdown status on off"' "$c"
+  grep -qF 'voice "listen open games vacuum shutdown status on off"' "$c"
 }
 
 @test "voice.sh and the recogniser pass their linters" {
   command -v shellcheck >/dev/null || skip "shellcheck not installed"
   shellcheck -x "$BASS_REPO_DIR/packages/bass-cli/lib/voice.sh" "$BASS_REPO_DIR/packages/bass-cli/lib/ma3.sh"
   python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$BASS_REPO_DIR/packages/bass-cli/libexec/bass-voice-recognise"
+}
+
+# ---- "Bass, open ..." (names, the "Which one?" list, the vacuum) -------------------
+
+# open_setup: two packs and Deadlock; an opener, a list window and a vacuum
+# helper that only log. $FX/heard.N is what the Nth listen hears.
+open_setup() {
+  export BASS_LIBEXEC="$BASS_REPO_DIR/packages/bass-cli/libexec"
+  local d="$BASS_ROOT/home/tester" i
+  mkdir -p "$d/.local/share/Steam/steamapps"
+  printf '"AppState"\n{\n "appid" "1422450"\n "name" "Deadlock"\n}\n' >"$d/.local/share/Steam/steamapps/appmanifest_1422450.acf"
+  for i in "gw:The Great Work" "sky:SkyFactory 4"; do
+    mkdir -p "$d/Documents/curseforge/minecraft/Instances/${i%%:*}"
+    printf '{"name": "%s"}' "${i#*:}" >"$d/Documents/curseforge/minecraft/Instances/${i%%:*}/minecraftinstance.json"
+  done
+  cat >"$FB/recognise" <<'X'
+#!/usr/bin/env bash
+printf '%s\n' "recognise $*" >>"$BASS_TEST_LOG"
+n=$(($(cat "$BASS_STUB_FIXTURES/n" 2>/dev/null || echo 0) + 1)); echo $n >"$BASS_STUB_FIXTURES/n"
+[ -f "$BASS_STUB_FIXTURES/heard.$n" ] || exec sleep 30
+cat "$BASS_STUB_FIXTURES/heard.$n"
+X
+  cat >"$FB/opener" <<'X'
+#!/usr/bin/env bash
+printf '%s\n' "opener $*" >>"$BASS_TEST_LOG"
+echo "a word from the opener"
+X
+  cat >"$FB/picker" <<'X'
+#!/usr/bin/env bash
+printf '%s\n' "picker rows $(cut -f1 "$2" | tr '\n' ' ')" >>"$BASS_TEST_LOG"
+trap 'printf "%s\n" "picker closed" >>"$BASS_TEST_LOG"; exit 143' TERM
+if [ -f "$BASS_STUB_FIXTURES/click" ]; then sleep 0.5; cat "$BASS_STUB_FIXTURES/click" >"$4"; exit 0; fi
+[ -f "$BASS_STUB_FIXTURES/escape" ] && { sleep 0.5; exit 1; }
+for _ in $(seq 100); do sleep 0.1; done
+X
+  cat >"$FB/vacuum" <<'X'
+#!/usr/bin/env bash
+printf '%s\n' "vacuum $1" >>"$BASS_TEST_LOG"
+trap 'printf "%s\n" "vacuum goes on" >>"$BASS_TEST_LOG"; exit 0' TERM
+sleep 0.3; printf '%s\n' "vacuum quiet" >>"$BASS_TEST_LOG"; echo paused
+while kill -0 "$2" 2>/dev/null; do sleep 0.05; done
+X
+  chmod +x "$FB/recognise" "$FB/opener" "$FB/picker" "$FB/vacuum"
+  export BASS_VOICE_OPEN="$FB/opener" BASS_VOICE_PICK="$FB/picker" BASS_VOICE_VACUUM="$FB/vacuum"
+}
+
+line_of() { grep -nF -- "$1" "$BASS_TEST_LOG" | head -n1 | cut -d: -f1; }
+
+@test "open: one match opens straight away, with what the opener says on screen" {
+  open_setup
+  printf 'open\t-\tsteam:1422450\n' >"$FX/heard.1"
+  run "$BASS" voice listen
+  [ "$status" -eq 0 ]
+  assert_called "opener steam:1422450 -"
+  assert_called "$OSD bass-voice Opening Deadlock"
+  assert_called "$OSD bass-voice a word from the opener"
+  not_called "picker"
+}
+
+@test "open: the option (vanilla) reaches the opener" {
+  open_setup
+  printf 'open\tvanilla\tsteam:1422450\n' >"$FX/heard.1"
+  run "$BASS" voice listen
+  assert_called "opener steam:1422450 vanilla"
+}
+
+@test "open: several matches show the list, and a said name opens and closes it" {
+  open_setup
+  printf 'open\t-\tcf:gw\tcf:sky\n' >"$FX/heard.1"
+  echo none >"$FX/heard.2"
+  printf 'open\t-\tcf:sky\n' >"$FX/heard.3"
+  run "$BASS" voice listen
+  [ "$status" -eq 0 ]
+  assert_called "picker rows cf:gw cf:sky "
+  assert_called "recognise --pick cf:gw cf:sky"
+  assert_called "opener cf:sky -"
+  wait_called "picker closed"
+}
+
+@test "open: a click on the list opens without waiting for a voice" {
+  open_setup
+  printf 'open\t-\tcf:gw\tcf:sky\n' >"$FX/heard.1"
+  echo cf:gw >"$FX/click"
+  run timeout 10 "$BASS" voice listen
+  [ "$status" -eq 0 ]
+  assert_called "opener cf:gw -"
+}
+
+@test "open: Esc on the list, or saying cancel, opens nothing" {
+  open_setup
+  printf 'open\t-\tcf:gw\tcf:sky\n' >"$FX/heard.1"
+  touch "$FX/escape"
+  run timeout 10 "$BASS" voice listen
+  [ "$status" -eq 0 ]
+  not_called "opener"
+  rm "$FX/escape" "$FX/n"
+  echo cancel >"$FX/heard.2"
+  run timeout 10 "$BASS" voice listen
+  [ "$status" -eq 0 ]
+  not_called "opener"
+  [ ! -e "$RT/voice.cancel" ]
+}
+
+@test "vacuum: quiet before Bass listens, and goes on before the game opens" {
+  open_setup
+  mkdir -p "$BASS_ROOT/home/tester/.local/share/bass"
+  echo '{}' >"$BASS_ROOT/home/tester/.local/share/bass/vacuum.json"
+  printf 'open\t-\tcf:gw\tcf:sky\n' >"$FX/heard.1"
+  printf 'open\t-\tcf:sky\n' >"$FX/heard.2"
+  run "$BASS" voice listen
+  [ "$status" -eq 0 ]
+  wait_called "vacuum goes on"
+  [ "$(line_of 'vacuum quiet')" -lt "$(line_of 'recognise ')" ]
+  [ "$(line_of 'recognise --pick')" -lt "$(line_of 'vacuum goes on')" ]
+  [ "$(grep -c '^vacuum goes on' "$BASS_TEST_LOG")" -eq 1 ]
+}
+
+@test "vacuum: goes on even if listening is killed outright" {
+  open_setup
+  mkdir -p "$BASS_ROOT/home/tester/.local/share/bass"
+  echo '{}' >"$BASS_ROOT/home/tester/.local/share/bass/vacuum.json"
+  "$BASS" voice listen &
+  BG=$!
+  wait_called "vacuum quiet"
+  local vac
+  vac="$(pgrep -f "$FB/vacuum hold" | head -n1)"
+  kill -KILL "$BG"
+  for _ in $(seq 40); do kill -0 "$vac" 2>/dev/null || break; sleep 0.1; done
+  ! kill -0 "$vac" 2>/dev/null
+}
+
+@test "vacuum: not set up costs nothing" {
+  open_setup
+  echo none >"$FX/heard.1"
+  run "$BASS" voice listen
+  not_called "vacuum"
+  not_called "One second"
+}
+
+@test "bass voice open <name> and games work by typing" {
+  open_setup
+  run "$BASS" voice open deadlock vanilla
+  [ "$status" -eq 0 ]
+  assert_called "opener steam:1422450 vanilla"
+  run "$BASS" voice open minecraft
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Which one?"*"The Great Work"*"SkyFactory 4"* ]]
+  run "$BASS" voice open "no such thing"
+  [ "$status" -eq 1 ]
+  run "$BASS" voice games
+  [[ "$output" == *"Deadlock"*"Steam"* ]]
 }

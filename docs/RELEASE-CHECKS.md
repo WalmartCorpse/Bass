@@ -679,6 +679,14 @@ Have ready: one Proton story game started through Bass with 7.1 on (not a compet
   ```
   Pass: it lists 0 units. Bass ships no built-in benchmark yet. If one is added later: a game with one runs its benchmark by itself in every measured play.
 
+### D16. "Bass, open ..." (voice commands)
+
+- [ ] **D16a. Deadlock, everything closed.** Quit Steam and Grimoire. Tap Meta+Z, say "Bass, open Deadlock". Pass: Grimoire opens, the game starts with mods, and no "Processing Vulkan shaders" window stays up. **Record** what `bass voice open deadlock` prints if it does stay up.
+- [ ] **D16b. Grimoire already open.** Open Grimoire by hand, then say it again. Pass: the game starts with mods.
+- [ ] **D16c. Which one.** Say "Bass, open Minecraft". Pass: the list shows your packs above everything, and saying a name or number picks it.
+- [ ] **D16d. CurseForge.** Pick a pack you have played. Pass: the Minecraft launcher opens with that pack selected. **Record** `ls ~/Documents/curseforge/minecraft/Install` if CurseForge opens instead.
+- [ ] **D16e. Vacuum** (after `bass voice vacuum setup`). Start it cleaning, tap Meta+Z. Pass: it stops within about 2 seconds and goes on when Bass is done. **Record** how long it takes.
+
 ## E. Safety checks
 
 These test the undo button and the crash report. Do them after D passes, so you have a good system to fall back to.

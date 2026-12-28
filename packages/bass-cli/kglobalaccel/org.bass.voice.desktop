@@ -2,7 +2,7 @@
 Type=Application
 Name=Talk to Bass
 GenericName=Voice control
-Comment=Tap, then say "Bass, goodnight" or "Bass, kill frequency"
+Comment=Tap, then say "Bass, open Deadlock", "Bass, goodnight" or "Bass, kill frequency"
 Exec=bass voice listen
 Icon=bass-voice
 Terminal=false

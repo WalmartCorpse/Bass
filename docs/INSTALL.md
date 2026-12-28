@@ -157,10 +157,16 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 2. Say one of these (within 5 seconds):
    - **"Bass, goodnight"**: the PC goes to sleep.
    - **"Bass, kill frequency"**: the PC shuts down after a **10 second countdown**. Any key, a click, the *Cancel* button, or tapping Meta+Z and saying **"Bass, cancel"** stops it. Steam is closed properly first.
+   - **"Bass, open Deadlock"**: opens Grimoire, presses **Launch Modded** and skips Steam's shader step. Add **"vanilla"** for no mods, or **"with shaders"** to let Steam finish them.
+   - **"Bass, open ..."** and any Steam game, CurseForge or Prism modpack, Discord, Spotify, Zen, Steam or Grimoire. "Play", "launch" and "start" work too.
+   - **"Bass, open Minecraft"**: with several packs a **Which one?** list comes up and Bass keeps listening. Say a name, part of one or its number, or click it. If you say the pack straight away ("Bass, open The Great Work"), there is no list.
 3. A low ding means Bass understood. "Didn't catch that" means it didn't: just tap again.
 
 - **Discord can't hear you while Bass listens** (only for those few seconds).
 - **grandMA3:** "Bass, kill frequency" refuses while grandMA3 is open and tells you to save your show and close it first. (A terminal where you set `WINEPREFIX` to the MA3 folder counts as MA3 open too.)
+- **What Bass knows:** it looks at what is installed each time you tap, so new packs work at once. `bass voice games` lists it, and `bass voice open <name>` does the same by typing.
+- **CurseForge packs:** the Minecraft launcher opens on that pack, and you press **Play** there. A pack you have never started has to be started from CurseForge once.
+- **Robot vacuum (Tapo):** run `bass voice vacuum setup` once. If it is cleaning when you tap, it pauses until Bass is done listening. The RV20 Max Plus works on firmware 1.0.7 but not on 1.3.0. `bass voice vacuum forget` removes it.
 - Everything runs on your PC, nothing goes online, and Bass only listens after you tap the key.
 - **Turn it off:** Control Center, **Extras**, untick *Voice control* (or `bass voice off`; `bass voice on` brings it back).
 

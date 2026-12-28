@@ -46,7 +46,8 @@ class ExtrasPage(Page):
         vbox = QGroupBox("Talk to Bass")
         vlay = QVBoxLayout(vbox)
         self.voice = QCheckBox("Voice control")
-        how = QLabel('Tap the key, then say "Bass, goodnight" to sleep, or "Bass, kill frequency" to shut down '
+        how = QLabel('Tap the key, then say "Bass, open" and a game, modpack or app. If more than one fits, Bass shows a '
+                     'list: say which. "Bass, open Deadlock" launches it modded from Grimoire. "Bass, goodnight" to sleep, or "Bass, kill frequency" to shut down '
                      '(10 s countdown: any key or click stops it). Discord can\'t hear you while Bass listens.')
         self.voice_keys = QLabel("")
         self.voice_note = QLabel("Voice control needs two packages that come with Bass 1.3: update in Control Center "

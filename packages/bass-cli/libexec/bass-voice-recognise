@@ -6,7 +6,9 @@ stdin   raw audio from parec: 16 kHz, mono, signed 16-bit little endian.
         then file descriptor 0 itself is closed (sys.stdin.close() would not:
         it does not own the descriptor), so parec's next write fails with
         EPIPE, parec exits and the mic is let go before recognition runs.
-stdout  one word: goodnight | shutdown | cancel | none
+stdout  one line: goodnight | shutdown | cancel | none, or
+        open<TAB><option or -><TAB><id> [<TAB><id> ...]   "Bass, open <name>":
+        the things it fits (bass_voice_targets); more than one = ask which.
 exit    0 a word was printed; 3 Vosk (python-vosk) or the model
         (bass-voice-model) is missing, checked before listening; 1 any other
         failure (nothing printed); 2 bad arguments.
@@ -14,10 +16,13 @@ exit    0 a word was printed; 3 Vosk (python-vosk) or the model
 Offline only: the model is the installed one ($BASS_VOICE_MODEL, default
 /usr/share/bass/voice/model), opened by path; Vosk is never asked for a model
 by name or language (that would download one). The recogniser only knows the
-Bass grammar, and only a transcript that is exactly one command phrase is a
-command: anything else, "[unk]" included, is none.
+Bass grammar: the fixed commands plus "bass open <name>" for what is installed
+right now. Sleep, shutdown and cancel need a transcript that is exactly the
+command phrase; anything else, "[unk]" included, is none.
 
---map TEXT  print the command for a transcript (no audio, no Vosk).
+--map TEXT      print the command for a transcript (no audio, no Vosk).
+--pick ID...    the "Which one?" list is on screen: hear a name (or part of
+                one) or its number, no "Bass" needed. Prints open/cancel/none.
 """
 
 from __future__ import annotations
@@ -30,6 +35,9 @@ import sys
 import threading
 from array import array
 from typing import BinaryIO, TextIO
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import bass_voice_targets as targets_mod  # noqa: E402
 
 # The brief's grammar plus "bass good night": the small English model may only
 # know "good night" as two words (coordinator ruling); both mean goodnight.
@@ -106,14 +114,17 @@ def ready() -> str | None:
 
 
 class ModelLoader(threading.Thread):
-    """Loads Vosk and the model while the owner talks (the only Vosk import)."""
+    """Loads Vosk and the model, and looks up what is installed, while the
+    owner talks (the only Vosk import)."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, pick: list[str] | None = None):
         super().__init__(daemon=True)
         self.path = path
-        self.vosk = self.model = self.error = None
+        self.pick = pick
+        self.vosk = self.model = self.error = self.commands = None
 
     def run(self):
+        self.commands = Commands(self.pick)
         try:
             import vosk
             vosk.SetLogLevel(-1)
@@ -121,6 +132,48 @@ class ModelLoader(threading.Thread):
             self.vosk = vosk
         except BaseException as e:  # reported by recognise()
             self.error = e
+
+
+def open_line(found: tuple[list[str], str] | None) -> str:
+    if not found or not found[0]:
+        return "none"
+    return "\t".join(["open", found[1] or "-", *found[0]])
+
+
+class Commands:
+    """What can be said on this tap: the fixed commands plus what is installed
+    (or, with pick, what is on the "Which one?" list)."""
+
+    def __init__(self, pick: list[str] | None = None):
+        ts = targets_mod.targets()
+        self.pick = pick is not None
+        if pick is not None:
+            by_id = {t.id: t for t in ts}
+            ts = [by_id[i] for i in pick if i in by_id]
+        self.targets = ts
+        self.table: dict[str, list[str]] = {}
+
+    def build(self, known) -> list[str]:
+        """Fill the table with what the model can hear; the Vosk grammar."""
+        if self.pick:
+            self.table = targets_mod.pick_grammar(self.targets, known)
+            return [*self.table, "cancel", "bass cancel", "never mind", "[unk]"]
+        self.table = targets_mod.grammar(self.targets, known)
+        out = list(GRAMMAR)
+        for p, ids in self.table.items():
+            out += [f"bass {v} {p}" for v in targets_mod.VERBS]
+            if ids == [targets_mod.DEADLOCK]:
+                out += [f"bass open {p} {o}" for o in targets_mod.OPTIONS]
+        return out
+
+    def line_for(self, transcript: str) -> str:
+        text = " ".join(transcript.lower().split())
+        if self.pick:
+            if text in ("cancel", "bass cancel", "never mind"):
+                return "cancel"
+            return open_line((targets_mod.match(text, self.table), ""))
+        fixed = command_for(text)
+        return fixed if fixed != "none" else open_line(targets_mod.heard_open(text, self.table))
 
 
 def warn_unhearable(find) -> None:
@@ -138,14 +191,18 @@ def warn_unhearable(find) -> None:
 
 
 def recognise(audio: bytes, loader: ModelLoader) -> str:
-    """The Vosk transcript of audio, limited to GRAMMAR."""
+    """The Vosk transcript of audio, limited to the grammar (GRAMMAR alone
+    if the loader has no commands)."""
     loader.join()
     if loader.error is not None or loader.model is None:
         raise RuntimeError(f"could not load the voice model: {loader.error}")
     find = getattr(loader.model, "vosk_model_find_word", None) or getattr(loader.model, "find_word", None)
     if find is not None:
         warn_unhearable(find)
-    rec = loader.vosk.KaldiRecognizer(loader.model, RATE, json.dumps(GRAMMAR))
+    grammar, commands = GRAMMAR, getattr(loader, "commands", None)
+    if commands is not None:
+        grammar = commands.build((lambda w: find(w) >= 0) if find is not None else (lambda w: True))
+    rec = loader.vosk.KaldiRecognizer(loader.model, RATE, json.dumps(grammar))
     rec.AcceptWaveform(audio)
     return json.loads(rec.FinalResult()).get("text", "")
 
@@ -156,8 +213,9 @@ def main(argv: list[str] | None = None, stdin: BinaryIO | None = None, stdout: T
     if len(argv) == 2 and argv[0] == "--map":
         stdout.write(command_for(argv[1]) + "\n")
         return 0
-    if argv:
-        print("usage: bass-voice-recognise [--map TEXT]  (run by bass voice listen)", file=sys.stderr)
+    pick = argv[1:] if argv[:1] == ["--pick"] and len(argv) > 1 else None
+    if argv and pick is None:
+        print("usage: bass-voice-recognise [--map TEXT | --pick ID...]  (run by bass voice listen)", file=sys.stderr)
         return 2
     missing = ready()
     if missing:
@@ -165,7 +223,7 @@ def main(argv: list[str] | None = None, stdin: BinaryIO | None = None, stdout: T
         return 3
     # Our own reader of fd 0 that owns it (closefd), so closing it closes fd 0.
     stream = stdin if stdin is not None else open(0, "rb", closefd=True)  # noqa: SIM115
-    loader = ModelLoader(model_path())
+    loader = ModelLoader(model_path(), pick)
     loader.start()
     try:
         audio, _why = capture(stream)
@@ -175,7 +233,7 @@ def main(argv: list[str] | None = None, stdin: BinaryIO | None = None, stdout: T
     except Exception as e:
         print(f"bass-voice-recognise: {e}", file=sys.stderr)
         return 1
-    stdout.write(command_for(text) + "\n")
+    stdout.write((loader.commands or Commands(pick)).line_for(text) + "\n")
     stdout.flush()
     return 0
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# bass voice listen | shutdown | status [--json] | on | off - Talk to Bass.
+# bass voice listen | open <name> | games | vacuum [setup|forget] | shutdown |
+# status [--json] | on | off - Talk to Bass.
 # shellcheck shell=bash
 #
 # Tap to talk: the global shortcut (Meta+Z, /usr/share/kglobalaccel/
@@ -25,7 +26,18 @@
 #        goodnight  "Bass, goodnight"       systemctl suspend
 #        shutdown   "Bass, kill frequency"  bass voice shutdown (below)
 #        cancel     "Bass, cancel"          stops a shutdown countdown
+#        open       "Bass, open <name>"     (also play, launch, start) opens it
+#                   with bass-voice-open. Names come from what is installed now
+#                   (bass_voice_targets.py). If it fits several things ("Bass,
+#                   open Minecraft"), the "Which one?" list comes up
+#                   (bass_cc.voicepick) and Bass keeps listening for a name or
+#                   a number until one is left.
 #      on nothing: OSD "Didn't catch that", no ding. Bass never talks back.
+#
+# The robot vacuum (once set up with `bass voice vacuum setup`): if it is
+# cleaning, bass-voice-vacuum pauses it at the tap and lets it go on when
+# listening is over, the "Which one?" list included. Bass waits for it 2 s at
+# most, then listens anyway.
 #
 # bass voice shutdown: refuses while grandMA3 runs (OSD + notification "Save
 # your show and close grandMA3 first"). Else the countdown window
@@ -51,7 +63,8 @@
 #
 # Test hooks: BASS_VOICE_RECOGNISE (the recogniser), BASS_VOICE_COUNTDOWN (the
 # countdown command), BASS_VOICE_TIMEOUT (whole listen, s), BASS_VOICE_STEAM_WAIT
-# (s), BASS_VOICE_DING_WAIT (s before suspending, so the ding is heard).
+# (s), BASS_VOICE_PICK (the list window), BASS_VOICE_OPEN (the opener),
+# BASS_VOICE_VACUUM (the vacuum helper), BASS_VOICE_DING_WAIT (s before suspending, so the ding is heard).
 
 # shellcheck source=packages/bass-cli/lib/sound.sh
 . "${BASS_LIB:-/usr/lib/bass}/sound.sh" 2>/dev/null || bass_sound_play() { :; }
@@ -174,16 +187,45 @@ _voice_source() {
 _VOICE_PAREC=""
 _VOICE_RECOG=""
 _VOICE_TMP=""
+_VOICE_VACUUM=""
+_VOICE_WINDOW=""
+_VOICE_LOCK=""
+_VOICE_HEARD=""
 
-# _voice_stop: end the recording and recognition, unmute Vesktop. Idempotent;
-# runs on every way out of listen.
+_voice_lib() { printf '%s\n' "${BASS_LIBEXEC:-/usr/lib/bass}/$1"; }
+
+# ---- the vacuum ------------------------------------------------------------------
+
+_voice_vacuum_set_up() { [[ -f "$(bass_path "${XDG_DATA_HOME:-$HOME/.local/share}/bass/vacuum.json")" ]]; }
+
+# _voice_vacuum_hold: pause the vacuum if it is cleaning. Returns as soon as it
+# is quiet (or was not cleaning), after 2 s at the latest. The helper lets it
+# go on when _voice_stop ends it, or when this process is gone.
+_voice_vacuum_hold() {
+  local t0
+  _voice_vacuum_set_up || return 0
+  _voice_osd "One second…"
+  "${BASS_VOICE_VACUUM:-$(_voice_lib bass-voice-vacuum)}" hold "$$" >"$_VOICE_TMP/vacuum" 2>/dev/null \
+    </dev/null {_VOICE_LOCK}>&- &
+  _VOICE_VACUUM=$!
+  t0="$(_voice_now_ms)"
+  while [[ ! -s "$_VOICE_TMP/vacuum" ]] && kill -0 "$_VOICE_VACUUM" 2>/dev/null; do
+    (($(_voice_now_ms) - t0 > 2000)) && break
+    sleep 0.05
+  done
+}
+
+# _voice_stop: end the recording and recognition, unmute Vesktop, let the
+# vacuum go on, close the list. Idempotent; runs on every way out of listen.
 _voice_stop() {
   local p
-  for p in "$_VOICE_PAREC" "$_VOICE_RECOG"; do
+  for p in "$_VOICE_PAREC" "$_VOICE_RECOG" "$_VOICE_VACUUM" "$_VOICE_WINDOW"; do
     [[ -n "$p" ]] && kill "$p" 2>/dev/null
   done
   _VOICE_PAREC=""
   _VOICE_RECOG=""
+  _VOICE_VACUUM=""
+  _VOICE_WINDOW=""
   _voice_unmute
   [[ -n "$_VOICE_TMP" ]] && rm -rf "$_VOICE_TMP"
   _VOICE_TMP=""
@@ -192,38 +234,19 @@ _voice_stop() {
 # milliseconds (EPOCHREALTIME's decimal mark follows the locale)
 _voice_now_ms() { local t="${EPOCHREALTIME//[.,]/}"; printf '%s\n' "$((10#${t:0:-3}))"; }
 
-_voice_listen() {
-  local rt lockfd="" src rc=0 cmd="" t0 limit
-  _voice_enabled || return 0
-  rt="$(_voice_rt)"
-  mkdir -p "$rt" || return 1
-  exec {lockfd}>"$rt/voice.lock" || return 1
-  flock -n "$lockfd" || return 0
-
-  trap '_voice_stop' EXIT
-  trap '_voice_stop; exit 130' INT
-  trap '_voice_stop; exit 143' TERM
-  trap '_voice_stop; exit 129' HUP
-  _voice_unmute leftover # left muted by a listen that was killed outright
-  rm -rf "$rt"/listen.* # its recording dir too (the lock says no tap is running)
-
-  _voice_osd "Listening…"
-  if ! _voice_mute_vesktop; then
-    _voice_stop
-    _voice_osd "Couldn't mute Discord, not listening"
-    echo "bass voice: could not mute Vesktop's microphone; not listening" >&2
-    return 1
-  fi
-
+# _voice_hear [recogniser args]: record and recognise once; the answer in
+# _VOICE_HEARD. Returns the recogniser's exit code, 124 if it got stuck, 125 if
+# the list window closed meanwhile (picked by hand, or cancelled).
+_voice_hear() {
+  local src t0 limit rc=0
+  _VOICE_HEARD=""
   src="$(_voice_source)"
-  if ! _VOICE_TMP="$(mktemp -d "$rt/listen.XXXXXX")" || ! mkfifo "$_VOICE_TMP/pcm"; then
-    _voice_stop
-    return 1
-  fi
+  rm -f "$_VOICE_TMP/pcm" "$_VOICE_TMP/out"
+  mkfifo "$_VOICE_TMP/pcm" || return 1
   parec --device="$src" --rate=16000 --channels=1 --format=s16le --raw --latency-msec=100 \
-    --client-name=Bass --stream-name="Bass voice" >"$_VOICE_TMP/pcm" 2>/dev/null {lockfd}>&- &
+    --client-name=Bass --stream-name="Bass voice" >"$_VOICE_TMP/pcm" 2>/dev/null {_VOICE_LOCK}>&- &
   _VOICE_PAREC=$!
-  "${BASS_VOICE_RECOGNISE:-/usr/lib/bass/bass-voice-recognise}" <"$_VOICE_TMP/pcm" >"$_VOICE_TMP/out" {lockfd}>&- &
+  "${BASS_VOICE_RECOGNISE:-/usr/lib/bass/bass-voice-recognise}" "$@" <"$_VOICE_TMP/pcm" >"$_VOICE_TMP/out" {_VOICE_LOCK}>&- &
   _VOICE_RECOG=$!
 
   # Wait for the recogniser (it stops listening at 5 s of audio); keep Discord
@@ -235,17 +258,166 @@ _voice_listen() {
       rc=124
       break
     fi
+    if [[ -n "$_VOICE_WINDOW" ]] && ! kill -0 "$_VOICE_WINDOW" 2>/dev/null; then
+      rc=125
+      break
+    fi
     sleep 0.2
     _voice_mute_vesktop || true
   done
   if ((rc == 0)); then
     wait "$_VOICE_RECOG" || rc=$?
-    cmd="$(head -n1 "$_VOICE_TMP/out" 2>/dev/null)"
+    _VOICE_HEARD="$(head -n1 "$_VOICE_TMP/out" 2>/dev/null)"
+  fi
+  kill "$_VOICE_PAREC" "$_VOICE_RECOG" 2>/dev/null
+  _VOICE_PAREC=""
+  _VOICE_RECOG=""
+  return "$rc"
+}
+
+_voice_rows() { python3 -I "$(_voice_lib bass_voice_targets.py)" --names "$@"; }
+
+# _voice_pick <id>...: the "Which one?" list, by voice, click or key. Prints
+# nothing; the picked id in _VOICE_HEARD, exit 1 if none was picked.
+_voice_pick() {
+  local list="$_VOICE_TMP/list" out="$_VOICE_TMP/picked" rc wrc
+  local -a ids=("$@") window heard
+  _voice_rows "${ids[@]}" >"$list" || return 1
+  if [[ -n "${BASS_VOICE_PICK:-}" ]]; then
+    window=("$BASS_VOICE_PICK")
+  else
+    window=(python3 -I -m bass_cc.voicepick)
+  fi
+  env -u LD_PRELOAD -u LD_LIBRARY_PATH "${window[@]}" --list "$list" --out "$out" --seconds 60 \
+    </dev/null >/dev/null 2>&1 {_VOICE_LOCK}>&- &
+  _VOICE_WINDOW=$!
+  for _ in 1 2 3 4 5 6; do
+    _voice_hear --pick "${ids[@]}"
+    rc=$?
+    ((rc == 0)) || break # 125: the window is done; else: no voice, the window still works
+    IFS=$'\t' read -r -a heard <<<"$_VOICE_HEARD"
+    case "${heard[0]:-}" in
+      cancel)
+        _VOICE_HEARD=""
+        return 1
+        ;;
+      open)
+        ids=("${heard[@]:2}")
+        if ((${#ids[@]} == 1)); then
+          _VOICE_HEARD="${ids[0]}"
+          return 0
+        fi
+        _voice_rows "${ids[@]}" >"$list.new" && mv -f "$list.new" "$list"
+        ;;
+    esac
+  done
+  # Quiet for a while (or no voice): the vacuum and Discord need not wait for a click.
+  if [[ -n "$_VOICE_VACUUM" ]]; then
+    kill "$_VOICE_VACUUM" 2>/dev/null
+    _VOICE_VACUUM=""
+  fi
+  _voice_unmute
+  wait "$_VOICE_WINDOW"
+  wrc=$?
+  _VOICE_WINDOW=""
+  _VOICE_HEARD="$(head -n1 "$out" 2>/dev/null)"
+  if ((wrc == 2)); then
+    _voice_osd "Which one? Say its full name"
+  fi
+  [[ $wrc == 0 && -n "$_VOICE_HEARD" ]]
+}
+
+# _voice_open <id> [option]: open it; what the opener says goes on screen.
+_voice_open() {
+  local id="$1" option="${2:--}" name line rc lockfd="" rt
+  rt="$(_voice_rt)"
+  mkdir -p "$rt" || return 1
+  exec {lockfd}>"$rt/voice-open.${id//[^A-Za-z0-9]/_}.lock" || return 1
+  flock -n "$lockfd" || return 0 # it is being opened already
+  name="$(_voice_rows "$id" | cut -f2)"
+  echo "Opening ${name:-$id}"
+  _voice_osd "Opening ${name:-$id}"
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    echo "$line"
+    _voice_osd "$line"
+  done < <(
+    "${BASS_VOICE_OPEN:-$(_voice_lib bass-voice-open)}" "$id" "$option" </dev/null {lockfd}>&-
+    echo $? >"$rt/voice-open.rc.$$"
+  )
+  wait "$!" 2>/dev/null
+  rc="$(cat "$rt/voice-open.rc.$$" 2>/dev/null)"
+  rm -f "$rt/voice-open.rc.$$"
+  exec {lockfd}>&-
+  return "${rc:-1}"
+}
+
+# bass voice open <name>: the same by typing.
+_voice_open_typed() {
+  local text="$*" option=-
+  local -a ids
+  case "$text" in
+    "") echo "Usage: bass voice open <name>" >&2; return 2 ;;
+    *" vanilla") option=vanilla text="${text% vanilla}" ;;
+    *" with shaders") option=shaders text="${text% with shaders}" ;;
+  esac
+  mapfile -t ids < <(python3 -I "$(_voice_lib bass_voice_targets.py)" --search "$text" | grep .)
+  case ${#ids[@]} in
+    0) echo "bass voice: nothing here is called \"$text\" (see: bass voice games)" >&2; return 1 ;;
+    1) _voice_open "${ids[0]}" "$option" ;;
+    *) echo "Which one?"; _voice_rows "${ids[@]}" | cut -f2 | sed 's/^/  /'; return 1 ;;
+  esac
+}
+
+_voice_vacuum() {
+  case "${1:-status}" in
+    setup | forget) "${BASS_VOICE_VACUUM:-$(_voice_lib bass-voice-vacuum)}" "$1" ;;
+    status) if _voice_vacuum_set_up; then echo "Vacuum: stops while Bass listens"; else
+      echo "Vacuum: not set up (bass voice vacuum setup)"; fi ;;
+    *) echo "Usage: bass voice vacuum setup | forget | status" >&2; return 2 ;;
+  esac
+}
+
+_voice_listen() {
+  local rt rc=0 cmd="" option="" id=""
+  local -a heard=()
+  _voice_enabled || return 0
+  rt="$(_voice_rt)"
+  mkdir -p "$rt" || return 1
+  exec {_VOICE_LOCK}>"$rt/voice.lock" || return 1
+  flock -n "$_VOICE_LOCK" || return 0
+
+  trap '_voice_stop' EXIT
+  trap '_voice_stop; exit 130' INT
+  trap '_voice_stop; exit 143' TERM
+  trap '_voice_stop; exit 129' HUP
+  _voice_unmute leftover # left muted by a listen that was killed outright
+  rm -rf "$rt"/listen.* # its recording dir too (the lock says no tap is running)
+  _VOICE_TMP="$(mktemp -d "$rt/listen.XXXXXX")" || return 1
+
+  _voice_vacuum_hold
+  _voice_osd "Listening…"
+  if ! _voice_mute_vesktop; then
+    _voice_stop
+    _voice_osd "Couldn't mute Discord, not listening"
+    echo "bass voice: could not mute Vesktop's microphone; not listening" >&2
+    return 1
+  fi
+
+  _voice_hear || rc=$?
+  cmd="$_VOICE_HEARD"
+  IFS=$'\t' read -r -a heard <<<"$cmd"
+  if ((rc == 0)) && [[ "${heard[0]:-}" == open ]]; then
+    cmd=open option="${heard[1]}" id="${heard[2]:-}"
+    if ((${#heard[@]} > 3)); then
+      bass_sound_play bass-voice-ok
+      if _voice_pick "${heard[@]:2}"; then id="$_VOICE_HEARD"; else cmd=dismissed; fi
+    fi
   fi
   _voice_stop
   trap - EXIT INT TERM HUP
   # Done listening: let another tap in (e.g. "Bass, cancel" during the countdown).
-  exec {lockfd}>&-
+  exec {_VOICE_LOCK}>&-
 
   if ((rc == 3)); then
     _voice_osd "Voice control isn't set up (bass-voice-model, python-vosk)"
@@ -274,6 +446,12 @@ _voice_listen() {
       bass_sound_play bass-voice-ok
       : >"$rt/voice.cancel"
       ;;
+    open)
+      echo "Heard: Bass, open"
+      bass_sound_play bass-voice-ok
+      _voice_open "$id" "$option"
+      ;;
+    dismissed) ;;
     *)
       _voice_osd "Didn't catch that"
       ;;
@@ -427,6 +605,11 @@ _voice_on() {
 
 bass_voice_main() {
   local action="" json=0 a
+  case "${1:-}" in
+    open) shift; _voice_open_typed "$@"; return ;;
+    games) python3 -I "$(_voice_lib bass_voice_targets.py)" --list | cut -f2,3; return ;;
+    vacuum) shift; _voice_vacuum "$@"; return ;;
+  esac
   for a in "$@"; do
     case "$a" in
       --json) json=1 ;;
@@ -440,7 +623,7 @@ bass_voice_main() {
     on) _voice_on ;;
     off) _voice_off ;;
     *)
-      echo "Usage: bass voice listen | shutdown | status [--json] | on | off" >&2
+      echo "Usage: bass voice listen | open <name> | games | vacuum [setup | forget] | shutdown | status [--json] | on | off" >&2
       return 2
       ;;
   esac

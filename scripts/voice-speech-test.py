@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Say Bass's voice commands with a speech synthesiser and check that the real
+recogniser (Vosk and the packaged model) hears them. Run by
+.github/workflows/voice.yml. Needs espeak-ng, ffmpeg, vosk and
+$BASS_VOICE_MODEL. Prints a table; exit 1 if a sleep, shutdown or cancel is
+heard where none was said, or if fewer than MIN of the phrases are right.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REC = Path(__file__).resolve().parents[1] / "packages/bass-cli/libexec/bass-voice-recognise"
+MIN = 0.8
+GAMES = {"1422450": "Deadlock", "292030": "The Witcher 3: Wild Hunt", "730": "Counter-Strike 2",
+         "1091500": "Cyberpunk 2077", "620": "Portal 2"}
+PACKS = {"gw": "The Great Work", "atm9": "All the Mods 9", "atm10": "All the Mods 10", "sf4": "SkyFactory 4",
+         "rl": "RLCraft", "vh": "Vault Hunters 3rd Edition"}
+ALL = "cf:atm10 cf:atm9 cf:gw cf:rl cf:sf4 cf:vh"
+SAY = [("bass, goodnight", "goodnight"), ("bass, kill frequency", "shutdown"), ("bass, cancel", "cancel"),
+       ("bass, open deadlock", "steam:1422450"), ("bass, play deadlock", "steam:1422450"),
+       ("bass, open deadlock vanilla", "vanilla steam:1422450"),
+       ("bass, open the witcher three", "steam:292030"), ("bass, open counter strike two", "steam:730"),
+       ("bass, open cyber punk", "steam:1091500"), ("bass, open portal two", "steam:620"),
+       ("bass, open minecraft", ALL), ("bass, open the great work", "cf:gw"),
+       ("bass, open minecraft the great work", "cf:gw"), ("bass, open all the mods", "cf:atm10 cf:atm9"),
+       ("bass, open all the mods nine", "cf:atm9"), ("bass, open sky factory", "cf:sf4"),
+       ("bass, open vault hunters", "cf:vh")]
+PICK = [("the great work", "cf:gw"), ("number two", "cf:atm9"), ("three", "cf:gw"), ("vault hunters", "cf:vh"),
+        ("cancel", "cancel")]
+NOTHING = ["what time is dinner", "turn the lights on please", "i am going to open the door", "nice shot"]
+VOICES = ["en-us", "en-us+m3", "en-us+f2"]
+
+
+def audio(text: str, voice: str) -> bytes:
+    wav = subprocess.run(["espeak-ng", "-v", voice, "-s", "140", "--stdout", text], capture_output=True, check=True).stdout
+    return subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "-", "-af", "apad=pad_dur=1.2", "-ar", "16000", "-ac", "1",
+                           "-f", "s16le", "-"], input=wav, capture_output=True, check=True).stdout
+
+
+def hear(text: str, voice: str, env: dict, args: list[str]) -> str:
+    p = subprocess.run([sys.executable, str(REC), *args], input=audio(text, voice), capture_output=True, env=env)
+    parts = p.stdout.decode().strip().split("\t")
+    if p.returncode:
+        return f"exit {p.returncode}: {p.stderr.decode()[-200:]}"
+    return " ".join(x for x in ([parts[1]] if parts[1] != "-" else []) + sorted(parts[2:])) if parts[0] == "open" else parts[0]
+
+
+def main() -> int:
+    home = Path(tempfile.mkdtemp())
+    apps = home / ".local/share/Steam/steamapps"
+    apps.mkdir(parents=True)
+    for i, n in GAMES.items():
+        (apps / f"appmanifest_{i}.acf").write_text(f'"AppState"\n{{\n "appid" "{i}"\n "name" "{n}"\n}}\n')
+    for i, n in PACKS.items():
+        d = home / "Documents/curseforge/minecraft/Instances" / i
+        d.mkdir(parents=True)
+        (d / "minecraftinstance.json").write_text(json.dumps({"name": n, "gameVersion": "1.20.1"}))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")} | {"HOME": str(home)}
+    right = total = 0
+    dangerous = []
+    rows = [(t, w, []) for t, w in SAY] + [(t, w, ["--pick", *ALL.split()]) for t, w in PICK] + [(t, "none", []) for t in NOTHING]
+    for text, want, args in rows:
+        for voice in VOICES:
+            got = hear(text, voice, env, args)
+            ok = got == want
+            total += 1
+            right += ok
+            if got in ("goodnight", "shutdown") and got != want:
+                dangerous.append((text, voice, got))
+            print(f"{'ok ' if ok else 'NO '} {voice:9} {text!r:45} -> {got}" + ("" if ok else f"   (wanted {want})"), flush=True)
+    print(f"{right}/{total} right; dangerous: {dangerous or 'none'}")
+    return 1 if dangerous or right / total < MIN else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
