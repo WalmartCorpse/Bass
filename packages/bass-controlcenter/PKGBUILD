@@ -1,7 +1,7 @@
 # Maintainer: Bass <https://github.com/WalmartCorpse/bass>
 pkgname=bass-controlcenter
-pkgver=1.5
-pkgrel=3
+pkgver=1.6
+pkgrel=1
 pkgdesc='Bass Control Center (opens on demand; no background process)'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
@@ -23,4 +23,7 @@ package() {
   install -Dm755 "$src/bass-game-start" "$pkgdir/usr/bin/bass-game-start"
   install -Dm644 "$src/org.bass.gamestart.desktop" \
     "$pkgdir/usr/share/applications/org.bass.gamestart.desktop"
+  # Offers "Teach Bass your voice" once (bass voice teach --offer).
+  install -Dm644 "$src/org.bass.voiceteach.autostart.desktop" \
+    "$pkgdir/etc/xdg/autostart/org.bass.voiceteach.desktop"
 }

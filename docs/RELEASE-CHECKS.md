@@ -1,10 +1,10 @@
-# Bass 1.5 release checks (on the real PC)
+# Bass 1.6 release checks (on the real PC)
 
 Do these in order, on your own PC. Tick each box as you go.
 
 **If anything fails:** take a photo of the screen, or copy the command output, and send it to Claude. Don't try to fix it first. Write down which item number it was (for example "D4").
 
-**Don't tag v1.5 until everything in A to E passes** (or each failure has been fixed). Section F is optional and goes last.
+**Don't tag v1.6 until everything in A to E passes** (or each failure has been fixed). Section F is optional and goes last.
 
 Before you start, have these ready:
 
@@ -80,7 +80,7 @@ Log in.
   ```
   cat /etc/os-release | head -5
   ```
-  Pass: `NAME="Bass"`, `ID=bass`, and `PRETTY_NAME="Bass 1.5"`.
+  Pass: `NAME="Bass"`, `ID=bass`, and `PRETTY_NAME="Bass 1.6"`.
 - [ ] **C5. The GPU is set up correctly (NVIDIA early KMS).**
   ```
   cat /sys/module/nvidia_drm/parameters/modeset
@@ -308,7 +308,7 @@ Have ready: a friend in a Discord call (for D13j), the small speaker, CS2 or Dea
   ```
   bass version
   ```
-  Pass: it says `Bass 1.5`. After a restart the new boot splash shows (if not: `sudo limine-mkinitcpio`, restart, and record that you needed it). The **Bass Boost** button sits right after the Control Center in the taskbar, and is still there (only once) after you log out and in a second time.
+  Pass: it says `Bass 1.6`. After a restart the new boot splash shows (if not: `sudo limine-mkinitcpio`, restart, and record that you needed it). The **Bass Boost** button sits right after the Control Center in the taskbar, and is still there (only once) after you log out and in a second time.
   If 7.1 was on in 1.2: before you log out, Control Center, **Sound** says "7.1 was updated for Bass 1.3: it switches over next time you log in". After logging out and in, that line is gone and D13g's sink check shows three lines.
 - [ ] **D13b. Boot splash on both screens.** Restart. Pass: the Bass logo and the moving sound-wave bars are in the middle of the MSI (2560x1080) and in the middle of the Philips (1920x1080), not cut off or squashed.
 - [ ] **D13c. Boot report from the initramfs.** Restart. In the Limine menu press `e` on the Bass entry, change `root=` to something wrong (for example add `x` to the end of the UUID), and boot it once (nothing is saved).
@@ -374,12 +374,12 @@ Have ready: the Ethernet cable, CS2 (app id 730) and Deadlock (1422450) installe
 
 Commands go in a terminal (Konsole). `sudo` asks for your password. "During a game" means: start the game, wait a minute, then Alt+Tab to the terminal. Send Claude everything marked **Record**.
 
-- [ ] **D14a. Upgrade and version.** Get 1.5 (`docs/INSTALL.md`, section 12), restart, then:
+- [ ] **D14a. Upgrade and version.** Get 1.6 (`docs/INSTALL.md`, section 12), restart, then:
   ```
   bass version
   systemctl --user is-enabled bass-net-measure.timer
   ```
-  Pass: `Bass 1.5` and `enabled`. The Control Center has a **Mouse** page.
+  Pass: `Bass 1.6` and `enabled`. The Control Center has a **Mouse** page.
   If not: the upgrade did not finish. Copy the output of the upgrade command.
 
 - [ ] **D14b. Gaming scheduler.** During CS2:
@@ -679,7 +679,7 @@ Have ready: one Proton story game started through Bass with 7.1 on (not a compet
   ```
   Pass: it lists 0 units. Bass ships no built-in benchmark yet. If one is added later: a game with one runs its benchmark by itself in every measured play.
 
-### D16. "Bass, open ..." (voice commands)
+### D16. Bass 1.6 (voice)
 
 - [ ] **D16a. Deadlock, everything closed.** Quit Steam and Grimoire. Tap Meta+Z, say "Bass, open Deadlock". Pass: Grimoire opens, the game starts with mods, and no "Processing Vulkan shaders" window stays up. **Record** what `bass voice open deadlock` prints if it does stay up.
 - [ ] **D16b. Grimoire already open.** Open Grimoire by hand, then say it again. Pass: the game starts with mods.
@@ -688,6 +688,7 @@ Have ready: one Proton story game started through Bass with 7.1 on (not a compet
 - [ ] **D16e. Vacuum** (after `bass voice vacuum setup`). Start it cleaning, tap Meta+Z. Pass: it stops within about 2 seconds and goes on when Bass is done. **Record** how long it takes.
 
 - [ ] **D16f. Teach Bass your voice.** Control Center, Extras, *Teach Bass your voice*, at your normal mic and distance. Pass: it ends with a score. **Record** the score.
+- [ ] **D16g. It offers itself once.** At the first login after the upgrade the window opens by itself. Press *Not now*, log out and in. Pass: it does not come back, and Discord was never muted by it.
 
 ## E. Safety checks
 
@@ -790,5 +791,5 @@ This test makes the boot fail on purpose, using a reversible change, then undoes
 - [ ] Results of the "record either way" items are sent to Claude: MA3 install (D7f/D7g) and CurseForge AppImage (D1d).
 - [ ] Results of D13 (Bass 1.3) and the two owner questions in D13l are sent to Claude.
 - [ ] Results of D14 (Bass 1.4), with everything marked **Record**, are sent to Claude.
-- [ ] Results of D15 (Bass 1.5), with everything marked **Record**, are sent to Claude.
-- [ ] Then tag the release: `git tag v1.5 && git push --tags`.
+- [ ] Results of D15 (Bass 1.5) and D16 (Bass 1.6), with everything marked **Record**, are sent to Claude.
+- [ ] Then tag the release: `git tag v1.6 && git push --tags`.

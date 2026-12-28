@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Teach Bass your voice
+Comment=Offers it once after the update that brought it, then does nothing
+Exec=bass voice teach --offer
+Icon=bass-voice
+Terminal=false
+NoDisplay=true
+X-KDE-autostart-phase=2

@@ -5,7 +5,7 @@
 1. Open **https://github.com/WalmartCorpse/bass/actions** (signed in to GitHub).
 2. Click the newest run with a **green check** on branch `bass-1.0`.
 3. Scroll to **Artifacts** and download **bass-iso**. You get a .zip, about 4–6 GB.
-4. Unzip it. Inside are `bass-1.5-x86_64.iso` and a `.sha256` file.
+4. Unzip it. Inside are `bass-1.6-x86_64.iso` and a `.sha256` file.
 5. Optional check, on Nobara, in the folder you unzipped to:
    ```
    sha256sum -c *.sha256
@@ -21,7 +21,7 @@ You need a USB stick of **8 GB or more**. Everything on it gets erased.
 - **Easiest:** use **Fedora Media Writer** or **balenaEtcher**. Pick "custom image", choose the .iso, pick the USB stick, and write it.
 - **Terminal (Nobara):** find the stick with `lsblk`. Be sure: it's the one the size of your USB stick. Then run:
   ```
-  sudo dd if=bass-1.5-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+  sudo dd if=bass-1.6-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync
   ```
   Replace `sdX` with the stick, e.g. `sdb`. **Never** use your main drive here.
 
@@ -128,7 +128,7 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 ### Getting 1.3
 
-1.3 is part of Bass 1.5 now: get 1.5 (section 12). If your PC ran 1.2, also do this once after the upgrade.
+1.3 is part of Bass 1.6 now: get 1.6 (section 12). If your PC ran 1.2, also do this once after the upgrade.
 
 - **After upgrading:**
   1. Restart the PC. The boot image is rebuilt by itself during the upgrade, so the new boot splash shows. If you still see the old one, run this once and restart again:
@@ -185,7 +185,7 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 ### Getting 1.4
 
-1.4 is part of Bass 1.5 now: get 1.5 (section 12).
+1.4 is part of Bass 1.6 now: get 1.6 (section 12).
 
 ### While you play
 
@@ -251,10 +251,10 @@ It can't use the graphics card on Linux yet, so there is no switch for it. Bass 
 
 1.5 is about measuring and fine-tuning. Bass can now find a game's best speed settings by itself, tell you why a game stuttered, and the 7.1 headphone sound is cleaner. Nothing new runs all the time: the new watchers run only while a game runs.
 
-### Getting 1.5
+### Getting 1.6 (it includes 1.5)
 
-- **Fresh install:** download the newest ISO (`bass-1.5-x86_64.iso`) and follow steps 1 to 6.
-- **Upgrade a PC that runs 1.2, 1.3 or 1.4** (keeps everything). This also replaces the test builds 1.3.5 and 1.3.6.
+- **Fresh install:** download the newest ISO (`bass-1.6-x86_64.iso`) and follow steps 1 to 6.
+- **Upgrade a PC that runs 1.2 to 1.5** (keeps everything). This also replaces the test builds 1.3.5 and 1.3.6, and the voice test version of 1.5.
   - If you set up the signing key (`docs/SIGNING.md`): Control Center, **Updates**, *Update now*.
   - If not: download **bass-packages** from the newest green run (like step 1, but the **bass-packages** artifact), unzip it, then in that folder:
     ```
@@ -352,3 +352,12 @@ The Wallpaper Engine plugin and `joycond` on the PC were first built on the PC i
 - **Anything else:** photo or copy-paste the error and send it to Claude.
 
 The full test list is in `docs/RELEASE-CHECKS.md` in the repo.
+
+## 15. New in Bass 1.6
+
+1.6 is the voice update. Get it with the steps in section 12.
+
+- **"Bass, open ..."** opens games, modpacks and apps. **"Bass, open Deadlock"** starts it modded from Grimoire and skips Steam's shader step. The full list is in section 10, under *Talk to Bass*.
+- **Which one?** If several things fit, or Bass only half heard you, it shows a numbered list and keeps listening.
+- **Teach Bass your voice** opens by itself once, at the first login after the update. Press **Start** and say each phrase three times (about two minutes), or press **Not now** and do it later from Control Center, **Extras**. Discord is muted only while the lessons run.
+- **The robot vacuum** pauses while Bass listens, once you have run `bass voice vacuum setup`.

@@ -25,20 +25,20 @@ teardown() { teardown_bass_env; }
   [ "$status" -eq 2 ]
 }
 
-@test "bass version prints Bass 1.5" {
+@test "bass version prints Bass 1.6" {
   run "$BASS" version
   [ "$status" -eq 0 ]
-  [ "$output" = "Bass 1.5" ]
+  [ "$output" = "Bass 1.6" ]
 }
 
 @test "every Bass package is version 1.5 (the packages/aur mirrors keep their upstream versions)" {
   local p n=0
   for p in "$BASS_REPO_DIR"/packages/bass-*/PKGBUILD; do
-    grep -qx 'pkgver=1.5' "$p" || { echo "not 1.5: $p" >&2; return 1; }
+    grep -qx 'pkgver=1.6' "$p" || { echo "not 1.6: $p" >&2; return 1; }
     n=$((n + 1))
   done
   [ "$n" -ge 6 ]
-  grep -qx "pkgdesc='Bass 1.5 - meta package (dependency list only)'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
+  grep -qx "pkgdesc='Bass 1.6 - meta package (dependency list only)'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
   grep -qx 'pkgver=0.15' "$BASS_REPO_DIR/packages/aur/bass-voice-model/PKGBUILD"
 }
 
@@ -268,9 +268,9 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
     grep -qF -- "*$l*" "$D" || { echo "INSTALL.md does not name: $l" >&2; return 1; }
     cat "$P"/*.py | grep -qF -- "$l" || { echo "no Control Center label: $l" >&2; return 1; }
   done
-  grep -q '^# Bass 1.5 release checks' "$R"
+  grep -q '^# Bass 1.6 release checks' "$R"
   grep -q '^### D13. Bass 1.3$' "$R"
-  grep -qF 'git tag v1.5' "$R"
+  grep -qF 'git tag v1.6' "$R"
   ! grep -q 'v1\.0' "$R" || false
   for l in 'bass_hear_game_stereo' 'speaker-test -t pink' 'Meta+Shift+B' 'Enter' '"Bass, good night"' \
     '"Bass, kill frequency"' '"Bass, cancel"' 'bass ma3 launch' 'pacman -Q kwin' 'pacman -Qo /etc/xdg/kwinrulesrc' \
@@ -310,7 +310,7 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   grep -q '^## 12. New in Bass 1.5$' "$D"
   grep -q '^## 13. Ultrawide: smoothest and sharpest$' "$D"
   grep -q '^## 14. If something goes wrong$' "$D"
-  for l in 'bass-1.5-x86_64.iso' 'Find best settings' 'Find stutter causes' 'Stutter causes' 'KU100' \
+  for l in 'bass-1.6-x86_64.iso' 'Find best settings' 'Find stutter causes' 'Stutter causes' 'KU100' \
     'deep rumble' 'stereo' 'bass-hrtf'; do
     grep -qF -- "$l" "$D" || { echo "INSTALL.md lacks: $l" >&2; return 1; }
   done
@@ -325,6 +325,18 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
     grep -qF -- "$l" <<<"$d15" || { echo "D15 lacks: $l" >&2; return 1; }
   done
   grep -qF 'middle number' "$R"
+}
+
+@test "docs: the 1.6 guide and D16 release checks" {
+  local D="$BASS_REPO_DIR/docs/INSTALL.md" R="$BASS_REPO_DIR/docs/RELEASE-CHECKS.md" l
+  grep -q '^## 15. New in Bass 1.6$' "$D"
+  for l in 'Bass, open Deadlock' 'Which one?' 'Teach Bass your voice' 'bass voice vacuum setup'; do
+    grep -qF -- "$l" "$D" || { echo "INSTALL.md lacks: $l" >&2; return 1; }
+  done
+  grep -q '^### D16. Bass 1.6 ' "$R"
+  for l in a b c d e f g; do
+    grep -q "^- \[ \] \*\*D16$l\. " "$R" || { echo "no D16$l" >&2; return 1; }
+  done
 }
 
 @test "1.1 modules print usage and exit 2 on a bad action" {

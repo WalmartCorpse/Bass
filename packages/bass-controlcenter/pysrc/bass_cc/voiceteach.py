@@ -1,10 +1,10 @@
-"""The "Teach Bass your voice" window: `python3 -m bass_cc.voiceteach ENGINE [name ...]`.
+"""The "Teach Bass your voice" window: `python3 -m bass_cc.voiceteach [--offer] [name ...]`.
 
-Started by `bass voice teach`, which keeps Discord muted (and the vacuum
-quiet) while it is open. ENGINE is bass-voice-teach; it records, listens and
-learns, and tells this window what to show (one JSON object per line).
-Nothing is recorded before Start is pressed. Closing it ends the engine and
-keeps nothing.
+Started by `bass voice teach`; with --offer once at login after an update.
+Start runs `bass voice teach-run` (Discord muted, vacuum quiet, then
+bass-voice-teach records, listens and learns), which tells this window what
+to show, one JSON object per line. Nothing is recorded, muted or stopped
+before Start is pressed. Closing it ends the lesson and keeps nothing.
 """
 
 from __future__ import annotations
@@ -23,11 +23,14 @@ INTRO = ("Bass shows a phrase. Say it the way you normally would, three times ea
          "Talk like you would mid-game: same mic, same spot. Discord can't hear you while this is open. "
          "Recordings are thrown away at the end; only the words Bass mixed up are kept.")
 WIDTH = 620
+OFFER_END = "\n\nLater is fine: Control Center \u203a Extras."
+OFFER = ("New: tap Meta+Z and say \u201cBass, open\u201d and a game, a modpack or an app. "
+         "It works best if Bass knows how you talk.\n\n")
 DOTS = {"": "#3a3e5c", "now": CYAN, "ok": PURPLE, "missed": "#e0a83b"}
 
 
 class TeachWindow(QDialog):
-    def __init__(self, engine: list[str], parent=None):
+    def __init__(self, engine: list[str], parent=None, offer: bool = False):
         super().__init__(parent)
         self.setObjectName("countdown")  # the countdown's look
         self.setWindowTitle("Teach Bass your voice")
@@ -59,7 +62,7 @@ class TeachWindow(QDialog):
         self.dots = label("dots")
         self.rows = label("rows", align=Qt.AlignLeft)
         self.rows.setTextFormat(Qt.RichText)
-        self.detail = label("detail", INTRO)
+        self.detail = label("detail", (OFFER if offer else "") + INTRO + (OFFER_END if offer else ""))
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         lay.addWidget(self.bar)
@@ -184,20 +187,20 @@ class TeachWindow(QDialog):
     def done(self, result: int) -> None:
         if self.proc.state() != QProcess.NotRunning:
             self.proc.blockSignals(True)
-            self.proc.kill()
-            self.proc.waitForFinished(2000)
+            self.proc.terminate()  # it unmutes Discord and lets the vacuum go on
+            if not self.proc.waitForFinished(4000):
+                self.proc.kill()
+                self.proc.waitForFinished(1000)
         super().done(result)
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
-    if len(argv) < 2:
-        print("usage: python3 -m bass_cc.voiceteach ENGINE [NAME ...]  (run by bass voice teach)", file=sys.stderr)
-        return 2
+    offer = argv[1:2] == ["--offer"]
     app = QApplication.instance() or QApplication(argv[:1])
     app.setDesktopFileName("org.bass.controlcenter")
     app.setPalette(_dark_palette())
-    w = TeachWindow([argv[1], "run", *argv[2:]])
+    w = TeachWindow(["bass", "voice", "teach-run", *argv[1 + offer:]], offer=offer)
     w.show()
     w.exec()
     return 0

@@ -375,19 +375,42 @@ _voice_open_typed() {
   esac
 }
 
-# bass voice teach [name ...] | forget | status. Holds the voice lock (a tap
-# of the key meanwhile does nothing), Discord's mute and the vacuum.
+# bass voice teach [name ...] | forget | status: the "Teach Bass" window. It
+# runs `bass voice teach-run` when the owner presses Start, so only then is
+# Discord muted and the vacuum stopped.
+# bass voice teach --offer (at login, org.bass.voiceteach.autostart.desktop):
+# shows it once, after the update that brought it or, on a new install, at the
+# first login after the welcome tour. Never if voice control is off or not
+# installed, or Bass was taught already.
 _voice_teach() {
-  local rt engine rc=0
-  engine="${BASS_VOICE_TEACH:-$(_voice_lib bass-voice-teach)}"
+  local offer="" mark
   case "${1:-}" in
-    forget | status) "$engine" "$1"; return ;;
+    forget | status) "$(_voice_lib bass-voice-teach)" "$1"; return ;;
+    --offer)
+      mark="$(bass_path "${XDG_STATE_HOME:-$HOME/.local/state}/bass")"
+      [[ -e "$mark/voice-offered" || ! -e "$mark/welcome-done" ]] && return 0
+      _voice_enabled && _voice_model_ok && _voice_vosk_ok || return 0
+      { mkdir -p "$mark" && : >"$mark/voice-offered"; } || return 0 # never at every login
+      [[ -e "$(bass_path "${XDG_DATA_HOME:-$HOME/.local/share}/bass/voice-learned.json")" ]] && return 0
+      offer=--offer
+      shift
+      ;;
   esac
+  local -a window=(python3 -I -m bass_cc.voiceteach)
+  [[ -n "${BASS_VOICE_TEACH_WINDOW:-}" ]] && window=("$BASS_VOICE_TEACH_WINDOW")
+  env -u LD_PRELOAD -u LD_LIBRARY_PATH "${window[@]}" ${offer:+"$offer"} "$@" </dev/null
+}
+
+# bass voice teach-run [name ...] (run by the window): the lessons, with the
+# voice lock (a tap of the key meanwhile does nothing), Discord muted and the
+# vacuum quiet. Ends with everything back, also when the window ends it (TERM).
+_voice_teach_run() {
+  local rt rc=0
   rt="$(_voice_rt)"
   mkdir -p "$rt" || return 1
   exec {_VOICE_LOCK}>"$rt/voice.lock" || return 1
   if ! flock -n "$_VOICE_LOCK"; then
-    echo "bass voice: Bass is listening already" >&2
+    echo "Bass is listening already. Try again in a moment." >&2
     return 1
   fi
   trap '_voice_stop' EXIT
@@ -400,20 +423,18 @@ _voice_teach() {
   _voice_vacuum_hold
   if ! _voice_mute_vesktop; then
     _voice_stop
-    echo "bass voice: could not mute Vesktop's microphone; not listening" >&2
+    echo "Couldn't mute Discord, so Bass isn't listening." >&2
     return 1
   fi
-  local -a window=(python3 -I -m bass_cc.voiceteach)
-  [[ -n "${BASS_VOICE_TEACH_WINDOW:-}" ]] && window=("$BASS_VOICE_TEACH_WINDOW")
-  BASS_VOICE_SOURCE="$(_voice_source)" env -u LD_PRELOAD -u LD_LIBRARY_PATH "${window[@]}" "$engine" "$@" \
+  BASS_VOICE_SOURCE="$(_voice_source)" "${BASS_VOICE_TEACH:-$(_voice_lib bass-voice-teach)}" run "$@" \
     </dev/null {_VOICE_LOCK}>&- &
-  _VOICE_WINDOW=$!
-  while kill -0 "$_VOICE_WINDOW" 2>/dev/null; do
+  _VOICE_RECOG=$!
+  while kill -0 "$_VOICE_RECOG" 2>/dev/null; do
     sleep 0.3
     _voice_mute_vesktop || true # a call that starts meanwhile
   done
-  wait "$_VOICE_WINDOW" || rc=$?
-  _VOICE_WINDOW=""
+  wait "$_VOICE_RECOG" || rc=$?
+  _VOICE_RECOG=""
   _voice_stop
   trap - EXIT INT TERM HUP
   exec {_VOICE_LOCK}>&-
@@ -660,6 +681,7 @@ bass_voice_main() {
     open) shift; _voice_open_typed "$@"; return ;;
     games) python3 -I "$(_voice_lib bass_voice_targets.py)" --list | cut -f2,3; return ;;
     teach) shift; _voice_teach "$@"; return ;;
+    teach-run) shift; _voice_teach_run "$@"; return ;;
     vacuum) shift; _voice_vacuum "$@"; return ;;
   esac
   for a in "$@"; do

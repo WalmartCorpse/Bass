@@ -1035,24 +1035,72 @@ line_of() { grep -nF -- "$1" "$BASS_TEST_LOG" | head -n1 | cut -d: -f1; }
   [[ "$output" == *"Deadlock"*"Steam"* ]]
 }
 
-@test "teach: Discord muted and the vacuum quiet while the window is open, then back" {
+@test "teach: Discord muted and the vacuum quiet only during the lessons, then back" {
   open_setup
   vesktop_streams
   mkdir -p "$BASS_ROOT/home/tester/.local/share/bass"
   echo '{}' >"$BASS_ROOT/home/tester/.local/share/bass/vacuum.json"
-  cat >"$FB/teachwin" <<'X'
+  cat >"$FB/teach" <<'X'
 #!/usr/bin/env bash
-printf '%s\n' "teach window $BASS_VOICE_SOURCE $*" >>"$BASS_TEST_LOG"
+printf '%s\n' "teacher $BASS_VOICE_SOURCE $*" >>"$BASS_TEST_LOG"
+[ -f "$BASS_STUB_FIXTURES/teach.hold" ] && exec sleep 30
+exit 0
 X
+  chmod +x "$FB/teach"
+  export BASS_VOICE_TEACH="$FB/teach" BASS_VOICE_TEACH_WINDOW="$FB/teachwin"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "teach window $*" >>"$BASS_TEST_LOG"\n' >"$FB/teachwin"
   chmod +x "$FB/teachwin"
-  export BASS_VOICE_TEACH_WINDOW="$FB/teachwin"
-  echo "$GOXLR_MIC" | sed 's/^/1\t/' >"$FX/sources"
   run "$BASS" voice teach "The Great Work"
+  assert_called "teach window The Great Work"
+  not_called "vacuum"
+  not_called "set-source-output-mute"
+  printf '1\t%s\n' "$GOXLR_MIC" >"$FX/sources"
+  run "$BASS" voice teach-run "The Great Work"
   [ "$status" -eq 0 ]
-  assert_called "teach window $GOXLR_MIC $BASS_LIBEXEC/bass-voice-teach The Great Work"
+  assert_called "teacher $GOXLR_MIC run The Great Work"
   wait_called "vacuum goes on"
-  [ "$(line_of 'set-source-output-mute 75 1')" -lt "$(line_of 'teach window')" ]
-  [ "$(line_of 'teach window')" -lt "$(line_of 'set-source-output-mute 75 0')" ]
+  [ "$(line_of 'set-source-output-mute 75 1')" -lt "$(line_of 'teacher ')" ]
+  [ "$(line_of 'teacher ')" -lt "$(line_of 'set-source-output-mute 75 0')" ]
+  # closed half way: everything back too
+  : >"$BASS_TEST_LOG"
+  touch "$FX/teach.hold"
+  "$BASS" voice teach-run &
+  BG=$!
+  wait_called "teacher $GOXLR_MIC run"
+  kill -TERM "$BG"
+  wait "$BG" || true
+  assert_called "pactl set-source-output-mute 75 0"
+  wait_called "vacuum goes on"
+}
+
+@test "teach --offer: once, after the welcome tour, and never if taught or switched off" {
+  open_setup
+  local st="$BASS_ROOT/home/tester/.local/state/bass" m="$BASS_ROOT/usr/share/bass/voice/model"
+  export BASS_VOICE_TEACH_WINDOW="$FB/teachwin"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "teach window $*" >>"$BASS_TEST_LOG"\n' >"$FB/teachwin"
+  chmod +x "$FB/teachwin"
+  python3 -I -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("vosk") is None)' || skip "vosk not installed"
+  mkdir -p "$m/am" "$m/conf" "$st"
+  touch "$m/am/final.mdl" "$m/conf/model.conf"
+  run "$BASS" voice teach --offer
+  not_called "teach window"
+  touch "$st/welcome-done"
+  "$BASS" voice off
+  run "$BASS" voice teach --offer
+  not_called "teach window"
+  "$BASS" voice on
+  run "$BASS" voice teach --offer
+  [ "$status" -eq 0 ]
+  assert_called "teach window --offer"
+  : >"$BASS_TEST_LOG"
+  run "$BASS" voice teach --offer
+  not_called "teach window"
+  rm "$st/voice-offered"
+  mkdir -p "$BASS_ROOT/home/tester/.local/share/bass"
+  echo '{"names": {}}' >"$BASS_ROOT/home/tester/.local/share/bass/voice-learned.json"
+  run "$BASS" voice teach --offer
+  not_called "teach window"
+  grep -qx 'Exec=bass voice teach --offer' "$BASS_REPO_DIR/packages/bass-controlcenter/org.bass.voiceteach.autostart.desktop"
 }
 
 @test "teach status and forget" {
