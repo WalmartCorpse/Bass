@@ -1,0 +1,264 @@
+#!/usr/bin/python3
+"""bass-voice-teach: learn how the owner says things.
+
+  run [name ...]   the engine behind the "Teach Bass" window (bass_cc.voiceteach,
+                   started by `bass voice teach`). Says what to say on stdout,
+                   one JSON object per line, and records it from
+                   $BASS_VOICE_SOURCE with parec:
+                     {"plan": [[phrase, kind], ...], "takes": 3}
+                     {"say": phrase, "n": phrase number, "take": 1..3}
+                     {"take_done": n, "take": t, "result": "ok"|"missed"|"silent"}
+                     {"working": true}
+                     {"done": {...}}   see summary()
+                   Exit 0 done, 1 failed, 3 no model or no Vosk.
+  forget           drop everything learned.
+  status           how much is known.
+
+Three takes of each phrase. Bass learns from the first two and is then marked
+on the third, which it has not learned from, so the score it reports is an
+honest one; only after that it learns from the third too. Something learned
+that makes a take come out wrong that was right before is dropped again.
+Recordings stay in memory and are gone when this ends; only words are saved.
+"""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+import bass_voice_learn as bl  # noqa: E402
+import bass_voice_targets as vt  # noqa: E402
+
+TAKES = 3
+MAX_NAMES = 6
+SILENT_RETRIES = 2
+FIXED = [("goodnight", "Bass, goodnight"), ("shutdown", "Bass, kill frequency")]
+
+
+def recogniser():
+    loader = importlib.machinery.SourceFileLoader("bass_voice_recognise", os.path.join(HERE, "bass-voice-recognise"))
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("bass_voice_recognise", loader))
+    sys.modules["bass_voice_recognise"] = m
+    loader.exec_module(m)
+    return m
+
+
+@dataclass
+class Phrase:
+    show: str                 # "Bass, open Deadlock"
+    want: str                 # the line bass-voice-recognise should print
+    name: str = ""            # the name as in the grammar; "" for a fixed command
+    audio: list[bytes] = field(default_factory=list)
+
+
+class Ear:
+    """The model, once, for many clips."""
+
+    def __init__(self, rec, vosk, model):
+        self.rec, self.vosk, self.model = rec, vosk, model
+        find = getattr(model, "vosk_model_find_word", None) or model.find_word
+        self.known = lambda w: find(w) >= 0
+
+    def _text(self, audio: bytes, *grammar: str) -> str:
+        k = self.vosk.KaldiRecognizer(self.model, self.rec.RATE, *grammar)
+        k.AcceptWaveform(audio)
+        return json.loads(k.FinalResult()).get("text", "")
+
+    def freely(self, audio: bytes) -> str:
+        return " ".join(self._text(audio).lower().split())
+
+    def commands(self, learned: bl.Learned):
+        """audio -> the line Bass would act on, with this much learned."""
+        c = self.rec.Commands(learned=learned)
+        grammar = json.dumps(c.build(self.known))
+        return lambda audio: c.line_for(self._text(audio, grammar))
+
+
+def last_played() -> dict[str, int]:
+    out = {}
+    for lib in vt.steam_libraries():
+        for f in (vt.rooted(lib) / "steamapps").glob("appmanifest_*.acf"):
+            text = vt._read(f)
+            a, p = re.search(r'"appid"\s+"(\d+)"', text), re.search(r'"LastPlayed"\s+"(\d+)"', text)
+            if a and p:
+                out[f"steam:{a.group(1)}"] = int(p.group(1))
+    return out
+
+
+def plan(ear: Ear, names: list[str], line_for) -> list[Phrase]:
+    """The two commands that must work, then what the owner uses: Deadlock,
+    Minecraft (several packs), the games played last; or just the names asked for."""
+    ts = vt.targets()
+    table = vt.grammar(ts, ear.known)
+
+    def phrase(title: str) -> Phrase | None:
+        said = vt.sayable(" ".join(vt.words(title)), ear.known) or vt.sayable(" ".join(vt.words(title.lower())), ear.known)
+        if said not in table:  # its longest part the model can hear
+            parts = [s for ws in (vt.words(title), vt.words(title.lower())) for p in vt.spans(ws)
+                     if (s := vt.sayable(p, ear.known)) in table]
+            said = max(parts, key=len, default=None)
+        return Phrase(f"Bass, open {title}", line_for((list(table[said]), "")), said) if said else None
+
+    out: list[Phrase] = []
+    if names:
+        for n in names:
+            ids = vt.search(n, ts)
+            title = next((t.name for t in ts if [t.id] == ids), n)
+            out.append(phrase(title))
+        return [p for p in out if p]
+    out = [Phrase(show, want) for want, show in FIXED]
+    packs = [t for t in ts if t.kind in ("cf", "prism")]
+    played = last_played()
+    titles = [t.name for t in ts if t.id == vt.DEADLOCK] + (["Minecraft"] if len(packs) > 1 else [])
+    titles += [t.name for t in sorted((t for t in ts if t.kind == "steam" and t.id != vt.DEADLOCK),
+                                      key=lambda t: -played.get(t.id, 0))][:3]
+    titles += [t.name for t in packs][:1] + [t.name for t in ts if t.kind == "app"][:2]
+    for title in titles:
+        p = phrase(title)
+        if p and p.name not in [q.name for q in out] and len(out) < len(FIXED) + MAX_NAMES:
+            out.append(p)
+    return out
+
+
+def better(ear: Ear, old: bl.Learned, new: bl.Learned, clips: list[tuple[Phrase, bytes]]) -> bl.Learned:
+    """old plus as much of new as breaks nothing that was right."""
+    before = ear.commands(old)
+    right = [(p, a) for p, a in clips if before(a) == p.want]
+
+    def harmless(learned: bl.Learned) -> bool:
+        hear = ear.commands(learned)
+        return all(hear(a) == p.want for p, a in right)
+
+    everything = old.merged(new)
+    if not new or harmless(everything):
+        return everything
+    kept = old
+    for part in new.parts():
+        if harmless(kept.merged(part)):
+            kept = kept.merged(part)
+    return kept
+
+
+def study(ear: Ear, phrases: list[Phrase], old: bl.Learned) -> tuple[bl.Learned, dict]:
+    """(what to save, the summary)."""
+    table = vt.grammar(vt.targets(), ear.known)
+    clips = [(p, a) for p in phrases for a in p.audio]
+    start = ear.commands(old)
+    ok = {id(a): start(a) == p.want for p, a in clips}
+
+    def misheard(takes) -> list[tuple[str, str]]:
+        return [(ear.freely(a), p.name) for p in phrases if p.name for a in takes(p.audio) if not ok[id(a)]]
+
+    trained = better(ear, old, bl.learn(misheard(lambda x: x[:2]), table), clips)
+    after = ear.commands(trained)
+    rows, was, now = [], 0, 0
+    for p in phrases:
+        third = p.audio[2:3]
+        now_ok = bool(third) and after(third[0]) == p.want
+        was += bool(third) and ok[id(third[0])]
+        now += now_ok
+        rows.append({"phrase": p.show, "before": sum(ok[id(a)] for a in p.audio), "takes": len(p.audio),
+                     "ok": now_ok, "fixed": not p.name})
+    final = better(ear, trained, bl.learn(misheard(lambda x: x[2:]), table), clips)
+    return final, summary(rows, was, now, sum(1 for p in phrases if len(p.audio) >= TAKES), final)
+
+
+def summary(rows: list[dict], was: int, now: int, tested: int, learned: bl.Learned) -> dict:
+    return {"rows": rows, "before": was, "after": now, "tested": tested,
+            "learned": len(learned.wake) + len(learned.names) + len(learned.whole)}
+
+
+# ---- recording ---------------------------------------------------------------------
+
+def record(rec) -> tuple[bytes, float]:
+    """One take: (audio, its loudest moment in dBFS)."""
+    p = subprocess.Popen(["parec", f"--device={os.environ.get('BASS_VOICE_SOURCE', '@DEFAULT_SOURCE@')}", f"--rate={rec.RATE}",
+                          "--channels=1", "--format=s16le", "--raw", "--latency-msec=50", "--client-name=Bass",
+                          "--stream-name=Bass voice"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        audio, _why = rec.capture(p.stdout)
+    finally:
+        p.kill()
+        p.stdout.close()
+        p.wait()
+    n = rec.CHUNK
+    return audio, max((rec.rms_dbfs(audio[i:i + n]) for i in range(0, len(audio), n)), default=-math.inf)
+
+
+def emit(**event) -> None:
+    print(json.dumps(event), flush=True)
+
+
+def run(names: list[str], record=record, pause: float = 0.7) -> int:
+    rec = recogniser()
+    missing = rec.ready()
+    if missing:
+        print(f"bass-voice-teach: {missing}", file=sys.stderr)
+        return 3
+    loader = rec.ModelLoader(rec.model_path())
+    loader.start()
+    loader.join()
+    if loader.model is None:
+        print(f"bass-voice-teach: could not load the voice model: {loader.error}", file=sys.stderr)
+        return 1
+    ear = Ear(rec, loader.vosk, loader.model)
+    phrases = plan(ear, names, rec.open_line)
+    if not phrases:
+        print("bass-voice-teach: nothing by that name is installed (see: bass voice games)", file=sys.stderr)
+        return 1
+    old = bl.load()
+    hear = ear.commands(old)
+    emit(plan=[[p.show, "fixed" if not p.name else "name"] for p in phrases], takes=TAKES)
+    for n, p in enumerate(phrases):
+        time.sleep(pause)
+        for take in range(1, TAKES + 1):
+            for _ in range(1 + SILENT_RETRIES):
+                emit(say=p.show, n=n, take=take)
+                audio, peak = record(rec)
+                if peak >= rec.SPEECH_DBFS:
+                    p.audio.append(audio)
+                    emit(take_done=n, take=take, result="ok" if hear(audio) == p.want else "missed")
+                    break
+                emit(take_done=n, take=take, result="silent")
+            time.sleep(pause / 2)
+    phrases = [p for p in phrases if p.audio]
+    if not phrases:
+        print("bass-voice-teach: heard nothing; is the mic on?", file=sys.stderr)
+        return 1
+    emit(working=True)
+    learned, result = study(ear, phrases, old)
+    if learned:
+        bl.save(learned)
+    emit(done=result)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["run"]:
+        return run(argv[1:])
+    if argv == ["forget"]:
+        bl.path().unlink(missing_ok=True)
+        print("Bass forgot what it learned about your voice.")
+        return 0
+    if argv == ["status"]:
+        got = bl.load()
+        n = len(got.wake) + len(got.names) + len(got.whole)
+        print(f"Your voice: {n} thing{'s' if n != 1 else ''} learned" if n else "Your voice: nothing learned yet (bass voice teach)")
+        return 0
+    print("usage: bass-voice-teach run [NAME ...] | forget | status", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

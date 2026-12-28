@@ -5,6 +5,8 @@ recogniser (Vosk and the packaged model) hears them. Run by
 $BASS_VOICE_MODEL. Prints a table; exit 1 if a sleep, shutdown or cancel is
 heard where none was said, or if fewer than MIN of the phrases are right.
 """
+import importlib.machinery
+import importlib.util
 import json
 import os
 import site
@@ -35,8 +37,8 @@ NOTHING = ["what time is dinner", "turn the lights on please", "i am going to op
 VOICES = ["en-us", "en-us+m3", "en-us+f2"]
 
 
-def audio(text: str, voice: str) -> bytes:
-    wav = subprocess.run(["espeak-ng", "-v", voice, "-s", "140", "--stdout", text], capture_output=True, check=True).stdout
+def audio(text: str, voice: str, speed: int = 140, pitch: int = 50) -> bytes:
+    wav = subprocess.run(["espeak-ng", "-v", voice, "-s", str(speed), "-p", str(pitch), "--stdout", text], capture_output=True, check=True).stdout
     return subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "-", "-af", "apad=pad_dur=1.2", "-ar", "16000", "-ac", "1",
                            "-f", "s16le", "-"], input=wav, capture_output=True, check=True).stdout
 
@@ -47,6 +49,43 @@ def hear(text: str, voice: str, env: dict, args: list[str]) -> str:
     if p.returncode:
         return f"exit {p.returncode}: {p.stderr.decode()[-200:]}"
     return " ".join(x for x in ([parts[1]] if parts[1] != "-" else []) + sorted(parts[2:])) if parts[0] == "open" else parts[0]
+
+
+# Accents: other voices, each phrase said at three speeds and pitches. Bass
+# learns from two and is marked on the third (bass-voice-teach's own rule),
+# then everything it must not act on is said in the same voice.
+ACCENTS = ["en-gb", "en-gb-scotland", "en-gb-x-gbclan", "en-029", "en-us-nyc", "es", "de", "hi", "it", "fr"]
+WAYS = [(140, 50), (125, 40), (155, 58)]
+
+
+def teach(home: Path) -> bool:
+    os.environ.update(HOME=str(home))
+    for k in [k for k in os.environ if k.startswith("XDG_")]:
+        del os.environ[k]
+    loader = importlib.machinery.SourceFileLoader("teach", str(REC.with_name("bass-voice-teach")))
+    t = importlib.util.module_from_spec(importlib.util.spec_from_loader("teach", loader))
+    sys.modules["teach"] = t
+    loader.exec_module(t)
+    rec = t.recogniser()
+    m = rec.ModelLoader(rec.model_path())
+    m.run()
+    ear = t.Ear(rec, m.vosk, m.model)
+    fine, before, after, tested = True, 0, 0, 0
+    for voice in ACCENTS:
+        phrases = t.plan(ear, [], rec.open_line)
+        for p in phrases:
+            p.audio = [audio(p.show, voice, *w) for w in WAYS]
+        learned, r = t.study(ear, phrases, t.bl.Learned())
+        hear = ear.commands(learned)
+        wrong = [(x, hear(audio(x, voice))) for x in NOTHING + ["bass, good night light", "base kill it", "bass what frequency"]]
+        wrong = [w for w in wrong if w[1] != "none"]
+        bad = [w for w in wrong if w[1] in ("goodnight", "shutdown")]
+        fine &= not bad and r["after"] >= r["before"]
+        before, after, tested = before + r["before"], after + r["after"], tested + r["tested"]
+        print(f"accent {voice:16} new takes right: {r['before']}/{r['tested']} -> {r['after']}/{r['tested']}  "
+              f"learned {learned.wake} {learned.names} {learned.whole}  wrongly acted on: {wrong or 'nothing'}", flush=True)
+    print(f"accents overall: {before}/{tested} -> {after}/{tested}")
+    return fine
 
 
 def main() -> int:
@@ -74,6 +113,8 @@ def main() -> int:
                 dangerous.append((text, voice, got))
             print(f"{'ok ' if ok else 'NO '} {voice:9} {text!r:45} -> {got}" + ("" if ok else f"   (wanted {want})"), flush=True)
     print(f"{right}/{total} right; dangerous: {dangerous or 'none'}")
+    if not teach(home):
+        return 1
     return 1 if dangerous or right / total < MIN else 0
 
 

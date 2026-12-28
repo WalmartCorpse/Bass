@@ -1,7 +1,7 @@
 # Maintainer: Bass <https://github.com/WalmartCorpse/bass>
 pkgname=bass-cli
 pkgver=1.5
-pkgrel=2
+pkgrel=3
 pkgdesc='Bass command-line tool, root helper and polkit policy'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
@@ -20,6 +20,8 @@ package() {
   install -Dm755 "$src/libexec/bass-voice-recognise" "$pkgdir/usr/lib/bass/bass-voice-recognise"
   install -Dm755 "$src/libexec/bass-voice-open" "$pkgdir/usr/lib/bass/bass-voice-open"
   install -Dm755 "$src/libexec/bass-voice-vacuum" "$pkgdir/usr/lib/bass/bass-voice-vacuum"
+  install -Dm755 "$src/libexec/bass-voice-teach" "$pkgdir/usr/lib/bass/bass-voice-teach"
+  install -Dm644 "$src/libexec/bass_voice_learn.py" "$pkgdir/usr/lib/bass/bass_voice_learn.py"
   install -Dm644 "$src/libexec/bass_voice_targets.py" "$pkgdir/usr/lib/bass/bass_voice_targets.py"
   local f
   for f in "$src"/lib/*.sh; do

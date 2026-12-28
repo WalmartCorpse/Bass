@@ -855,7 +855,7 @@ J
 
 @test "the package installs everything bass voice runs" {
   local f
-  for f in bass-voice-recognise bass-voice-open bass-voice-vacuum bass_voice_targets.py; do
+  for f in bass-voice-recognise bass-voice-open bass-voice-vacuum bass-voice-teach bass_voice_targets.py bass_voice_learn.py; do
     [ -f "$BASS_REPO_DIR/packages/bass-cli/libexec/$f" ]
     grep -qF "/usr/lib/bass/$f" "$BASS_REPO_DIR/packages/bass-cli/PKGBUILD"
   done
@@ -875,7 +875,7 @@ J
 @test "zsh completion knows bass voice" {
   local c="$BASS_REPO_DIR/packages/bass-cli/completion/_bass"
   grep -qE '^modules=\(.*\bvoice\b' "$c"
-  grep -qF 'voice "listen open games vacuum shutdown status on off"' "$c"
+  grep -qF 'voice "listen open games teach vacuum shutdown status on off"' "$c"
 }
 
 @test "voice.sh and the recogniser pass their linters" {
@@ -1033,4 +1033,35 @@ line_of() { grep -nF -- "$1" "$BASS_TEST_LOG" | head -n1 | cut -d: -f1; }
   [ "$status" -eq 1 ]
   run "$BASS" voice games
   [[ "$output" == *"Deadlock"*"Steam"* ]]
+}
+
+@test "teach: Discord muted and the vacuum quiet while the window is open, then back" {
+  open_setup
+  vesktop_streams
+  mkdir -p "$BASS_ROOT/home/tester/.local/share/bass"
+  echo '{}' >"$BASS_ROOT/home/tester/.local/share/bass/vacuum.json"
+  cat >"$FB/teachwin" <<'X'
+#!/usr/bin/env bash
+printf '%s\n' "teach window $BASS_VOICE_SOURCE $*" >>"$BASS_TEST_LOG"
+X
+  chmod +x "$FB/teachwin"
+  export BASS_VOICE_TEACH_WINDOW="$FB/teachwin"
+  echo "$GOXLR_MIC" | sed 's/^/1\t/' >"$FX/sources"
+  run "$BASS" voice teach "The Great Work"
+  [ "$status" -eq 0 ]
+  assert_called "teach window $GOXLR_MIC $BASS_LIBEXEC/bass-voice-teach The Great Work"
+  wait_called "vacuum goes on"
+  [ "$(line_of 'set-source-output-mute 75 1')" -lt "$(line_of 'teach window')" ]
+  [ "$(line_of 'teach window')" -lt "$(line_of 'set-source-output-mute 75 0')" ]
+}
+
+@test "teach status and forget" {
+  open_setup
+  local f="$BASS_ROOT/home/tester/.local/share/bass/voice-learned.json"
+  mkdir -p "${f%/*}"
+  echo '{"wake": ["base"], "names": {}, "whole": {}}' >"$f"
+  run "$BASS" voice teach status
+  [[ "$output" == *"1 thing learned"* ]]
+  run "$BASS" voice teach forget
+  [ ! -e "$f" ]
 }

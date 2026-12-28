@@ -8,6 +8,8 @@ on:
     paths:
       - 'packages/bass-cli/libexec/bass-voice-recognise'
       - 'packages/bass-cli/libexec/bass_voice_targets.py'
+      - 'packages/bass-cli/libexec/bass_voice_learn.py'
+      - 'packages/bass-cli/libexec/bass-voice-teach'
       - 'scripts/voice-speech-test.py'
       - '.github/workflows/voice.yml'
   workflow_dispatch:

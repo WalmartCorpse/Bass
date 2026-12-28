@@ -58,6 +58,10 @@ class ExtrasPage(Page):
             w.setWordWrap(True)
             vlay.addWidget(w)
         self.voice_note.hide()
+        self.teach_btn = QPushButton("Teach Bass your voice")
+        self.teach_btn.setToolTip("Say a few phrases three times, so Bass learns how you say them. About two minutes.")
+        self.teach_btn.clicked.connect(self.teach_voice)
+        vlay.addWidget(self.teach_btn, 0, Qt.AlignLeft)
         self.lay.addWidget(vbox)
 
         self.boot_sound = QCheckBox("Boot sound (a short bass hit once after each start-up)")
@@ -181,6 +185,10 @@ class ExtrasPage(Page):
     def _set_startup(self, name: str, on: bool):
         self._run(lambda: self.client.set_startup(name, on))
 
+    def teach_voice(self):
+        """Its own window (bass_cc.voiceteach), opened by `bass voice teach`."""
+        start_detached(self.client.argv("voice", "teach"))
+
     def refresh(self):
         def done(res, err):
             if err or res is None:
@@ -192,6 +200,7 @@ class ExtrasPage(Page):
             talk = keys_text(voice.key) if on else "off"
             if voice is None:
                 talk = "could not be read"
+            self.teach_btn.setEnabled(voice is not None and voice.available and voice.ready)
             self.voice_keys.setText(f"Talk to Bass: <b>{talk}</b> &nbsp;&nbsp; "
                                     f"Bass Boost on/off: <b>{keys_text(boost_key)}</b>"
                                     "<br><small>Change keys in System Settings &gt; Shortcuts.</small>")

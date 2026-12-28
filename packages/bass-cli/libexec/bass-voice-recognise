@@ -16,7 +16,8 @@ exit    0 a word was printed; 3 Vosk (python-vosk) or the model
 Offline only: the model is the installed one ($BASS_VOICE_MODEL, default
 /usr/share/bass/voice/model), opened by path; Vosk is never asked for a model
 by name or language (that would download one). The recogniser only knows the
-Bass grammar: the fixed commands plus "bass open <name>" for what is installed
+Bass grammar: the fixed commands, what `bass voice teach` learned
+(bass_voice_learn: only ever opens things) plus "bass open <name>" for what is installed
 right now. Sleep, shutdown and cancel need a transcript that is exactly the
 command phrase; anything else, "[unk]" included, is none.
 
@@ -37,6 +38,7 @@ from array import array
 from typing import BinaryIO, TextIO
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import bass_voice_learn as learn_mod  # noqa: E402
 import bass_voice_targets as targets_mod  # noqa: E402
 
 # The brief's grammar plus "bass good night": the small English model may only
@@ -144,7 +146,8 @@ class Commands:
     """What can be said on this tap: the fixed commands plus what is installed
     (or, with pick, what is on the "Which one?" list)."""
 
-    def __init__(self, pick: list[str] | None = None):
+    def __init__(self, pick: list[str] | None = None, learned: learn_mod.Learned | None = None):
+        self.learned = learn_mod.load() if learned is None else learned
         ts = targets_mod.targets()
         self.pick = pick is not None
         if pick is not None:
@@ -156,10 +159,11 @@ class Commands:
     def build(self, known) -> list[str]:
         """Fill the table with what the model can hear; the Vosk grammar."""
         if self.pick:
-            self.table = targets_mod.pick_grammar(self.targets, known)
+            self.table = learn_mod.add_names(targets_mod.pick_grammar(self.targets, known), self.learned)
             return [*self.table, "cancel", "bass cancel", "never mind", "[unk]"]
-        self.table = targets_mod.grammar(self.targets, known)
-        out = list(GRAMMAR)
+        plain = targets_mod.grammar(self.targets, known)
+        self.table = learn_mod.add_names(plain, self.learned)
+        out = list(GRAMMAR) + learn_mod.grammar_lines(plain, self.learned)
         for p, ids in self.table.items():
             out += [f"bass {v} {p}" for v in targets_mod.VERBS]
             if ids == [targets_mod.DEADLOCK]:
@@ -173,7 +177,7 @@ class Commands:
                 return "cancel"
             return open_line((targets_mod.match(text, self.table), ""))
         fixed = command_for(text)
-        return fixed if fixed != "none" else open_line(targets_mod.heard_open(text, self.table))
+        return fixed if fixed != "none" else open_line(learn_mod.understand(text, self.table, self.learned))
 
 
 def warn_unhearable(find) -> None:

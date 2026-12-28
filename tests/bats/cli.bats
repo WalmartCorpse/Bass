@@ -226,7 +226,7 @@ d	e" ok true off false n null count 42 f 1.5 neg -3 s "007" empty ""'
   grep -qE 'game "[^"]*\bprompt\b[^"]*"' "$c"
   grep -qE 'boost "[^"]*\btoggle\b[^"]*"' "$c"
   grep -qE 'sound "[^"]*\bcheck\b[^"]*"' "$c"
-  grep -q 'voice "listen open games vacuum shutdown status on off"' "$c"
+  grep -q 'voice "listen open games teach vacuum shutdown status on off"' "$c"
   # third word: bass game add --all, bass game prompt on|off, bass audio hear on|off|status
   grep -qF '"game add" "--all"' "$c"
   grep -qF '"game prompt" "on off"' "$c"

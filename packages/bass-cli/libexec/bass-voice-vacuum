@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 KASA = "python-kasa==0.13.0"  # knows the RV20 Max Plus and RV30 Max
-HOLD_MAX_S = 120              # a hold never outlives this
+HOLD_MAX_S = 600              # a hold never outlives this
 CONNECT_S = 6
 
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "bass"

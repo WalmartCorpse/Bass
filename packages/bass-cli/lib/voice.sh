@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# bass voice listen | open <name> | games | vacuum [setup|forget] | shutdown |
+# bass voice listen | open <name> | games | teach [name|forget] |
+# vacuum [setup|forget] | shutdown |
 # status [--json] | on | off - Talk to Bass.
 # shellcheck shell=bash
 #
@@ -33,6 +34,11 @@
 #                   (bass_cc.voicepick) and Bass keeps listening for a name or
 #                   a number until one is left.
 #      on nothing: OSD "Didn't catch that", no ding. Bass never talks back.
+#
+# bass voice teach: the owner says each phrase three times (the window is
+# bass_cc.voiceteach, the work is bass-voice-teach) and Bass keeps which wrong
+# words it hears for them. Those only ever open things: sleep, shutdown and
+# cancel stay exactly their own words.
 #
 # The robot vacuum (once set up with `bass voice vacuum setup`): if it is
 # cleaning, bass-voice-vacuum pauses it at the tap and lets it go on when
@@ -369,6 +375,51 @@ _voice_open_typed() {
   esac
 }
 
+# bass voice teach [name ...] | forget | status. Holds the voice lock (a tap
+# of the key meanwhile does nothing), Discord's mute and the vacuum.
+_voice_teach() {
+  local rt engine rc=0
+  engine="${BASS_VOICE_TEACH:-$(_voice_lib bass-voice-teach)}"
+  case "${1:-}" in
+    forget | status) "$engine" "$1"; return ;;
+  esac
+  rt="$(_voice_rt)"
+  mkdir -p "$rt" || return 1
+  exec {_VOICE_LOCK}>"$rt/voice.lock" || return 1
+  if ! flock -n "$_VOICE_LOCK"; then
+    echo "bass voice: Bass is listening already" >&2
+    return 1
+  fi
+  trap '_voice_stop' EXIT
+  trap '_voice_stop; exit 130' INT
+  trap '_voice_stop; exit 143' TERM
+  trap '_voice_stop; exit 129' HUP
+  _voice_unmute leftover
+  rm -rf "$rt"/listen.*
+  _VOICE_TMP="$(mktemp -d "$rt/listen.XXXXXX")" || return 1
+  _voice_vacuum_hold
+  if ! _voice_mute_vesktop; then
+    _voice_stop
+    echo "bass voice: could not mute Vesktop's microphone; not listening" >&2
+    return 1
+  fi
+  local -a window=(python3 -I -m bass_cc.voiceteach)
+  [[ -n "${BASS_VOICE_TEACH_WINDOW:-}" ]] && window=("$BASS_VOICE_TEACH_WINDOW")
+  BASS_VOICE_SOURCE="$(_voice_source)" env -u LD_PRELOAD -u LD_LIBRARY_PATH "${window[@]}" "$engine" "$@" \
+    </dev/null {_VOICE_LOCK}>&- &
+  _VOICE_WINDOW=$!
+  while kill -0 "$_VOICE_WINDOW" 2>/dev/null; do
+    sleep 0.3
+    _voice_mute_vesktop || true # a call that starts meanwhile
+  done
+  wait "$_VOICE_WINDOW" || rc=$?
+  _VOICE_WINDOW=""
+  _voice_stop
+  trap - EXIT INT TERM HUP
+  exec {_VOICE_LOCK}>&-
+  return "$rc"
+}
+
 _voice_vacuum() {
   case "${1:-status}" in
     setup | forget) "${BASS_VOICE_VACUUM:-$(_voice_lib bass-voice-vacuum)}" "$1" ;;
@@ -608,6 +659,7 @@ bass_voice_main() {
   case "${1:-}" in
     open) shift; _voice_open_typed "$@"; return ;;
     games) python3 -I "$(_voice_lib bass_voice_targets.py)" --list | cut -f2,3; return ;;
+    teach) shift; _voice_teach "$@"; return ;;
     vacuum) shift; _voice_vacuum "$@"; return ;;
   esac
   for a in "$@"; do
@@ -623,7 +675,7 @@ bass_voice_main() {
     on) _voice_on ;;
     off) _voice_off ;;
     *)
-      echo "Usage: bass voice listen | open <name> | games | vacuum [setup | forget] | shutdown | status [--json] | on | off" >&2
+      echo "Usage: bass voice listen | open <name> | games | teach [name | forget] | vacuum [setup | forget] | shutdown | status [--json] | on | off" >&2
       return 2
       ;;
   esac

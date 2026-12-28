@@ -164,6 +164,7 @@ Everything new is **off until you turn it on**, so nothing extra runs in the bac
 
 - **Discord can't hear you while Bass listens** (only for those few seconds).
 - **grandMA3:** "Bass, kill frequency" refuses while grandMA3 is open and tells you to save your show and close it first. (A terminal where you set `WINEPREFIX` to the MA3 folder counts as MA3 open too.)
+- **Teach Bass your voice:** Control Center, **Extras**, *Teach Bass your voice* (or `bass voice teach`). Say each phrase three times, about two minutes. Bass keeps the wrong words it hears for yours and deletes the recordings. For one name: `bass voice teach "The Great Work"`. Sleep and shut down never loosen. `bass voice teach forget` undoes it.
 - **What Bass knows:** it looks at what is installed each time you tap, so new packs work at once. `bass voice games` lists it, and `bass voice open <name>` does the same by typing.
 - **CurseForge packs:** the Minecraft launcher opens on that pack, and you press **Play** there. A pack you have never started has to be started from CurseForge once.
 - **Robot vacuum (Tapo):** run `bass voice vacuum setup` once. If it is cleaning when you tap, it pauses until Bass is done listening. The RV20 Max Plus works on firmware 1.0.7 but not on 1.3.0. `bass voice vacuum forget` removes it.
