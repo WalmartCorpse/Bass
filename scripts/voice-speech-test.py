@@ -7,6 +7,7 @@ heard where none was said, or if fewer than MIN of the phrases are right.
 """
 import json
 import os
+import site
 import subprocess
 import sys
 import tempfile
@@ -58,7 +59,8 @@ def main() -> int:
         d = home / "Documents/curseforge/minecraft/Instances" / i
         d.mkdir(parents=True)
         (d / "minecraftinstance.json").write_text(json.dumps({"name": n, "gameVersion": "1.20.1"}))
-    env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")} | {"HOME": str(home)}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")} | {
+        "HOME": str(home), "PYTHONPATH": site.getusersitepackages()}  # vosk, whatever HOME is
     right = total = 0
     dangerous = []
     rows = [(t, w, []) for t, w in SAY] + [(t, w, ["--pick", *ALL.split()]) for t, w in PICK] + [(t, "none", []) for t in NOTHING]
