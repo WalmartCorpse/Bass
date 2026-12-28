@@ -1059,7 +1059,7 @@ X
   open_setup
   local f="$BASS_ROOT/home/tester/.local/share/bass/voice-learned.json"
   mkdir -p "${f%/*}"
-  echo '{"wake": ["base"], "names": {}, "whole": {}}' >"$f"
+  echo '{"names": {"dead luck": "dead lock"}}' >"$f"
   run "$BASS" voice teach status
   [[ "$output" == *"1 thing learned"* ]]
   run "$BASS" voice teach forget

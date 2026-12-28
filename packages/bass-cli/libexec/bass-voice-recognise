@@ -146,7 +146,7 @@ class Commands:
     """What can be said on this tap: the fixed commands plus what is installed
     (or, with pick, what is on the "Which one?" list)."""
 
-    def __init__(self, pick: list[str] | None = None, learned: learn_mod.Learned | None = None):
+    def __init__(self, pick: list[str] | None = None, learned: dict[str, str] | None = None):
         self.learned = learn_mod.load() if learned is None else learned
         ts = targets_mod.targets()
         self.pick = pick is not None
@@ -159,12 +159,12 @@ class Commands:
     def build(self, known) -> list[str]:
         """Fill the table with what the model can hear; the Vosk grammar."""
         if self.pick:
-            self.table = learn_mod.add_names(targets_mod.pick_grammar(self.targets, known), self.learned)
+            self.table = learn_mod.add(targets_mod.pick_grammar(self.targets, known), self.learned)
             return [*self.table, "cancel", "bass cancel", "never mind", "[unk]"]
         plain = targets_mod.grammar(self.targets, known)
-        self.table = learn_mod.add_names(plain, self.learned)
-        out = list(GRAMMAR) + learn_mod.grammar_lines(plain, self.learned)
-        for p, ids in self.table.items():
+        self.table = learn_mod.add(plain, self.learned)
+        out = list(GRAMMAR)
+        for p, ids in plain.items():  # what was learned is made of these words already
             out += [f"bass {v} {p}" for v in targets_mod.VERBS]
             if ids == [targets_mod.DEADLOCK]:
                 out += [f"bass open {p} {o}" for o in targets_mod.OPTIONS]
@@ -177,7 +177,7 @@ class Commands:
                 return "cancel"
             return open_line((targets_mod.match(text, self.table), ""))
         fixed = command_for(text)
-        return fixed if fixed != "none" else open_line(learn_mod.understand(text, self.table, self.learned))
+        return fixed if fixed != "none" else open_line(targets_mod.heard_open(text, self.table))
 
 
 def warn_unhearable(find) -> None:

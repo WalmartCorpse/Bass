@@ -125,3 +125,18 @@ def test_a_hundred_packs_stay_quick(home):
     assert time.monotonic() - t0 < 1
     assert len(vt.match("minecraft", table)) == 100
     assert vt.match("number one hundred", vt.pick_grammar(ts, lambda w: True)) == ["cf:100"]
+
+
+def test_half_heard_asks_instead_of_giving_up(home):
+    table = vt.grammar(vt.targets(), VOCAB.__contains__)
+    assert set(vt.match("all the mods play", table)) == {"cf:atm9", "cf:atm10"}
+    assert vt.match("dead lock sky", table) == ["steam:1422450", "cf:sf4"]
+    assert vt.match("witcher [unk] wild", table) == ["steam:292030"]
+    assert vt.match("[unk]", table) == [] == vt.match("the [unk]", table)
+
+
+def test_ordinals_and_years():
+    assert vt.words("Vault Hunters 3rd Edition") == ["vault", "hunters", "third", "edition"]
+    t = vt.Target("a", "Cyberpunk 2077", "steam")
+    said = vt.phrases([t])
+    assert "cyberpunk twenty seventy seven" in said and "cyberpunk two thousand seventy seven" in said

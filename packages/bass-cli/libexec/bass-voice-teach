@@ -75,14 +75,14 @@ class Ear:
         k.AcceptWaveform(audio)
         return json.loads(k.FinalResult()).get("text", "")
 
-    def freely(self, audio: bytes) -> str:
-        return " ".join(self._text(audio).lower().split())
-
-    def commands(self, learned: bl.Learned):
-        """audio -> the line Bass would act on, with this much learned."""
+    def commands(self, learned: dict[str, str]):
+        """audio -> (the line Bass would act on with this much learned, the words)."""
         c = self.rec.Commands(learned=learned)
         grammar = json.dumps(c.build(self.known))
-        return lambda audio: c.line_for(self._text(audio, grammar))
+        def hear(audio: bytes) -> tuple[str, str]:
+            text = " ".join(self._text(audio, grammar).lower().split())
+            return c.line_for(text), text
+        return hear
 
 
 def last_played() -> dict[str, int]:
@@ -131,52 +131,53 @@ def plan(ear: Ear, names: list[str], line_for) -> list[Phrase]:
     return out
 
 
-def better(ear: Ear, old: bl.Learned, new: bl.Learned, clips: list[tuple[Phrase, bytes]]) -> bl.Learned:
+def better(ear: Ear, old: dict[str, str], new: dict[str, str], clips: list[tuple[Phrase, bytes]]) -> dict[str, str]:
     """old plus as much of new as breaks nothing that was right."""
     before = ear.commands(old)
-    right = [(p, a) for p, a in clips if before(a) == p.want]
+    right = [(p, a) for p, a in clips if before(a)[0] == p.want]
 
-    def harmless(learned: bl.Learned) -> bool:
+    def harmless(learned: dict[str, str]) -> bool:
         hear = ear.commands(learned)
-        return all(hear(a) == p.want for p, a in right)
+        return all(hear(a)[0] == p.want for p, a in right)
 
-    everything = old.merged(new)
+    everything = bl.merged(old, new)
     if not new or harmless(everything):
         return everything
     kept = old
-    for part in new.parts():
-        if harmless(kept.merged(part)):
-            kept = kept.merged(part)
+    for heard, meant in new.items():
+        if harmless(bl.merged(kept, {heard: meant})):
+            kept = bl.merged(kept, {heard: meant})
     return kept
 
 
-def study(ear: Ear, phrases: list[Phrase], old: bl.Learned) -> tuple[bl.Learned, dict]:
+def study(ear: Ear, phrases: list[Phrase], old: dict[str, str]) -> tuple[dict[str, str], dict]:
     """(what to save, the summary)."""
     table = vt.grammar(vt.targets(), ear.known)
     clips = [(p, a) for p in phrases for a in p.audio]
     start = ear.commands(old)
-    ok = {id(a): start(a) == p.want for p, a in clips}
+    heard = {id(a): start(a) for _, a in clips}
 
     def misheard(takes) -> list[tuple[str, str]]:
-        return [(ear.freely(a), p.name) for p in phrases if p.name for a in takes(p.audio) if not ok[id(a)]]
+        return [(heard[id(a)][1], p.name) for p in phrases if p.name for a in takes(p.audio) if heard[id(a)][0] != p.want]
 
     trained = better(ear, old, bl.learn(misheard(lambda x: x[:2]), table), clips)
     after = ear.commands(trained)
     rows, was, now = [], 0, 0
     for p in phrases:
         third = p.audio[2:3]
-        now_ok = bool(third) and after(third[0]) == p.want
-        was += bool(third) and ok[id(third[0])]
-        now += now_ok
-        rows.append({"phrase": p.show, "before": sum(ok[id(a)] for a in p.audio), "takes": len(p.audio),
-                     "ok": now_ok, "fixed": not p.name})
+        line = after(third[0])[0] if third else ""
+        was += bool(third) and heard[id(third[0])][0] == p.want
+        now += line == p.want
+        # right, or Bass asks and the right one is on the list, or neither
+        asks = not p.name or set(p.want.split("\t")[2:]) <= set(line.split("\t")[2:])
+        rows.append({"phrase": p.show, "ok": line == p.want, "asks": bool(p.name and asks), "fixed": not p.name})
     final = better(ear, trained, bl.learn(misheard(lambda x: x[2:]), table), clips)
     return final, summary(rows, was, now, sum(1 for p in phrases if len(p.audio) >= TAKES), final)
 
 
-def summary(rows: list[dict], was: int, now: int, tested: int, learned: bl.Learned) -> dict:
+def summary(rows: list[dict], was: int, now: int, tested: int, learned: dict[str, str]) -> dict:
     return {"rows": rows, "before": was, "after": now, "tested": tested,
-            "learned": len(learned.wake) + len(learned.names) + len(learned.whole)}
+            "learned": len(learned)}
 
 
 # ---- recording ---------------------------------------------------------------------
@@ -228,7 +229,7 @@ def run(names: list[str], record=record, pause: float = 0.7) -> int:
                 audio, peak = record(rec)
                 if peak >= rec.SPEECH_DBFS:
                     p.audio.append(audio)
-                    emit(take_done=n, take=take, result="ok" if hear(audio) == p.want else "missed")
+                    emit(take_done=n, take=take, result="ok" if hear(audio)[0] == p.want else "missed")
                     break
                 emit(take_done=n, take=take, result="silent")
             time.sleep(pause / 2)
@@ -252,8 +253,7 @@ def main(argv: list[str]) -> int:
         print("Bass forgot what it learned about your voice.")
         return 0
     if argv == ["status"]:
-        got = bl.load()
-        n = len(got.wake) + len(got.names) + len(got.whole)
+        n = len(bl.load())
         print(f"Your voice: {n} thing{'s' if n != 1 else ''} learned" if n else "Your voice: nothing learned yet (bass voice teach)")
         return 0
     print("usage: bass-voice-teach run [NAME ...] | forget | status", file=sys.stderr)

@@ -242,6 +242,7 @@ def _year(n: int) -> str | None:
     return None
 
 
+ORDINALS = {str(n): w for n, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth".split(), 1)}
 ROMAN = {"ii": "two", "iii": "three", "iv": "four", "vi": "six", "vii": "seven", "viii": "eight", "ix": "nine"}
 
 
@@ -250,6 +251,7 @@ def words(name: str) -> list[str]:
     s = re.sub(r"[\u2122\u00ae\u00a9]", "", s)
     s = re.sub(r"([a-z])([A-Z])", r"\1 \2", s)      # RLCraft stays, SkyBlock -> Sky Block
     s = re.sub(r"\b[vV]?\d+(?:\.\d+)+\b", " ", s)     # version numbers are not said
+    s = re.sub(r"\b(\d+)(?:st|nd|rd|th)\b", lambda m: ORDINALS.get(m.group(1), m.group(1)), s, flags=re.I)  # 3rd Edition
     s = re.sub(r"(\d+)", r" \1 ", s).lower()
     out = []
     for w in re.findall(r"[a-z']+|\d+", s):
@@ -267,6 +269,8 @@ def names_to_say(t: Target) -> list[list[str]]:
     out = [words(t.name), words(t.name.lower())]
     head = re.split(r":| [-\u2013\u2014|(\[] ?", t.name)[0]
     out += [words(head)] + [words(a) for a in t.aliases]
+    for y in re.findall(r"\b20[1-9]\d\b", t.name):  # 2077: also "two thousand seventy seven"
+        out.insert(2, words(re.sub(rf"\b{y}\b", f"two thousand {number_words(int(y) % 100)}", t.name)))
     uniq = []
     for ws in out:
         if ws and ws not in uniq:
@@ -303,7 +307,7 @@ def phrases(ts: list[Target]) -> dict[str, list[str]]:
 
     for t in ts:
         for k, ws in enumerate(names_to_say(t)):
-            for p in spans(ws, whole_only=t.kind == "app" or k >= 3):
+            for p in spans(ws, whole_only=t.kind == "app" or k >= 4):
                 add(p, t.id)
         if t.kind in ("cf", "prism"):
             for p in ("minecraft", "modded minecraft", "minecraft modded"):
@@ -373,14 +377,36 @@ def pick_grammar(ts: list[Target], known: Callable[[str], bool]) -> dict[str, li
     return out
 
 
+def near(text: str, table: dict[str, list[str]]) -> list[str]:
+    """Half heard ("portal sky", "cyber punk two [unk]"): the things named by
+    the parts that are names. Parts that agree narrow it down; parts that do
+    not are all offered, so Bass asks which one instead of giving up."""
+    ws, i, parts = text.split(), 0, []
+    while i < len(ws):
+        j = next((j for j in range(len(ws), i, -1) if " ".join(ws[i:j]) in table), None)
+        if j is None:
+            i += 1
+            continue
+        parts.append(table[" ".join(ws[i:j])])
+        i = j
+    if not parts:
+        return []
+    both = [x for x in parts[0] if all(x in p for p in parts)]
+    return both or list(dict.fromkeys(x for p in parts for x in p))
+
+
 def match(text: str, table: dict[str, list[str]]) -> list[str]:
-    """The ids for what was heard. Exact first; else the things whose phrases
-    cover every heard word that means something."""
+    """The ids for what was heard. Exact first; then the things whose phrases
+    cover every heard word that means something; then near()."""
+    return sure(text, table) or near(text, table)
+
+
+def sure(text: str, table: dict[str, list[str]]) -> list[str]:
     text = " ".join(text.split())
     if text in table:
         return list(table[text])
-    said = [w for w in text.split() if w not in WEAK and w != "[unk]"]
-    if not said:
+    said = [w for w in text.split() if w not in WEAK]
+    if not said or "[unk]" in said:
         return []
     have: dict[str, set[str]] = {}
     for p, ids in table.items():

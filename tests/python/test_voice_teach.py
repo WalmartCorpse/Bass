@@ -35,75 +35,61 @@ def home(tmp_path, monkeypatch):
 
 
 def ids(text, learned):
-    found = bl.understand(text, bl.add_names(TABLE, learned), learned)
+    found = bl.vt.heard_open(text, bl.add(TABLE, learned))
     return found[0] if found else None
 
 
-def test_one_taught_phrase_helps_the_others():
-    got = bl.learn([("base open dead luck", "dead lock")], TABLE)
-    assert got.wake == ["base"] and got.names == {"dead luck": "dead lock"}
-    assert ids("base open dead luck", got) == ["steam:1422450"]
-    assert ids("base play portal", got) == ["steam:400"]
-    assert ids("bass open dead luck", got) == ["steam:1422450"]
+def test_the_same_mishearing_opens_the_right_thing_next_time():
+    got = bl.learn([("bass open portal luck", "dead lock"), ("bass play the craft", "minecraft")], TABLE)
+    assert got == {"portal luck": "dead lock", "the craft": "minecraft"}
+    assert ids("bass open portal luck", got) == ["steam:1422450"]
+    assert ids("bass launch portal luck", got) == ["steam:1422450"]
+    assert ids("bass open the craft", got) == ["cf:a", "cf:b"]
 
 
-def test_a_sentence_with_no_clear_verb_is_kept_whole():
-    got = bl.learn([("base oh pen mine craft", "minecraft")], TABLE)
-    assert got.whole and ids("base oh pen mine craft", got) == ["cf:a", "cf:b"]
-
-
-@pytest.mark.parametrize("heard", ["bass kill frequency", "base open good night", "pace goodnight", "bass open cancel",
-                                   "[unk] open dead", ""])
-def test_nothing_near_sleep_or_shutdown_is_ever_learned(heard):
-    assert not bl.learn([(heard, "dead lock")], TABLE)
+@pytest.mark.parametrize("heard", ["bass kill frequency", "bass open good night", "bass open cancel", "goodnight",
+                                   "bass open [unk]", "bass open portal [unk]", "[unk] open portal luck", "", "bass open"])
+def test_nothing_near_sleep_or_shutdown_and_nothing_vague_is_learned(heard):
+    assert bl.learn([(heard, "dead lock")], TABLE) == {}
 
 
 def test_a_file_edited_by_hand_cannot_loosen_shutdown(home):
     bl.path().parent.mkdir(parents=True)
-    bl.path().write_text(json.dumps({"wake": ["base", "kill"], "names": {"kill frequency": "portal"}, "whole": "x"}))
-    assert not bl.load() or bl.load().names == {}
-    rec = load("rec_t", "bass-voice-recognise")
-    c = rec.Commands(learned=bl.Learned(wake=["base"]))
+    bl.path().write_text(json.dumps({"names": {"kill frequency": "portal", "the look": "portal", "x": 3}}))
+    assert bl.load() == {"the look": "portal"}
+    for broken in ("[]", "{", '{"names": []}'):
+        bl.path().write_text(broken)
+        assert bl.load() == {}
+    c = load("rec_t", "bass-voice-recognise").Commands(learned={"the look": "portal"})
     c.build(lambda w: True)
-    assert c.line_for("base kill frequency") == "none" and c.line_for("base goodnight") == "none"
+    for text in ("base kill frequency", "bass kill it", "bass open kill frequency", "bass goodnight portal"):
+        assert c.line_for(text) not in ("goodnight", "shutdown")
     assert c.line_for("bass kill frequency") == "shutdown"
 
 
-def test_a_real_name_is_never_taken_over():
-    got = bl.learn([("bass open portal", "dead lock")], TABLE)
-    assert got.names == {} and ids("bass open portal", bl.Learned(names={"portal": "dead lock"})) == ["steam:400"]
+def test_a_real_name_is_never_taken_over_even_one_installed_later():
+    assert bl.learn([("bass open portal", "dead lock")], TABLE) == {}
+    assert ids("bass open portal", {"portal": "dead lock"}) == ["steam:400"]
+    assert bl.add(TABLE | {"sky": ["cf:s"]}, {"sky": "portal"})["sky"] == ["cf:s"]
 
 
 def test_saved_and_merged(home):
-    a = bl.Learned(["base"], {"dead luck": "dead lock"})
-    bl.save(a)
-    assert bl.load() == a
-    assert bl.load().merged(bl.Learned(["pace"], {"dead look": "dead lock"})).names.keys() == {"dead luck", "dead look"}
-    many = bl.Learned(names={f"name {i}": "portal" for i in range(200)})
-    assert len(a.merged(many).names) == bl.MAX_EACH
+    bl.save({"dead luck": "dead lock"})
+    assert bl.load() == {"dead luck": "dead lock"}
+    many = {f"name {i}": "portal" for i in range(200)}
+    assert len(bl.merged(bl.load(), many)) == bl.MAX_KEPT
 
 
 class FakeEar:
-    """An accent: each clip is (what the open model hears). The command model
-    hears it only if the grammar has it."""
+    """An accent: each clip is the words the command model lands on."""
 
     def __init__(self, rec):
-        self.rec, self.known = rec, lambda w: w in "bass base open dead lock luck look portal kill frequency goodnight".split()
-
-    def freely(self, audio):
-        return audio.decode()
+        self.rec, self.known = rec, lambda w: w in "bass open dead lock luck portal kill frequency goodnight the".split()
 
     def commands(self, learned):
         c = self.rec.Commands(learned=learned)
-        grammar = set(c.build(self.known))
-        table = c.table
-
-        def hear(audio):
-            t = audio.decode()
-            ws = t.split()
-            can = t in grammar or (ws[0] in ["bass", *learned.wake] and ws[1] == "open" and " ".join(ws[2:]) in table)
-            return c.line_for(t if can else "[unk]")
-        return hear
+        c.build(self.known)
+        return lambda audio: (c.line_for(audio.decode()), audio.decode())
 
 
 def test_marked_on_the_take_it_did_not_learn_from(home):
@@ -112,15 +98,15 @@ def test_marked_on_the_take_it_did_not_learn_from(home):
     ear = FakeEar(rec)
     phrases = teach.plan(ear, [], rec.open_line)
     assert [p.show for p in phrases] == ["Bass, goodnight", "Bass, kill frequency", "Bass, open Deadlock", "Bass, open Portal"]
-    say = {"Bass, goodnight": [b"bass goodnight"] * 3, "Bass, kill frequency": [b"base kill frequency"] * 3,
-           "Bass, open Deadlock": [b"base open dead luck"] * 3,
-           "Bass, open Portal": [b"bass open portal", b"bass open portal", b"base open portal"]}
+    say = {"Bass, goodnight": ["bass goodnight"] * 3, "Bass, kill frequency": ["bass kill the"] * 3,
+           "Bass, open Deadlock": ["bass open the luck"] * 3,
+           "Bass, open Portal": ["bass open portal", "bass open portal", "bass open luck luck"]}
     for p in phrases:
-        p.audio = [bytes(a) for a in say[p.show]]
-    learned, r = teach.study(ear, phrases, bl.Learned())
-    assert (r["before"], r["after"], r["tested"]) == (1, 3, 4)
-    assert [x["ok"] for x in r["rows"]] == [True, False, True, True]
-    assert learned.wake == ["base"] and "frequency" not in str(learned)
+        p.audio = [bytes(a, "ascii") for a in say[p.show]]
+    learned, r = teach.study(ear, phrases, {})
+    assert (r["before"], r["after"], r["tested"]) == (1, 2, 4)  # Portal's third take was new to it: no credit
+    assert [x["ok"] for x in r["rows"]] == [True, False, True, False]
+    assert learned == {"the luck": "dead lock", "luck luck": "portal"}
 
 
 def test_what_breaks_a_right_take_is_dropped(home):
@@ -128,10 +114,9 @@ def test_what_breaks_a_right_take_is_dropped(home):
 
     class Ear:
         def commands(self, learned):
-            return lambda a: "bad" if "base" in learned.wake else "good"
+            return lambda a: ("bad" if "x y" in learned else "good", "")
     p = teach.Phrase("x", "good", "portal")
-    new = bl.Learned(["base"], {"dead luck": "dead lock"})
-    assert teach.better(Ear(), bl.Learned(), new, [(p, b"")]) == bl.Learned([], {"dead luck": "dead lock"})
+    assert teach.better(Ear(), {}, {"x y": "portal", "dead luck": "dead lock"}, [(p, b"")]) == {"dead luck": "dead lock"}
 
 
 def test_the_window_follows_the_engine(home, tmp_path):

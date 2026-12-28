@@ -22,6 +22,7 @@ from .countdown_window import CYAN, FAINT, FIELD, PURPLE, PURPLE_HI, STYLE, TEXT
 INTRO = ("Bass shows a phrase. Say it the way you normally would, three times each. It takes about two minutes.\n\n"
          "Talk like you would mid-game: same mic, same spot. Discord can't hear you while this is open. "
          "Recordings are thrown away at the end; only the words Bass mixed up are kept.")
+WIDTH = 620
 DOTS = {"": "#3a3e5c", "now": CYAN, "ok": PURPLE, "missed": "#e0a83b"}
 
 
@@ -78,13 +79,20 @@ class TeachWindow(QDialog):
         lay.addLayout(buttons)
         for w in (self.say, self.dots, self.rows, self.bar):
             w.hide()
-        self.setFixedWidth(620)
+        self.setFixedWidth(WIDTH)
         self.proc = QProcess(self)
         self.proc.setProcessEnvironment(QProcessEnvironment.systemEnvironment())
         self.proc.readyReadStandardOutput.connect(self._read)
         self.proc.readyReadStandardError.connect(self._read_error)
         self.proc.finished.connect(self._ended)
         self.proc.errorOccurred.connect(lambda _e: self._ended(1))
+
+        self._fit()
+
+    def _fit(self) -> None:
+        """As tall as the wrapped text needs (Qt's own size hint cuts it)."""
+        self.layout().activate()
+        self.setFixedHeight(self.layout().totalHeightForWidth(WIDTH))
 
     def start(self) -> None:
         self.main.hide()
@@ -110,6 +118,10 @@ class TeachWindow(QDialog):
             self.bar.setRange(0, len(e["plan"]) * e["takes"])
             for w in (self.say, self.dots, self.bar):
                 w.show()
+            longest = max((p[0] for p in e["plan"]), key=len)  # one height for every phrase
+            self.say.setText(f"\u201c{longest}\u201d")
+            self._show_dots("")
+            self._fit()
         elif "say" in e:
             if e["take"] == 1 and len(self.marks) >= 3:
                 self.marks = []
@@ -150,14 +162,14 @@ class TeachWindow(QDialog):
         lines = []
         for r in d["rows"]:
             mark, color = ("\u2713", PURPLE_HI) if r["ok"] else ("\u2022", "#e0a83b")
-            note = "" if r["ok"] else " \u2013 say this one slower" if r["fixed"] else " \u2013 may still take two tries"
+            note = "" if r["ok"] else " \u2013 say this one slower" if r["fixed"] else " \u2013 Bass will ask which one" if r.get("asks") else " \u2013 may take two tries"
             lines.append(f"<div style='margin:3px 0'><span style='color:{color}'><b>{mark}</b></span>&nbsp; "
                          f"{html.escape(r['phrase'])}<span style='color:{FAINT}'>{note}</span></div>")
         self.rows.setText("".join(lines))
         self.rows.show()
         self.detail.setText(f"On takes it hadn't learned from: {before} of {n} right before, {after} of {n} now.")
         self.other.setText("Done")
-        self.adjustSize()
+        self._fit()
 
     def _ended(self, code: int, *_) -> None:
         if self.finished_ok or not self.isVisible():
@@ -167,6 +179,7 @@ class TeachWindow(QDialog):
         self.title.setText("That didn't work")
         self.detail.setText(self._error.strip().split("\n")[-1].replace("bass-voice-teach: ", "") or f"The recogniser stopped ({code}).")
         self.other.setText("Close")
+        self._fit()
 
     def done(self, result: int) -> None:
         if self.proc.state() != QProcess.NotRunning:
