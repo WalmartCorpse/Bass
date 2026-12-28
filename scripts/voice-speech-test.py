@@ -75,6 +75,21 @@ def teach(home: Path) -> bool:
         phrases = t.plan(ear, [], rec.open_line)
         for p in phrases:
             p.audio = [audio(p.show, voice, *w) for w in WAYS]
+        c = rec.Commands(learned=t.bl.Learned())
+        g = c.build(ear.known)
+        opens = [x for x in g if x.startswith("bass ") and x.split()[1] in t.vt.VERBS]
+        def conf(a, gr):
+            k = ear.vosk.KaldiRecognizer(ear.model, 16000, json.dumps(gr)); k.SetWords(True); k.AcceptWaveform(a)
+            d = json.loads(k.FinalResult()); w = d.get("result", [])
+            return d.get("text", ""), round(sum(x["conf"] for x in w) / len(w), 2) if w else 0, round(min((x["conf"] for x in w), default=0), 2)
+        for p in phrases:
+            for a in p.audio:
+                x = conf(a, g)
+                if c.line_for(x[0]) != p.want:
+                    y = conf(a, opens)
+                    print(f"DIAG {voice} {p.show!r} unk={x} nounk={y} {'FIX' if c.line_for(y[0]) == p.want else 'bad'}")
+        for x in NOTHING + ["bass kill it", "yeah he is behind you", "one more game then bed", "can you hear me now"]:
+            print(f"DIAG-NEG {voice} {x!r} nounk={conf(audio(x, voice), opens)}")
         learned, r = t.study(ear, phrases, t.bl.Learned())
         hear = ear.commands(learned)
         wrong = [(x, hear(audio(x, voice))) for x in NOTHING + ["bass, good night light", "base kill it", "bass what frequency"]]
