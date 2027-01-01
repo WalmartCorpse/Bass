@@ -1,0 +1,11 @@
+[Unit]
+Description=Bass disk check (looks weekly, checks monthly)
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+RandomizedDelaySec=1h
+AccuracySec=10min
+
+[Install]
+WantedBy=timers.target

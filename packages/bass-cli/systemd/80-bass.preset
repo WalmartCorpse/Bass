@@ -1,1 +1,2 @@
 enable bass-boost-reset.service
+enable bass-disk-check.timer

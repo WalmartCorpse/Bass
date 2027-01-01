@@ -1,7 +1,7 @@
 # Maintainer: Bass <https://github.com/WalmartCorpse/bass>
 pkgname=bass-cli
 pkgver=1.6
-pkgrel=2
+pkgrel=3
 pkgdesc='Bass command-line tool, root helper and polkit policy'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
@@ -45,6 +45,11 @@ package() {
     "$pkgdir/usr/lib/systemd/system/bass-boost-reset.service"
   install -Dm644 "$src/systemd/bass-boost-restore.service" \
     "$pkgdir/usr/lib/systemd/user/bass-boost-restore.service"
+  install -Dm755 "$src/libexec/bass-disk-check" "$pkgdir/usr/lib/bass/bass-disk-check"
+  install -Dm644 "$src/systemd/bass-disk-check.service" \
+    "$pkgdir/usr/lib/systemd/system/bass-disk-check.service"
+  install -Dm644 "$src/systemd/bass-disk-check.timer" \
+    "$pkgdir/usr/lib/systemd/system/bass-disk-check.timer"
   install -Dm755 "$src/libexec/bass-bootreport" "$pkgdir/usr/lib/bass/bass-bootreport"
   install -Dm755 "$src/libexec/bass-show-hold" "$pkgdir/usr/lib/bass/bass-show-hold"
   install -Dm755 "$src/libexec/bass-eee-off" "$pkgdir/usr/lib/bass/bass-eee-off"

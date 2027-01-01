@@ -105,7 +105,7 @@ gamepid() { sed -n 's/^systemd-run .*--unit=bass-game-boost-\([0-9]*\) .*/\1/p' 
   assert_called "fakegame -x"
   pid="$(gamepid)"
   [ -n "$pid" ]
-  assert_called "systemd-run --user --quiet --collect --unit=bass-game-helper-$pid-detective -- /usr/bin/bass-game --helper detective $pid 0"
+  assert_called "systemd-run --user --quiet --collect --nice=10 -p CPUWeight=20 --unit=bass-game-helper-$pid-detective -- /usr/bin/bass-game --helper detective $pid 0"
   dir="$(sed -n 's/^DETECTIVE=//p' "$BASS_ROOT/game-record")"
   [[ "$dir" == "$DET/570/"*"-$pid" ]]
   [[ "${dir##*/}" =~ ^[0-9]{8}-[0-9]{6}-[0-9]+$ ]]
@@ -129,7 +129,7 @@ gamepid() { sed -n 's/^systemd-run .*--unit=bass-game-boost-\([0-9]*\) .*/\1/p' 
   ! grep -q log_duration "$BASS_ROOT/game-env" || false
   [ -d "$STUT/570" ]
   pid="$(gamepid)"
-  assert_called "systemd-run --user --quiet --collect --unit=bass-game-helper-$pid-detective -- /usr/bin/bass-game --helper detective $pid 0"
+  assert_called "systemd-run --user --quiet --collect --nice=10 -p CPUWeight=20 --unit=bass-game-helper-$pid-detective -- /usr/bin/bass-game --helper detective $pid 0"
   [ -f "$DET/570/$(ls "$DET/570")/session" ]
   # MANGOHUD=1: the overlay's config file stays read
   "$BASS" game set 570 mangohud=1
@@ -168,7 +168,7 @@ gamepid() { sed -n 's/^systemd-run .*--unit=bass-game-boost-\([0-9]*\) .*/\1/p' 
   [ ! -e "$STUT" ]
   [ "$(grep -c '^mangohud' "$BASS_TEST_LOG")" -eq 1 ]
   pid="$(gamepid)"
-  assert_called "systemd-run --user --quiet --collect --unit=bass-game-helper-$pid-detective -- /usr/bin/bass-game --helper detective $pid 0"
+  assert_called "systemd-run --user --quiet --collect --nice=10 -p CPUWeight=20 --unit=bass-game-helper-$pid-detective -- /usr/bin/bass-game --helper detective $pid 0"
 }
 
 @test "the detective helper passes the game's cache folders and DETECTIVE_PROC_EVERY (default and bad value: 2)" {

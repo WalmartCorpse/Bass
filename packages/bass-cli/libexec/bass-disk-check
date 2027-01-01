@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# bass-disk-check - read every file on the system drive once a month and
+# compare it with its checksum (a Btrfs scrub), so damage is found while a
+# backup still has the good copy. Runs as root from bass-disk-check.service.
+#
+# The timer fires weekly; a check that finished less than 25 days ago means
+# there is nothing to do. So one cut short by a shutdown is tried again next
+# week instead of next month.
+#
+# It never runs beside a game, Boost or Show Mode: it waits for them to end,
+# and pauses (cancel, later resume) when one starts.
+#
+# Result, one line in /var/lib/bass/disk-check, readable by everyone:
+#   ok <epoch> | bad <epoch>
+# "bad" also tells whoever is logged in; Control Center shows it until a
+# later check is clean. It changes nothing on the drive by itself, apart from
+# what a scrub always does: repair a block that has a second good copy.
+set -u
+
+if [[ -n "${BASS_ROOT:-}" ]]; then
+  # shellcheck disable=SC1091
+  . "${BASS_LIB:?}/common.sh" || exit 1
+else
+  # shellcheck disable=SC1091
+  . /usr/lib/bass/common.sh || exit 1
+fi
+
+MAX_AGE=$((25 * 86400))
+WAIT="${BASS_DISK_CHECK_WAIT:-60}" # between looks while a game runs
+POLL="${BASS_DISK_CHECK_POLL:-5}"  # between looks while the check runs
+out="$(bass_path /var/lib/bass/disk-check)"
+job=""
+
+busy() {
+  local f
+  [[ "$(bass_state_get boost)" == on || "$(bass_state_get show)" == on ]] && return 0
+  for f in "$(bass_path /run/user)"/*/bass/game-run/*; do
+    [[ "${f##*/}" =~ ^[0-9]+$ ]] && kill -0 "${f##*/}" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+wait_idle() {
+  while busy; do sleep "$WAIT"; done
+}
+
+pause() {
+  btrfs scrub cancel / >/dev/null 2>&1
+  [[ -z "$job" ]] || wait "$job"
+  job=""
+}
+
+tell() {
+  local uid user
+  while read -r uid user _; do
+    [[ "$uid" =~ ^[0-9]+$ ]] && ((uid >= 1000)) && [[ -n "$user" ]] || continue
+    systemd-run --user --machine="$user@" --quiet --collect -- \
+      notify-send --app-name=Bass --icon=dialog-warning --urgency=critical "Bass found damaged files on your drive" \
+      "Back up what matters now. Then open Control Center for what to do next." >/dev/null 2>&1 || true
+  done < <(loginctl list-users --no-legend 2>/dev/null)
+}
+
+[[ "$(stat -f -c %T "$(bass_path /)" 2>/dev/null)" == btrfs || -n "${BASS_DISK_CHECK_FORCE:-}" ]] || exit 0
+now="$(date +%s)"
+if read -r state when _ 2>/dev/null <"$out" && [[ "$state" == ok && "$when" =~ ^[0-9]+$ ]] &&
+  ((when <= now && now - when < MAX_AGE)); then
+  exit 0
+fi
+
+trap 'pause; exit 0' TERM INT HUP
+verb=start
+while :; do
+  wait_idle
+  # -c 3: only when nothing else wants the drive (where its scheduler listens)
+  btrfs scrub "$verb" -B -c 3 / >/dev/null 2>&1 &
+  job=$!
+  paused=0
+  while kill -0 "$job" 2>/dev/null; do
+    if busy; then
+      pause
+      paused=1
+      break
+    fi
+    sleep "$POLL" &
+    wait $!
+  done
+  ((paused)) || break
+  verb=resume
+done
+wait "$job"
+rc=$?
+job=""
+# 0: done. 3: done, and something could not be repaired. Anything else: it did
+# not run to the end, which says nothing about the drive.
+if ((rc != 0 && rc != 3)); then
+  echo "bass-disk-check: the check did not finish (btrfs: $rc)" >&2
+  exit 1
+fi
+mkdir -p "${out%/*}"
+# The status covers the whole check, also the part before a pause.
+if ((rc == 0)) && btrfs scrub status / 2>/dev/null | grep -q '^Error summary: *no errors found'; then
+  echo "ok $(date +%s)" >"$out"
+else
+  echo "bad $(date +%s)" >"$out"
+  tell
+fi
+chmod 644 "$out"

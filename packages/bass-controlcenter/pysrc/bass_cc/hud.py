@@ -75,6 +75,7 @@ class FrameLog:
         self.cols: dict[str, int] = {}
         self.rows: deque[tuple[float, float]] = deque()  # seconds into the log, frame time in ms
         self.last = 0.0
+        self.low, self.low_at = 0.0, None  # worked out once a second: it sorts a whole minute of frames
 
     def _newest(self):
         best, when = None, self.since - 2
@@ -102,6 +103,7 @@ class FrameLog:
                 return
             self.path, self.rest, self.cols = p, "", {}
             self.rows.clear()
+            self.low_at = None
         if not self.f:
             return
         lines = (self.rest + self.f.read()).split("\n")
@@ -128,40 +130,59 @@ class FrameLog:
         if not self.rows or now - self.last > STALE:
             return None
         end = self.rows[-1][0]
-        recent = [ms for at, ms in self.rows if end - at <= 1.0]
+        recent = []
+        for at, ms in reversed(self.rows):  # newest first: the older minute is not looked at
+            if end - at > 1.0:
+                break
+            recent.append(ms)
         if self.sampled:
             avg = sum(1000 / ms for ms in recent) / len(recent)
         else:
             avg = 1000 * len(recent) / sum(recent)
-        return avg, self._low()
+        if self.low_at is None or not 0 <= now - self.low_at < 0.9:
+            self.low, self.low_at = self._low(), now
+        return avg, self.low
 
     def _low(self) -> float:
         """The frame rate that the slowest 1% of frames stay under."""
-        frames = sorted(((ms, 1 / ms if self.sampled else 1.0) for _at, ms in self.rows), reverse=True)
-        left = 0.01 * sum(w for _ms, w in frames)
-        for ms, w in frames:
-            left -= w
+        frames = sorted((ms for _at, ms in self.rows), reverse=True)
+        left = 0.01 * (sum(1 / ms for ms in frames) if self.sampled else len(frames))
+        for ms in frames:
+            left -= 1 / ms if self.sampled else 1
             if left <= 0:
                 return 1000 / ms
-        return 1000 / frames[-1][0]
+        return 1000 / frames[-1]
 
     def trace(self, n: int) -> list[float]:
         """The worst frame time in each of n slices of the last 10 seconds."""
         if not self.rows:
             return []
         end, out = self.rows[-1][0], [0.0] * n
-        for at, ms in self.rows:
+        for at, ms in reversed(self.rows):
+            if at < end - 10.5:
+                break
             i = int((at - (end - 10)) / 10 * n)
             if 0 <= i <= n:
                 out[min(i, n - 1)] = max(out[min(i, n - 1)], ms)
         return out
 
 
+_cpu_sensor: Path | None = None
+
+
 def cpu_temp() -> float | None:
+    global _cpu_sensor
+    if _cpu_sensor:  # found before: read just that file
+        try:
+            return int(_cpu_sensor.read_text()) / 1000
+        except (OSError, ValueError):
+            _cpu_sensor = None
     for d in glob.glob("/sys/class/hwmon/hwmon*"):
         try:
             if Path(d, "name").read_text().strip() in ("k10temp", "zenpower"):
-                return int(Path(d, "temp1_input").read_text()) / 1000
+                value = int(Path(d, "temp1_input").read_text()) / 1000
+                _cpu_sensor = Path(d, "temp1_input")
+                return value
         except (OSError, ValueError):
             continue
     return None

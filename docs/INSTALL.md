@@ -3,7 +3,7 @@
 ## 1. Download the ISO
 
 1. Open **https://github.com/WalmartCorpse/bass/actions** (signed in to GitHub).
-2. Click the newest run with a **green check** on branch `bass-1.0`.
+2. Click the newest run with a **green check** on branch `bass-1.0` that has **bass-iso** under Artifacts. Normal updates are built without one; ask Claude for an ISO build (a commit with `[iso]` in its message).
 3. Scroll to **Artifacts** and download **bass-iso**. You get a .zip, about 4–6 GB.
 4. Unzip it. Inside are `bass-1.6-x86_64.iso` and a `.sha256` file.
 5. Optional check, on Nobara, in the folder you unzipped to:
@@ -286,6 +286,13 @@ With two monitors, every game that starts through Bass gets a slim strip along t
 - **Ping** is the ping to the internet (1.1.1.1), not to the game's own server; games don't tell that.
 - **Switch it off:** Control Center, **Speed & screens**, *Show FPS, temperatures and ping on the second monitor while a game runs*, or *Put Discord below them*.
 - The FPS come from MangoHud, which Bass then loads into the game without showing it. If a game ever refuses to start with it, switch the HUD off and tell Claude which game.
+
+### Monthly disk check
+
+On by itself. About once a month Bass reads every file on the system drive and compares it with its checksum, so damage shows up while a backup still has the good copy. It waits for games, Bass Boost and Show Mode to end, and pauses when one starts. You only hear from it if it finds something: a notification, and a red bar in Control Center.
+
+- Last result: `cat /var/lib/bass/disk-check` (`ok` or `bad`, then the time in seconds).
+- Switch it off: `sudo systemctl disable --now bass-disk-check.timer`.
 
 ### Less sound delay in games
 

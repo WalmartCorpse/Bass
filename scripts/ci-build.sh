@@ -49,6 +49,38 @@ for d in "$src"/packages/aur/*/ "$src"/packages/bass-*/; do
   [ -f "$d/PKGBUILD" ] && pending+=("$d")
 done
 
+# Packages from packages/aur that an earlier run built (prebuilt/<name>/, the
+# workflow's cache; its key changes with their files, this script and the
+# week). Used as they are; new ones are put there for the next run. Bass's own
+# packages are always built.
+prebuilt="$src/prebuilt"
+mkdir -p "$prebuilt"
+
+# add_built <file>...: put packages in the output and the local repo.
+add_built() {
+  cp -a "$@" "$out"/
+  chown builder: "$out"/*.pkg.tar.zst
+  su builder -c "repo-add '$out/bass-local.db.tar.zst' $(printf "'%s' " "$@")"
+  if [ "$local_repo_ready" -eq 0 ]; then
+    printf '\n[bass-local]\nSigLevel = Optional TrustAll\nServer = file://%s\n' "$out" >> /etc/pacman.conf
+    local_repo_ready=1
+  fi
+  pacman -Sy --noconfirm
+}
+
+todo=()
+for d in "${pending[@]}"; do
+  name=$(basename "$d")
+  have=("$prebuilt/$name"/*.pkg.tar.zst)
+  if [[ "$d" == "$src/packages/aur/"* ]] && [ ${#have[@]} -gt 0 ]; then
+    echo "$name: built by an earlier run, used again"
+    add_built "${have[@]}"
+  else
+    todo+=("$d")
+  fi
+done
+pending=("${todo[@]}")
+
 # Build order: some mirrored packages depend on others from this repo (for
 # example goxlr-utility-ui needs goxlr-utility) and are not in any other repo.
 # Build what we can, retry the failures after each pass, stop when a full pass
@@ -70,14 +102,12 @@ while [ ${#pending[@]} -gt 0 ]; do
     if su builder -c "cd '$work/$name' && PKGDEST='$work/dest-$name' makepkg ${flags[*]}"; then
       echo "::endgroup::"
       built_any=1
-      cp -a "$work/dest-$name"/*.pkg.tar.zst "$out"/
-      # Add only the package(s) just built to the local repo for later builds.
-      su builder -c "repo-add '$out/bass-local.db.tar.zst' '$work'/dest-$name/*.pkg.tar.zst"
-      if [ "$local_repo_ready" -eq 0 ]; then
-        printf '\n[bass-local]\nSigLevel = Optional TrustAll\nServer = file://%s\n' "$out" >> /etc/pacman.conf
-        local_repo_ready=1
+      # only the package(s) just built
+      add_built "$work/dest-$name"/*.pkg.tar.zst
+      if [[ "$d" == "$src/packages/aur/"* ]]; then
+        mkdir -p "$prebuilt/$name"
+        cp "$work/dest-$name"/*.pkg.tar.zst "$prebuilt/$name"/
       fi
-      pacman -Sy --noconfirm
       cleanup_after_build "$name"
     else
       echo "::endgroup::"

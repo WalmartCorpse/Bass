@@ -40,6 +40,18 @@ jobs:
           sudo docker image prune --all --force
           df -h /
 
+      # The packages in packages/aur rarely change but take most of the build.
+      # Keep the built ones until their files or the build scripts change, and
+      # at most for the calendar week, so they are rebuilt against new Arch
+      # libraries. scripts/ci-build.sh takes what it finds here.
+      - name: Week number for the package cache
+        run: echo "WEEK=$(date -u +%G-%V)" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: prebuilt
+          key: aur-${{ env.WEEK }}-${{ hashFiles('packages/aur/**', 'scripts/ci-build.sh', 'scripts/ci-build-job.sh', 'scripts/ci-portable-flags.sh', 'scripts/ci-cachyos-repos.sh') }}
+
       - name: Build in an archlinux container
         # scripts/ci-build-job.sh does the repo setup, tests, dependency check
         # and package build (see the script for the CachyOS repo method).
@@ -135,10 +147,12 @@ jobs:
   # build-time repo, see iso/pacman.conf), boots it in QEMU/OVMF/KVM, and
   # uploads it as the `bass-iso` workflow artifact (14 days). Not published as
   # a release: release assets are limited to 2 GiB and the ISO is larger.
-  # Not on pull requests (1-2 hours of runner time).
+  # Only when asked for, with [iso] in the commit message (or by hand from the
+  # Actions page): a PC that runs Bass updates from the packages, and the ISO
+  # with its boot and install tests is 1-2 hours of runner time.
   iso:
     needs: build
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[iso]'))
     runs-on: ubuntu-latest
     timeout-minutes: 300
     permissions:

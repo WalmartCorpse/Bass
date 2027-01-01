@@ -119,11 +119,11 @@ odd_wantedby() {
     \( -name '*.service' -o -name '*.timer' -o -name '*.socket' -o -name '*.path' -o -name '*.slice' \) -print)
 }
 
-@test "the only newly enabled unit is bass-net-measure.timer" {
+@test "the only newly enabled units are bass-net-measure.timer and bass-disk-check.timer" {
   local new
   [ "$(enabled_units "$BASS_REPO_DIR" | wc -l)" -ge 15 ]
   new="$(new_enabled "$BASS_REPO_DIR")"
-  [ "$new" = bass-net-measure.timer ] || { echo "newly enabled: $new" >&2; return 1; }
+  [ "$new" = "$(printf '%s\n' bass-disk-check.timer bass-net-measure.timer)" ] || { echo "newly enabled: $new" >&2; return 1; }
 }
 
 @test "no new unit file has WantedBy= other than timers.target" {

@@ -699,6 +699,9 @@ Have ready: one Proton story game started through Bass with 7.1 on (not a compet
 - [ ] **D18e. Does it help?** *Measure* the game before and after preparing, both times after *Clean up* of the shader caches. **Record** the spikes.
 - [ ] **D18f. VR with the cable.** Set up, *Turn on with the USB cable*, connect, start one VR game. Pass: picture, sound and both controllers work. **Record** how it feels.
 - [ ] **D18g. VR over Wi-Fi.** *Turn on (Wi-Fi)*, connect, *Check the connection*. **Record** the sentence. In the game, `sudo nft list table inet bass_vr` shows the table and `bass net shape status` does not say *on now*. Close WiVRn on the PC. Pass: the table is gone and `firewall-cmd --get-zone-of-interface=tailscale0` says *no zone*.
+- [ ] **D18h. Lighter helpers.** In a game with the HUD on: `systemctl --user list-units 'bass-game-helper*'`, then `systemd-cgtop --user -n 3 -d 5 | grep -i bass`. **Record** the %CPU of each.
+- [ ] **D18i. Disk check.** `sudo systemctl start bass-disk-check`, then `sudo btrfs scrub status /`. Start a game. Pass: within 10 s the status says *aborted* (paused); after quitting it goes on within about a minute. At the end `cat /var/lib/bass/disk-check` starts with *ok*. **Record** how long it took.
+- [ ] **D18j. Start-up time.** **Record** `systemd-analyze; systemd-analyze blame | head -15; systemd-analyze critical-chain`.
 
 ## E. Safety checks
 

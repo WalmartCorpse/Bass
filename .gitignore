@@ -3,3 +3,4 @@ out/
 *.pkg.tar.zst
 __pycache__/
 .pytest_cache/
+prebuilt/

@@ -132,7 +132,7 @@ game_pid() { grep -o 'bass-game-boost-[0-9]*' "$BASS_TEST_LOG" | head -1 | sed '
   local pid
   pid="$(game_pid)"
   [[ "$pid" =~ ^[0-9]+$ ]]
-  assert_called "systemd-run --user --quiet --collect --unit=bass-game-helper-$pid-winclass -- /usr/bin/bass-game --helper winclass $pid 60"
+  assert_called "systemd-run --user --quiet --collect --nice=10 -p CPUWeight=20 --unit=bass-game-helper-$pid-winclass -- /usr/bin/bass-game --helper winclass $pid 60"
   # the helper starts after the game was started
   [ "$(grep -n -- "--unit=bass-game-730-$pid " "$BASS_TEST_LOG" | cut -d: -f1)" -lt \
     "$(grep -n "^systemd-run .*helper-$pid-winclass" "$BASS_TEST_LOG" | cut -d: -f1)" ]

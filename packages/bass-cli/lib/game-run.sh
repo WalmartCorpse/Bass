@@ -131,12 +131,13 @@ bass_game_running() {
 
 # bass_run_helper <name> <pid> <delay>: start the game's helper <name> in its
 # own user unit, outside Steam's process tree and libraries, and add it to
-# HELPERS. 2 on bad arguments; 1 if there is no record or it cannot start.
+# HELPERS. It gets processor time only after the game and everything else has
+# had theirs (nice, CPUWeight). 2 on bad arguments; 1 if there is no record or it cannot start.
 bass_run_helper() {
   local name="$1" pid="$2" delay="$3" have
   [[ "$name" =~ ^[a-z][a-z0-9]*$ && "$pid" =~ ^[0-9]+$ && "$delay" =~ ^[0-9]+$ ]] || return 2
   [[ -f "$(bass_run_dir)/$pid" ]] || return 1
-  env -u LD_PRELOAD -u LD_LIBRARY_PATH systemd-run --user --quiet --collect \
+  env -u LD_PRELOAD -u LD_LIBRARY_PATH systemd-run --user --quiet --collect --nice=10 -p CPUWeight=20 \
     --unit="bass-game-helper-$pid-$name" -- "${BASS_GAME_SELF:-/usr/bin/bass-game}" --helper "$name" "$pid" "$delay" \
     </dev/null >/dev/null 2>&1 || return 1
   have="$(bass_run_get "$pid" HELPERS)"

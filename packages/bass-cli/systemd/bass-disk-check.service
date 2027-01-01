@@ -1,0 +1,12 @@
+[Unit]
+Description=Bass monthly disk check (reads every file, finds damage early)
+ConditionACPower=true
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/bass/bass-disk-check
+Nice=19
+CPUWeight=10
+IOSchedulingClass=idle
+KillMode=mixed
+TimeoutStopSec=20

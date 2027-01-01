@@ -242,6 +242,7 @@ assert yaml.safe_load(open(os.path.join(d, "displaymanager-bass.conf")))["displa
 import sys, yaml
 w = yaml.safe_load(open(sys.argv[1]))
 j = w["jobs"]["iso"]
+assert "workflow_dispatch" in j["if"] and "[iso]" in j["if"] and "pull_request" not in j["if"]
 assert j["needs"] == "build" or j["needs"] == ["build"]
 steps = j["steps"]
 uses = [s.get("uses", "") for s in steps]

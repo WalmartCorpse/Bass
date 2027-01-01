@@ -205,8 +205,8 @@ SH
     bass_run_get 4242 HELPERS && bass_game_teardown 4242'
   [ "$status" -eq 0 ]
   [ "$output" = "ntsync winclass" ]
-  assert_called "systemd-run --user --quiet --collect --unit=bass-game-helper-4242-ntsync -- /usr/bin/bass-game --helper ntsync 4242 30"
-  assert_called "systemd-run --user --quiet --collect --unit=bass-game-helper-4242-winclass -- /usr/bin/bass-game --helper winclass 4242 60"
+  assert_called "systemd-run --user --quiet --collect --nice=10 -p CPUWeight=20 --unit=bass-game-helper-4242-ntsync -- /usr/bin/bass-game --helper ntsync 4242 30"
+  assert_called "systemd-run --user --quiet --collect --nice=10 -p CPUWeight=20 --unit=bass-game-helper-4242-winclass -- /usr/bin/bass-game --helper winclass 4242 60"
   assert_called "systemctl --user stop --no-block bass-game-helper-4242-ntsync.service bass-game-helper-4242-winclass.service"
 }
 
@@ -424,7 +424,7 @@ ntsync_tree() {
   local pid
   pid="$(grep -x '[0-9]*' "$BASS_ROOT/pid-during")" # bass-game's pid names its record
   [[ "$pid" =~ ^[0-9]+$ ]]
-  grep -qx "systemd-run --user --quiet --collect --unit=bass-game-helper-$pid-ntsync -- /usr/bin/bass-game --helper ntsync $pid 30" "$BASS_TEST_LOG"
+  grep -qx "systemd-run --user --quiet --collect --nice=10 -p CPUWeight=20 --unit=bass-game-helper-$pid-ntsync -- /usr/bin/bass-game --helper ntsync $pid 30" "$BASS_TEST_LOG"
   # no app id (or 0): no helper
   : >"$BASS_TEST_LOG"
   run "$GAME" fakegame

@@ -558,3 +558,33 @@ def test_sidebar_rows_line_up_without_a_theme_icon(qapp):
         ic = w.nav.item(i).icon()
         assert not ic.isNull(), w.nav.item(i).text()
         assert ic.actualSize(QSize(22, 22)) == QSize(22, 22)
+
+
+# -- 1.6-3 ----------------------------------------------------------------------------
+
+def test_only_the_open_page_is_made_and_it_is_kept(qapp):
+    from bass_cc.app import ControlCenter
+    w = ControlCenter(FakeClient())
+    assert list(w.pages.made) == [0]
+    w.nav.setCurrentRow(3)
+    first = w.pages[3]
+    w.nav.setCurrentRow(0)
+    w.nav.setCurrentRow(3)
+    assert sorted(w.pages.made) == [0, 3] and w.pages[3] is first
+    assert w.stack.currentWidget().widget() is first
+    _wait(qapp, lambda: False, 0.2)
+
+
+def test_banner_when_the_disk_check_found_damage(qapp, tmp_path, monkeypatch):
+    from bass_cc.app import ControlCenter
+    monkeypatch.setenv("BASS_ROOT", str(tmp_path))
+    (tmp_path / "var/lib/bass").mkdir(parents=True)
+    f = tmp_path / "var/lib/bass/disk-check"
+    f.write_text("bad 1767250000\n")
+    w = ControlCenter(FakeClient())
+    _wait(qapp, lambda: not w.banner.isHidden())
+    assert "damaged" in w.banner.text()
+    f.write_text("ok 1767250000\n")
+    w = ControlCenter(FakeClient())
+    _wait(qapp, lambda: False, 0.3)
+    assert w.banner.isHidden()

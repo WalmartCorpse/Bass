@@ -8,6 +8,7 @@ with available=False, never an exception.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass, field
 from typing import Callable
@@ -452,6 +453,14 @@ class BassClient:
     def boot_report(self) -> BootReportStatus:
         rc, d = self._json("report", "status")
         return BootReportStatus(available=False) if rc == 3 else _pick(BootReportStatus, d)
+
+    def disk_damaged(self) -> bool:
+        """The monthly disk check (bass-disk-check) found damage."""
+        try:
+            with open(os.environ.get("BASS_ROOT", "") + "/var/lib/bass/disk-check", encoding="utf-8") as f:
+                return f.read(16).startswith("bad ")
+        except OSError:
+            return False
 
     def ma3(self) -> Ma3Status:
         rc, d = self._json("ma3", "status")
