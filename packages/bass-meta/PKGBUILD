@@ -6,7 +6,7 @@
 # CI checks that they share a version base, so pacman cannot split them.
 pkgname=bass-meta
 pkgver=1.6
-pkgrel=1
+pkgrel=2
 pkgdesc='Bass 1.6 - meta package (dependency list only)'
 arch=('x86_64')
 url='https://github.com/WalmartCorpse/bass'
