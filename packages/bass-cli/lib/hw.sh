@@ -97,8 +97,8 @@ _hw_check() {
     active) echo "CPU driver: amd-pstate active. Good." ;;
     *) echo "CPU driver: amd-pstate is '$ps' (active gives the fastest boost response)." ;;
   esac
-  echo "Optional, owner-tested only: PBO + Curve Optimizer (Tweaker > Advanced CPU Settings > Precision Boost Overdrive)."
-  echo "Start with all cores -10 and test stability; Bass never changes BIOS settings itself."
+  echo "CPU undervolt and GPU clocks: Bass can find the best ones itself (bass oc start, or Speed & screens)."
+  echo "Leave PBO and Curve Optimizer on Auto in the BIOS for that; Bass never changes BIOS settings."
 }
 
 bass_hw_main() {

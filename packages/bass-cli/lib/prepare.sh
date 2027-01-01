@@ -48,6 +48,7 @@ _prepare_start() {
   c="$(_prepare_cache "$id")" || bass_die 1 "game $id is not installed."
   name="$(_game_name "$id")"
   bass_game_running && bass_die 1 "a game is running. Prepare works while nobody plays."
+  [[ -e "$(bass_path /var/lib/bass/oc/active)" ]] && bass_die 1 "automatic overclocking is still testing this PC. Wait, or stop it: bass oc stop"
   _prepare_running && bass_die 1 "Bass is already preparing a game. Wait, or stop it: bass prepare stop"
   root="$(bass_path "$(_game_steam_root)")"
   systemd-run --user --quiet --collect --unit="$_PREPARE_UNIT" --slice=bass.slice -p Nice=10 -- \

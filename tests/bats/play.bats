@@ -203,6 +203,15 @@ fake_delay() {
   grep -q "^systemd-run --user --quiet --collect --unit=bass-prepare .*--steam $H/.local/share/Steam --cache $LIBS/shadercache/570 --state $H/.local/state/bass/prepare/570.json --run-dir $RUN$" "$BASS_TEST_LOG"
 }
 
+@test "bass prepare refuses while the overclocking search runs" {
+  idle
+  mkdir -p "$BASS_ROOT/var/lib/bass/oc" "$LIBS/shadercache/570"
+  : >"$BASS_ROOT/var/lib/bass/oc/active"
+  run "$BASS" prepare 570
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"overclocking is still testing"* ]]
+}
+
 @test "bass prepare refuses while a game runs" {
   idle
   mkdir -p "$RUN" && : >"$RUN/$BASHPID"

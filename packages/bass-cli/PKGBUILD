@@ -1,12 +1,12 @@
 # Maintainer: Bass <https://github.com/WalmartCorpse/bass>
 pkgname=bass-cli
 pkgver=1.6
-pkgrel=3
+pkgrel=4
 pkgdesc='Bass command-line tool, root helper and polkit policy'
 arch=('any')
 url='https://github.com/WalmartCorpse/bass'
 license=('GPL-3.0-or-later')
-depends=('bash' 'polkit' 'jq' 'pacman-contrib' 'python' 'dmidecode' 'bubblewrap' 'sbctl' 'terminus-font' 'qrencode' 'kbd' 'gzip' 'coreutils' 'util-linux' 'btrfs-progs' 'arch-install-scripts' 'ethtool' 'restic' 'libsecret' 'libnotify' 'python-gobject' 'kde-cli-tools' 'systemd' 'procps-ng' 'libpulse' 'at-spi2-core')
+depends=('bash' 'polkit' 'jq' 'pacman-contrib' 'python' 'dmidecode' 'bubblewrap' 'sbctl' 'terminus-font' 'qrencode' 'kbd' 'gzip' 'coreutils' 'util-linux' 'btrfs-progs' 'arch-install-scripts' 'ethtool' 'restic' 'libsecret' 'libnotify' 'python-gobject' 'kde-cli-tools' 'systemd' 'procps-ng' 'libpulse' 'at-spi2-core' 'python-numpy')
 install=bass-cli.install
 source=()
 
@@ -33,6 +33,12 @@ package() {
   install -Dm755 "$src/libexec/bass-audio-delay" "$pkgdir/usr/lib/bass/bass-audio-delay"
   install -Dm755 "$src/libexec/bass-prepare" "$pkgdir/usr/lib/bass/bass-prepare"
   install -Dm755 "$src/libexec/bass-detective" "$pkgdir/usr/lib/bass/bass-detective"
+  for f in bass-oc bass-oc-cpuload bass-oc-gpuload; do
+    install -Dm755 "$src/libexec/$f" "$pkgdir/usr/lib/bass/$f"
+  done
+  for f in bass-oc bass-oc-tune bass-oc-resume; do
+    install -Dm644 "$src/systemd/$f.service" "$pkgdir/usr/lib/systemd/system/$f.service"
+  done
   install -Dm644 "$src/polkit/org.bass.root.policy" \
     "$pkgdir/usr/share/polkit-1/actions/org.bass.root.policy"
   install -Dm644 "$src/completion/_bass" \

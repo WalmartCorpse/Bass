@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""bass-oc-gpuload - a GPU load that checks its own answers (bass oc).
+
+Usage: bass-oc-gpuload --seconds S [--mode all|core|mem] [--expect HASH]
+                       [--any-gpu] [--size WxH] [--mem-mib N]
+
+OpenGL 4.3 through EGL's device platform: no window, no desktop session, so
+it also runs at boot. Only libEGL is needed (ctypes). It uses an NVIDIA GPU;
+--any-gpu takes whatever EGL offers (the tests run it on Mesa's software one).
+
+  core  a scene drawn off screen (long fragment shader, textures, blending;
+        2560x1080, the owner's main screen), read back by a compute shader
+        that folds every pixel's bits into one number
+  mem   large buffers copied inside video memory, then checked word by word
+  all   both in turn (default)
+
+The same scene on the same GPU gives the same bits, so the number must be the
+same on every round and equal to --expect (taken at stock settings). The
+memory score matters as much as the check: GDDR6X repairs errors by sending
+again, so memory pushed too far gets slower before it gets wrong.
+
+Prints {"fps", "mem_gbs", "errors", "hash", "renderer"}. Exit 0 all right, 1
+wrong pixels or words, 2 bad usage, 3 no usable GPU, 4 the driver lost it.
+"""
+import argparse
+import ctypes as C
+import json
+import sys
+import time
+
+QUAD = """#version 430 core
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p*2.0-1.0, 0.0, 1.0); }
+"""
+SCENE = """#version 430 core
+layout(binding=0) uniform sampler2D tex;
+layout(location=0) uniform int layer;
+layout(location=1) uniform int steps;
+layout(location=2) uniform vec2 size;
+out vec4 color;
+void main(){
+  vec2 uv = gl_FragCoord.xy / size;
+  vec3 p = vec3(uv * 3.0 - 1.5, float(layer) * 0.37 + 0.2);
+  vec4 acc = vec4(0.0);
+  for (int i = 0; i < steps; i++) {
+    p = abs(p) / max(dot(p, p), 0.05) - vec3(0.71, 0.53, 0.62);
+    vec4 t = textureLod(tex, p.xy * 0.13 + uv, float(i & 3));
+    acc += t * (0.5 + 0.5 * sin(dot(p, vec3(1.7, 2.3, 3.1))));
+  }
+  color = vec4(acc.rgb / float(steps), 0.5);
+}
+"""
+FOLD = """#version 430 core
+layout(local_size_x=8, local_size_y=8) in;
+layout(rgba32f, binding=0) readonly uniform image2D img;
+layout(std430, binding=0) buffer Out { uint sum_a; uint sum_b; };
+void main(){
+  ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(c, imageSize(img)))) return;
+  uvec4 b = floatBitsToUint(imageLoad(img, c));
+  uint k = uint(c.x) * 73856093u ^ uint(c.y) * 19349663u;
+  uint h = (b.x ^ k) * 2654435761u + (b.y ^ (k >> 7)) * 2246822519u + (b.z ^ (k << 3)) * 3266489917u + b.w;
+  atomicAdd(sum_a, h); atomicAdd(sum_b, (h ^ (h >> 15)) * 668265263u);
+}
+"""
+# word i of the source buffer, checked in the far copy
+FILL = """#version 430 core
+layout(local_size_x=256) in;
+layout(std430, binding=0) writeonly buffer B { uint w[]; };
+layout(location=0) uniform uint seed;
+void main(){ uint i = gl_GlobalInvocationID.x * 4u + gl_GlobalInvocationID.y * 262144u;
+  for (uint k = 0u; k < 4u; k++) { uint n = i + k; uint x = (n ^ seed) * 2654435761u; w[n] = x ^ (x >> 16); } }
+"""
+CHECK = """#version 430 core
+layout(local_size_x=256) in;
+layout(std430, binding=0) readonly buffer B { uint w[]; };
+layout(std430, binding=1) buffer E { uint bad; };
+layout(location=0) uniform uint seed;
+void main(){ uint i = gl_GlobalInvocationID.x * 4u + gl_GlobalInvocationID.y * 262144u;
+  for (uint k = 0u; k < 4u; k++) { uint n = i + k; uint x = (n ^ seed) * 2654435761u;
+    if (w[n] != (x ^ (x >> 16))) atomicAdd(bad, 1u); } }
+"""
+
+
+class NoGpu(Exception):
+    pass
+
+
+class Lost(Exception):
+    pass
+
+
+class GL:
+    """The few EGL and OpenGL calls needed, looked up through EGL."""
+
+    def __init__(self, any_gpu: bool):
+        try:
+            egl = C.CDLL("libEGL.so.1")
+        except OSError as e:
+            raise NoGpu(str(e)) from e
+        egl.eglGetProcAddress.restype = C.c_void_p
+        egl.eglGetProcAddress.argtypes = [C.c_char_p]
+        self.egl = egl
+        vp, i, u, s, f = C.c_void_p, C.c_int, C.c_uint, C.c_ssize_t, C.c_float
+        for name, res, args in (
+                ("eglInitialize", u, (vp, vp, vp)), ("eglBindAPI", u, (u,)),
+                ("eglChooseConfig", u, (vp, vp, vp, i, vp)), ("eglCreateContext", vp, (vp, vp, vp, vp)),
+                ("eglMakeCurrent", u, (vp, vp, vp, vp)), ("eglTerminate", u, (vp,))):
+            fn = getattr(egl, name)
+            fn.restype, fn.argtypes = res, list(args)
+        self._decl(vp, i, u, s, f)
+        query = self._raw("eglQueryDevicesEXT", u, i, vp, vp)
+        display = self._raw("eglGetPlatformDisplayEXT", vp, u, vp, vp)
+        if not query or not display:
+            raise NoGpu("EGL has no device platform")
+        devs, n = (vp * 16)(), i(0)
+        if not query(16, devs, C.byref(n)) or not n.value:
+            raise NoGpu("EGL found no device")
+        why = []
+        for k in range(n.value):
+            name = self._open(display(0x313F, devs[k], None))
+            if name and (any_gpu or "nvidia" in name.lower()):
+                self.renderer = name
+                return
+            why.append(name or "no OpenGL 4.3")
+        raise NoGpu("no NVIDIA GPU through EGL (" + ", ".join(why) + ")")
+
+    def _raw(self, name, res, *args):
+        p = self.egl.eglGetProcAddress(name.encode())
+        return C.CFUNCTYPE(res, *args)(p) if p else None
+
+    def _decl(self, vp, i, u, s, f):
+        self.sigs = {
+            "GetString": (C.c_char_p, u), "GetError": (u,), "Finish": (None,), "CreateShader": (u, u),
+            "ShaderSource": (None, u, i, vp, vp), "CompileShader": (None, u), "GetShaderiv": (None, u, u, vp),
+            "GetShaderInfoLog": (None, u, i, vp, vp), "CreateProgram": (u,), "AttachShader": (None, u, u),
+            "LinkProgram": (None, u), "GetProgramiv": (None, u, u, vp), "UseProgram": (None, u),
+            "GenTextures": (None, i, vp), "BindTexture": (None, u, u), "TexStorage2D": (None, u, i, u, i, i),
+            "TexSubImage2D": (None, u, i, i, i, i, i, u, u, vp), "GenerateMipmap": (None, u),
+            "TexParameteri": (None, u, u, i), "GenFramebuffers": (None, i, vp), "BindFramebuffer": (None, u, u),
+            "FramebufferTexture2D": (None, u, u, u, u, i), "CheckFramebufferStatus": (u, u),
+            "GenVertexArrays": (None, i, vp), "BindVertexArray": (None, u), "Viewport": (None, i, i, i, i),
+            "Enable": (None, u), "BlendFunc": (None, u, u), "ClearColor": (None, f, f, f, f), "Clear": (None, u),
+            "DrawArrays": (None, u, i, i), "Uniform1i": (None, i, i), "Uniform1ui": (None, i, u),
+            "Uniform2f": (None, i, f, f), "BindImageTexture": (None, u, u, i, C.c_ubyte, i, u, u),
+            "GenBuffers": (None, i, vp), "BindBuffer": (None, u, u), "BufferData": (None, u, s, vp, u),
+            "BindBufferBase": (None, u, u, u), "GetBufferSubData": (None, u, s, s, vp),
+            "BufferSubData": (None, u, s, s, vp), "CopyBufferSubData": (None, u, u, s, s, s),
+            "DispatchCompute": (None, u, u, u), "MemoryBarrier": (None, u)}
+
+    def _open(self, dpy):
+        e = self.egl
+        if not dpy or not e.eglInitialize(dpy, None, None):
+            return None
+        e.eglBindAPI(0x30A2)  # desktop OpenGL
+        cfg, n = C.c_void_p(), C.c_int(0)
+        # any surface type: nothing is ever shown
+        attr = (C.c_int * 5)(0x3033, 0, 0x3040, 0x0008, 0x3038)
+        e.eglChooseConfig(dpy, attr, C.byref(cfg), 1, C.byref(n))
+        ctx = e.eglCreateContext(dpy, cfg if n.value else None, None,
+                                 (C.c_int * 7)(0x3098, 4, 0x30FB, 3, 0x30FD, 1, 0x3038))
+        if not ctx or not e.eglMakeCurrent(dpy, None, None, ctx):
+            e.eglTerminate(dpy)
+            return None
+        for name, (res, *args) in self.sigs.items():
+            fn = self._raw("gl" + name, res, *args)
+            if not fn:
+                return None
+            setattr(self, name, fn)
+        return f"{self.GetString(0x1F00).decode()} {self.GetString(0x1F01).decode()}"
+
+    def ok(self):
+        e = self.GetError()
+        if e:
+            raise Lost(f"OpenGL error 0x{e:04x}")
+
+    def program(self, *shaders) -> int:
+        pr = self.CreateProgram()
+        for kind, src in shaders:
+            sh = self.CreateShader(kind)
+            text = C.c_char_p(src.encode())
+            self.ShaderSource(sh, 1, C.byref(text), None)
+            self.CompileShader(sh)
+            good = C.c_int(0)
+            self.GetShaderiv(sh, 0x8B81, C.byref(good))
+            if not good.value:
+                log = C.create_string_buffer(2048)
+                self.GetShaderInfoLog(sh, 2048, None, log)
+                raise NoGpu("shader: " + log.value.decode(errors="replace"))
+            self.AttachShader(pr, sh)
+        self.LinkProgram(pr)
+        good = C.c_int(0)
+        self.GetProgramiv(pr, 0x8B82, C.byref(good))
+        if not good.value:
+            raise NoGpu("a shader program does not link")
+        return pr
+
+    def one(self, gen) -> int:
+        x = C.c_uint(0)
+        gen(1, C.byref(x))
+        return x.value
+
+
+class Load:
+    LAYERS = 4
+
+    def __init__(self, gl: GL, w: int, h: int, mem_mib: int):
+        self.gl, self.w, self.h = gl, w, h
+        g = gl
+        self.scene = g.program((0x8B31, QUAD), (0x8B30, SCENE))
+        self.fold = g.program((0x91B9, FOLD))
+        g.BindVertexArray(g.one(g.GenVertexArrays))
+        tex = g.one(g.GenTextures)
+        g.BindTexture(0x0DE1, tex)
+        n = 1024
+        g.TexStorage2D(0x0DE1, 11, 0x8058, n, n)
+        px = bytearray(n * n * 4)
+        x = 2463534242
+        for k in range(0, len(px), 4):
+            x ^= (x << 13) & 0xFFFFFFFF
+            x ^= x >> 17
+            x ^= (x << 5) & 0xFFFFFFFF
+            px[k:k + 4] = x.to_bytes(4, "little")
+        g.TexSubImage2D(0x0DE1, 0, 0, 0, n, n, 0x1908, 0x1401, (C.c_char * len(px)).from_buffer(px))
+        g.GenerateMipmap(0x0DE1)
+        g.TexParameteri(0x0DE1, 0x2801, 0x2703)
+        self.tex = tex
+        self.target = g.one(g.GenTextures)
+        g.BindTexture(0x0DE1, self.target)
+        g.TexStorage2D(0x0DE1, 1, 0x8814, w, h)
+        fbo = g.one(g.GenFramebuffers)
+        g.BindFramebuffer(0x8D40, fbo)
+        g.FramebufferTexture2D(0x8D40, 0x8CE0, 0x0DE1, self.target, 0)
+        if g.CheckFramebufferStatus(0x8D40) != 0x8CD5:
+            raise NoGpu("no float render target")
+        self.out = self._buffer(8)
+        self.steps = 24
+        self.passes = self.drawn = 1
+        self.size = mem_mib << 20
+        self.bufs = []
+        g.ok()
+
+    def _buffer(self, size: int) -> int:
+        g = self.gl
+        b = g.one(g.GenBuffers)
+        g.BindBuffer(0x90D2, b)
+        g.BufferData(0x90D2, size, None, 0x88EA)
+        return b
+
+    def frame(self) -> str:
+        """Draw the scene `passes` times over itself; the folded number of the
+        last one's pixels (the same however many passes)."""
+        g = self.gl
+        start = time.perf_counter()
+        g.Viewport(0, 0, self.w, self.h)
+        g.ClearColor(0, 0, 0, 0)
+        g.BindTexture(0x0DE1, self.tex)
+        g.Enable(0x0BE2)
+        g.BlendFunc(0x0302, 0x0303)
+        g.UseProgram(self.scene)
+        g.Uniform1i(1, self.steps)
+        g.Uniform2f(2, self.w, self.h)
+        for _ in range(self.passes):
+            g.Clear(0x4000)
+            for layer in range(self.LAYERS):
+                g.Uniform1i(0, layer)
+                g.DrawArrays(4, 0, 3)
+        g.MemoryBarrier(0xFFFFFFFF)
+        zero = (C.c_uint * 2)(0, 0)
+        g.BindBuffer(0x90D2, self.out)
+        g.BufferSubData(0x90D2, 0, 8, zero)
+        g.BindBufferBase(0x90D2, 0, self.out)
+        g.BindImageTexture(0, self.target, 0, 0, 0, 0x88B8, 0x8814)
+        g.UseProgram(self.fold)
+        g.DispatchCompute((self.w + 7) // 8, (self.h + 7) // 8, 1)
+        g.MemoryBarrier(0xFFFFFFFF)
+        g.Finish()
+        g.BindBuffer(0x90D2, self.out)
+        g.GetBufferSubData(0x90D2, 0, 8, zero)
+        g.ok()
+        self.drawn = self.passes
+        if time.perf_counter() - start < 0.012 and self.passes < 1024:
+            self.passes *= 2  # a fast GPU must not spend its time waiting for the next frame
+        return f"{zero[0]:08x}{zero[1]:08x}"
+
+    def _words(self, program: int, seed: int):
+        g = self.gl
+        g.UseProgram(program)
+        g.Uniform1ui(0, seed)
+        # 256 * 4 words a group, 256 groups a row: 1 MiB a row
+        g.DispatchCompute(256, self.size >> 20, 1)
+        g.MemoryBarrier(0xFFFFFFFF)
+
+    def mem_setup(self):
+        g = self.gl
+        self.fill, self.check = g.program((0x91B9, FILL)), g.program((0x91B9, CHECK))
+        self.bufs = [self._buffer(self.size) for _ in range(3)]
+        self.bad = self._buffer(4)
+        self.copies = 2
+        g.ok()
+
+    def copy(self, seed: int) -> tuple[float, float, int]:
+        """Fill, copy round the three buffers, check: bytes, seconds, bad words."""
+        g = self.gl
+        if not self.bufs:
+            self.mem_setup()
+        g.BindBufferBase(0x90D2, 0, self.bufs[0])
+        self._words(self.fill, seed)
+        g.Finish()
+        t, src = time.perf_counter(), 0
+        for _ in range(self.copies):
+            dst = (src + 1) % 3
+            g.BindBuffer(0x8F36, self.bufs[src])
+            g.BindBuffer(0x8F37, self.bufs[dst])
+            g.CopyBufferSubData(0x8F36, 0x8F37, 0, 0, self.size)
+            src = dst
+        g.Finish()
+        secs = time.perf_counter() - t
+        g.MemoryBarrier(0xFFFFFFFF)
+        bad = C.c_uint(0)
+        g.BindBuffer(0x90D2, self.bad)
+        g.BufferSubData(0x90D2, 0, 4, C.byref(bad))
+        g.BindBufferBase(0x90D2, 0, self.bufs[src])
+        g.BindBufferBase(0x90D2, 1, self.bad)
+        self._words(self.check, seed)
+        g.Finish()
+        g.BindBuffer(0x90D2, self.bad)
+        g.GetBufferSubData(0x90D2, 0, 4, C.byref(bad))
+        g.ok()
+        if secs < 0.05 and self.copies < 512:
+            self.copies *= 2  # long enough to time
+        return 2.0 * self.size * self.copies, secs, bad.value
+
+
+def run(o) -> dict:
+    w, h = (int(x) for x in o.size.split("x"))
+    gl = GL(o.any_gpu)
+    load = Load(gl, w, h, o.mem_mib)
+    res = {"fps": 0.0, "mem_gbs": 0.0, "errors": 0, "hash": "", "renderer": gl.renderer}
+    ref = o.expect
+    if o.mode != "mem" and not ref:
+        # no stock number yet: two frames must at least agree with each other
+        ref = load.frame()
+    frames = draw = 0.0
+    rates: list[float] = []
+    seed, turn = 1, 0
+    end = time.monotonic() + o.seconds
+    while time.monotonic() < end and not res["errors"]:
+        if o.mode == "core" or (o.mode == "all" and turn % 2 == 0):
+            stop = min(end, time.monotonic() + 2.0)
+            while True:
+                t = time.perf_counter()
+                got = load.frame()
+                if load.drawn == load.passes:  # not one that was too short to time
+                    draw += time.perf_counter() - t
+                    frames += load.drawn
+                if got != ref:
+                    res["errors"] += 1
+                    break
+                if time.monotonic() >= stop:
+                    break
+            res["hash"] = ref
+        else:
+            stop = min(end, time.monotonic() + 2.0)
+            while True:
+                copies = load.copies if load.bufs else 0
+                size, secs, bad = load.copy(seed)
+                seed = (seed * 48271) % 2147483647
+                if bad:
+                    res["errors"] += 1
+                    break
+                if copies == load.copies and secs > 0:  # not a run that was too short to time
+                    rates.append(size / secs / 1e9)
+                if time.monotonic() >= stop:
+                    break
+        turn += 1
+    if draw:
+        res["fps"] = round(frames / draw, 3)
+    if rates:
+        res["mem_gbs"] = round(sorted(rates)[len(rates) // 2], 3)  # median: a busy moment does not count
+    return res
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--seconds", type=float, required=True)
+    p.add_argument("--mode", choices=("all", "core", "mem"), default="all")
+    p.add_argument("--expect", default="")
+    p.add_argument("--any-gpu", action="store_true")
+    p.add_argument("--size", default="2560x1080")
+    p.add_argument("--mem-mib", type=int, default=512)
+    o = p.parse_args(argv)
+    try:
+        res = run(o)
+    except NoGpu as e:
+        print(f"bass-oc-gpuload: {e}", file=sys.stderr)
+        return 3
+    except Lost as e:
+        print(f"bass-oc-gpuload: {e}", file=sys.stderr)
+        return 4
+    print(json.dumps(res))
+    return 1 if res["errors"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

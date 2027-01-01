@@ -104,6 +104,17 @@ called() { grep -qxF -- "$1" "$BASS_TEST_LOG"; }
   [ "$(grep -c 'scrub start' "$BASS_TEST_LOG")" -eq 1 ]
 }
 
+@test "never beside the overclocking search" {
+  mkdir -p "$BASS_ROOT/var/lib/bass/oc"; : >"$BASS_ROOT/var/lib/bass/oc/active"; : >"$FX/done"
+  timeout 30 "$CHECK" 3>&- &
+  local check=$!
+  sleep 0.5
+  ! called "btrfs scrub start -B -c 3 /" || false
+  mv "$BASS_ROOT/var/lib/bass/oc/active" "$FX/gone"
+  wait "$check"
+  grep -q '^ok ' "$R"
+}
+
 @test "shutdown: the check is cancelled at once and nothing is recorded" {
   timeout 30 "$CHECK" 3>&- &
   local t=$!

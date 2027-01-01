@@ -698,3 +698,68 @@ def test_games_page_prepare(qapp):
     page.prepare_btn.click()
     _wait(qapp, lambda: page.prepare_btn.text() == "Prepare game")
     assert c.sent == [("570", False), ("570", True)] and not page.prepare_timer.isActive()
+
+
+# -- automatic overclocking ---------------------------------------------------------------
+
+def _oc_page(qapp, state, kept=False, why=""):
+    from bass_cc.client import OcStatus
+
+    class Oc(Fast):
+        done: list = []
+
+        def oc(self): return OcStatus(state, kept, "It says this.")
+
+        def oc_do(self, action):
+            self.done.append(action)
+            return why
+    c = Oc()
+    c.done = []
+    _w, page = _speed_page(qapp, c)
+    _wait(qapp, lambda: page.oc_state is not None)
+    return c, page
+
+
+def test_client_oc():
+    c, calls = _client({"state": "on", "kept": True, "summary": "S", "percent": 100})
+    s = c.oc()
+    assert (s.state, s.kept, s.summary) == ("on", True, "S") and calls == [["bass", "oc", "status", "--json"]]
+    sent = []
+    e = BassClient(error_runner=lambda a: (sent.append(a), (1, "bass: a game is running."))[1])
+    assert e.oc_do("start") == "a game is running." and e.oc_do("off")
+    assert sent == [["bass", "oc", "start", "--yes"], ["bass", "oc", "off"]]
+
+
+@pytest.mark.parametrize("state,kept,search,switch,polls", [
+    ("none", False, "Find the best speed", None, False), ("running", False, "Stop", None, True),
+    ("waiting", True, "Stop", None, True), ("stopped", False, "Go on", None, False),
+    ("failed", False, "Start again", None, False), ("on", True, "Start again", "Turn off", False),
+    ("off", True, "Start again", "Turn on", False)])
+def test_speed_page_oc_buttons(qapp, state, kept, search, switch, polls):
+    _c, page = _oc_page(qapp, state, kept)
+    assert page.oc.text() == "It says this." and page.oc_search.text() == search
+    assert page.oc_switch.isVisibleTo(page) == (switch is not None)
+    assert switch is None or page.oc_switch.text() == switch
+    assert page.oc_timer.isActive() == polls
+
+
+def test_speed_page_oc_starts_only_after_yes_and_says_why_not(qapp, monkeypatch):
+    c, page = _oc_page(qapp, "none", why="a game is running.")
+    asked = []
+    answer = [QMessageBox.StandardButton.No]
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: (asked.append(a[2]), answer[0])[1])
+    page.oc_search.click()
+    assert "freeze" in asked[0] and c.done == []
+    answer[0] = QMessageBox.StandardButton.Yes
+    page.oc_search.click()
+    _wait(qapp, lambda: "a game is running." in page.status.text())
+    assert c.done == ["start"] and page.oc_search.isEnabled()
+
+
+def test_speed_page_oc_stop_and_off_need_no_question(qapp):
+    for state, kept, button, want in (("running", False, "oc_search", "stop"), ("on", True, "oc_switch", "off"),
+                                      ("off", True, "oc_switch", "on")):
+        c, page = _oc_page(qapp, state, kept)
+        getattr(page, button).click()
+        _wait(qapp, lambda: bool(c.done))
+        assert c.done == [want]

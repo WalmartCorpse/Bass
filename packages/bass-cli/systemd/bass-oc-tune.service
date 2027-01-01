@@ -1,0 +1,16 @@
+# Automatic overclocking: the search (bass oc start). Never preset: bass-root
+# oc-start links it to multi-user.target while a search is unfinished, so it
+# goes on after a freeze, and takes the link away again.
+[Unit]
+Description=Bass automatic overclocking: search
+ConditionPathExists=/var/lib/bass/oc/active
+After=systemd-modules-load.service
+
+[Service]
+Type=exec
+# a moment for the PC to settle after a restart
+ExecStartPre=/usr/bin/sleep 5
+ExecStart=/usr/lib/bass/bass-oc tune
+# only the search gets the stop signal; it ends its own loads and goes to stock
+KillMode=mixed
+TimeoutStopSec=60

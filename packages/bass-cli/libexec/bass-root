@@ -60,6 +60,11 @@ BASS_ROOT_ACTIONS=(
   ratbag-stop
   vr-on
   vr-off
+  oc-start
+  oc-stop
+  oc-on
+  oc-off
+  oc-reset
 )
 
 if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
@@ -1232,6 +1237,85 @@ do_vr_off() {
   rm -f "$rec"
 }
 
+# --- automatic overclocking (lib/oc.sh, libexec/bass-oc) -------------------------
+# The units are never preset. Their links exist only while there is something
+# to do: the search while `active` exists, the kept settings once there are any.
+
+# _oc_tool <action>: libexec/bass-oc; under the test harness, a stub on PATH.
+_oc_tool() {
+  if [[ -n "${BASS_ROOT:-}" ]]; then bass-oc "$1"; else /usr/lib/bass/bass-oc "$1"; fi
+}
+
+# _oc_unlink <unit>: take the unit off every target bass-oc puts it on.
+_oc_unlink() {
+  rm -f "$(bass_path /etc/systemd/system)"/{multi-user,suspend,hibernate,hybrid-sleep,suspend-then-hibernate}.target.wants/"$1"
+}
+
+# _oc_profile_on <true|false>: whether the kept settings are wanted. `on`
+# also forgets old unclean stops, or one more would turn it off again.
+_oc_profile_on() {
+  local f tmp
+  f="$(bass_path /var/lib/bass/oc/profile.json)"
+  [[ -f "$f" ]] || return 0
+  tmp="$(mktemp "$f.XXXXXX")" || return 1
+  if jq --argjson on "$1" '.on = $on | .unclean = [] | .note = ""' "$f" >"$tmp" &&
+    chmod 644 "$tmp" && mv -f "$tmp" "$f"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+# oc-start: kept settings off first (their offsets would look like the
+# BIOS's own), then the search. An unfinished one goes on; a finished one
+# starts over.
+do_oc_start() {
+  local d
+  d="$(bass_path /var/lib/bass/oc)"
+  _oc_tool off || { note "could not go back to stock first; restart the PC and try again"; return 1; }
+  systemctl stop bass-oc.service
+  mkdir -p "$d" || return 1
+  if [[ "$(jq -r '.phase' "$d/state.json" 2>/dev/null)" == finish ]]; then rm -f "$d/state.json"; fi
+  : >"$d/active" || return 1
+  if ! systemctl add-wants multi-user.target bass-oc-tune.service || ! systemctl start bass-oc-tune.service; then
+    rm -f "$d/active"
+    _oc_unlink bass-oc-tune.service
+    return 1
+  fi
+}
+
+# oc-stop: `active` goes first, so the stop is the owner's, not a shutdown's.
+# Settings kept by an earlier search come back on.
+do_oc_stop() {
+  rm -f "$(bass_path /var/lib/bass/oc)/active"
+  _oc_unlink bass-oc-tune.service
+  systemctl stop bass-oc-tune.service || return 1
+  systemctl start bass-oc.service || note "the kept settings did not go back on"
+  return 0
+}
+
+do_oc_on() {
+  _oc_profile_on true || return 1
+  systemctl stop bass-oc.service
+  systemctl start bass-oc.service
+}
+
+do_oc_off() {
+  _oc_profile_on false || return 1
+  _oc_tool off || return 1
+  systemctl stop bass-oc.service
+}
+
+do_oc_reset() {
+  rm -f "$(bass_path /var/lib/bass/oc)/active"
+  systemctl stop bass-oc-tune.service
+  do_oc_off || return 1
+  _oc_unlink bass-oc-tune.service
+  _oc_unlink bass-oc.service
+  _oc_unlink bass-oc-resume.service
+  rm -rf "$(bass_path /var/lib/bass/oc)"
+}
+
 case "$action" in
   noop) exit 0 ;;
   boost-on) do_boost_on "$@"; exit $? ;;
@@ -1268,5 +1352,10 @@ case "$action" in
   ratbag-stop) (($#)) && { echo "bass-root: ratbag-stop takes no arguments" >&2; exit 2; }; do_ratbag_stop; exit $? ;;
   vr-on) [[ $# -eq 1 && "$1" =~ ^(usb|tailscale)$ ]] || { echo "bass-root: vr-on takes usb or tailscale" >&2; exit 2; }; do_vr_on "$1"; exit $? ;;
   vr-off) (($#)) && { echo "bass-root: vr-off takes no arguments" >&2; exit 2; }; do_vr_off; exit $? ;;
+  oc-start) (($#)) && { echo "bass-root: oc-start takes no arguments" >&2; exit 2; }; do_oc_start; exit $? ;;
+  oc-stop) (($#)) && { echo "bass-root: oc-stop takes no arguments" >&2; exit 2; }; do_oc_stop; exit $? ;;
+  oc-on) (($#)) && { echo "bass-root: oc-on takes no arguments" >&2; exit 2; }; do_oc_on; exit $? ;;
+  oc-off) (($#)) && { echo "bass-root: oc-off takes no arguments" >&2; exit 2; }; do_oc_off; exit $? ;;
+  oc-reset) (($#)) && { echo "bass-root: oc-reset takes no arguments" >&2; exit 2; }; do_oc_reset; exit $? ;;
 esac
 exit 2

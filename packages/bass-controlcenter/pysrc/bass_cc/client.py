@@ -170,6 +170,14 @@ class VrStatus:
 
 
 @dataclass
+class OcStatus:
+    """bass oc status: automatic overclocking."""
+    state: str = "none"  # none|running|waiting|stopped|failed|on|off
+    kept: bool = False   # there are settings to turn on or off
+    summary: str = ""    # bass oc status, as people read it
+
+
+@dataclass
 class SpeedItem:
     id: str
     on: bool  # green dot, else grey
@@ -788,6 +796,14 @@ class BassClient:
         """What the way to the headset is like, as people read it."""
         rc, out = self._run([BASS, "vr", "check"])
         return out.strip() if rc == 0 else self._why("vr", "check")
+
+    def oc(self) -> OcStatus:
+        _rc, d = self._json("oc", "status")
+        return _pick(OcStatus, d)
+
+    def oc_do(self, action: str) -> str:
+        """start|stop|on|off; "" or why it did not work."""
+        return self._why("oc", action, *(("--yes",) if action == "start" else ()))
 
     def net_shape(self) -> ShapeStatus:
         rc, d = self._json("net", "shape", "status")

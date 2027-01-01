@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""bass-oc-cpuload - one pinned CPU worker that checks its own answers (bass oc).
+
+Usage: bass-oc-cpuload --make-ref FILE
+       bass-oc-cpuload --ref FILE --cpu N --seconds S [--mode heavy|burst]
+
+An undervolted core that is not stable mostly does not crash at once: it gives
+a wrong answer first. So every job here has one right answer, worked out at
+stock settings (--make-ref) and compared bit for bit on every round: FFTs that
+fit in L1/L2 and in L3 and a matrix product (the vector units, as Prime95
+does), SHA-256 and deflate (integer), and a sort (branches, cache).
+
+  heavy  one job after another
+  burst  0.05 to 0.4 s of work, then 0.05 to 0.3 s asleep: a core that jumps
+         from idle to its highest boost, the place where Curve Optimizer
+         undervolts fail first and what light game threads do
+
+Prints {"rounds", "errors", "first"}. Exit 0 all right, 1 a wrong answer,
+2 bad usage or no reference.
+"""
+import argparse
+import hashlib
+import json
+import os
+import random
+import sys
+import time
+import zlib
+
+for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[_v] = "1"
+
+import numpy as np  # noqa: E402  (the thread count must be set before)
+
+
+def _sha(a) -> str:
+    return hashlib.sha256(a if isinstance(a, bytes) else np.ascontiguousarray(a).tobytes()).hexdigest()
+
+
+class Jobs:
+    """The jobs; each takes a few milliseconds to a few tens of them."""
+
+    def __init__(self):
+        rng = np.random.default_rng(5700)
+        self.small = rng.standard_normal((16, 4096))
+        self.large = rng.standard_normal(1 << 19)
+        self.a = rng.standard_normal((256, 256))
+        self.b = rng.standard_normal((256, 256))
+        self.bytes = rng.integers(0, 64, 1 << 19, dtype=np.uint8).tobytes()
+        self.ints = rng.integers(0, 1 << 40, 1 << 16)
+        self.names = ("fft-small", "fft-large", "matrix", "sha", "deflate", "sort")
+
+    def run(self, name: str) -> str:
+        if name == "fft-small":
+            x = self.small
+            for _ in range(8):
+                x = np.fft.irfft(np.fft.rfft(x), n=4096)
+            return _sha(x)
+        if name == "fft-large":
+            return _sha(np.fft.rfft(self.large))
+        if name == "matrix":
+            x = self.a
+            for _ in range(8):
+                x = (x @ self.b) * (1 / 16)
+            return _sha(x)
+        if name == "sha":
+            return _sha(self.bytes)
+        if name == "deflate":
+            return _sha(zlib.decompress(zlib.compress(self.bytes, 1)))
+        return _sha(np.sort(self.ints, kind="stable"))
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--make-ref")
+    p.add_argument("--ref")
+    p.add_argument("--cpu", type=int)
+    p.add_argument("--seconds", type=float, default=10)
+    p.add_argument("--mode", choices=("heavy", "burst"), default="heavy")
+    o = p.parse_args(argv)
+    jobs = Jobs()
+    if o.make_ref:
+        ref = {n: jobs.run(n) for n in jobs.names}
+        if any(jobs.run(n) != ref[n] for n in jobs.names):
+            print("two stock runs do not agree", file=sys.stderr)
+            return 1
+        with open(o.make_ref, "w") as f:
+            json.dump(ref, f)
+        return 0
+    try:
+        with open(o.ref or "") as f:
+            ref = json.load(f)
+        want = {n: ref[n] for n in jobs.names}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"no usable reference: {e}", file=sys.stderr)
+        return 2
+    if o.cpu is not None:
+        os.sched_setaffinity(0, {o.cpu})
+    rnd = random.Random()
+    end = time.monotonic() + o.seconds
+    rounds = 0
+    while time.monotonic() < end:
+        stop = min(end, time.monotonic() + rnd.uniform(0.05, 0.4)) if o.mode == "burst" else end
+        while True:
+            name = jobs.names[rounds % len(jobs.names)]
+            if jobs.run(name) != want[name]:
+                print(json.dumps({"rounds": rounds, "errors": 1, "first": name}))
+                return 1
+            rounds += 1
+            if time.monotonic() >= stop:
+                break
+        if o.mode == "burst":
+            time.sleep(rnd.uniform(0.05, 0.3))
+    print(json.dumps({"rounds": rounds, "errors": 0, "first": ""}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

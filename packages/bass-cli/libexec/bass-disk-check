@@ -7,7 +7,7 @@
 # there is nothing to do. So one cut short by a shutdown is tried again next
 # week instead of next month.
 #
-# It never runs beside a game, Boost or Show Mode: it waits for them to end,
+# It never runs beside a game, Boost, Show Mode or `bass oc start`: it waits for them to end,
 # and pauses (cancel, later resume) when one starts.
 #
 # Result, one line in /var/lib/bass/disk-check, readable by everyone:
@@ -34,6 +34,8 @@ job=""
 busy() {
   local f
   [[ "$(bass_state_get boost)" == on || "$(bass_state_get show)" == on ]] && return 0
+  # the search for the best clocks may freeze the PC: no check beside it
+  [[ -e "$(bass_path /var/lib/bass/oc/active)" ]] && return 0
   for f in "$(bass_path /run/user)"/*/bass/game-run/*; do
     [[ "${f##*/}" =~ ^[0-9]+$ ]] && kill -0 "${f##*/}" 2>/dev/null && return 0
   done
