@@ -1,0 +1,980 @@
+#!/usr/bin/env python3
+"""bass-oc - automatic overclocking for this PC (bass oc; run as root).
+
+Usage: bass-oc tune              search (the unit bass-oc-tune.service)
+       bass-oc boot | resume     put the kept settings on (bass-oc.service, and after sleep)
+       bass-oc down              clean shutdown: look back at the session, mark it ended well
+       bass-oc off               everything back to stock now
+
+What it changes, and why only this (docs/OVERCLOCK.md has the sources):
+  CPU  Curve Optimizer, one offset per core, negative only, never below -30.
+       Set through the SMU by the ryzen_smu driver (MP1 0x35 write, 0x48
+       read back), on Ryzen 5000 desktop chips with one full 8-core die. Not
+       the power limit: a 5800X is a 5700X with nearly twice the limit and
+       games run 2 to 3 % faster on it.
+  GPU  core and memory clock offsets and the power limit up to the card's own
+       maximum (NVML). Never a voltage, never a changed VBIOS.
+All of it is gone after a power cycle; nothing is written to BIOS or card.
+
+State, in /var/lib/bass/oc (fsynced before every risky step):
+  state.json    the search. "testing" names the setting on trial, so if the
+                PC froze, the next start knows that setting failed and goes on
+  active        the search is not finished (starts bass-oc-tune at boot)
+  profile.json  the kept settings
+  session       they are on; removed at a clean shutdown
+"""
+import ctypes as C
+import fcntl
+import glob
+import json
+import os
+import re
+import signal
+import statistics
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = os.environ.get("BASS_ROOT", "")
+LIB = os.environ.get("BASS_OC_LIBEXEC", "/usr/lib/bass")
+CPU_HOT, GPU_HOT = 88, 86  # the 5700X may run to 90, the 4070 slows itself at about 84 to 90
+UNCLEAN_MAX, DAY = 3, 86400
+MAX_CRASHES = 25
+
+
+def path(p: str) -> Path:
+    return Path(ROOT + p)
+
+
+DIR = "/var/lib/bass/oc"
+
+
+def write_json(name: str, data) -> None:
+    """Whole file or nothing, and on the disk before we go on."""
+    d = path(DIR)
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / f".{name}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, d / name)
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def read_json(name: str):
+    try:
+        data = json.loads((path(DIR) / name).read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def remove(name: str) -> None:
+    (path(DIR) / name).unlink(missing_ok=True)
+
+
+def sh(*argv, timeout=60) -> tuple[int, str]:
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, str(e)
+    return r.returncode, r.stdout
+
+
+class Unsupported(Exception):
+    """This part cannot be tuned here; the text says why."""
+
+
+class Broken(Exception):
+    """The tool itself does not work; never counts as pass or fail."""
+
+
+class Hot(Exception):
+    pass
+
+
+class Paused(Exception):
+    pass
+
+
+class Stop(Exception):
+    pass
+
+
+class Restart(Exception):
+    """The GPU is lost: only a restart brings it back. The trial stays on
+    record, so the next start counts it as failed and goes on."""
+
+
+# --- hardware ------------------------------------------------------------------
+
+class Cpu:
+    """Curve Optimizer through ryzen_smu, for one full 8-core Vermeer die."""
+
+    SMU = "/sys/kernel/ryzen_smu_drv"
+    VERMEER = 12  # enum smu_processor_codename
+
+    def __init__(self):
+        self.cores = self._topology()
+        self.loaded = False
+
+    @staticmethod
+    def _topology() -> dict[int, list[int]]:
+        cores: dict[int, list[int]] = {}
+        for d in glob.glob(str(path("/sys/devices/system/cpu")) + "/cpu[0-9]*"):
+            try:
+                core = int(Path(d, "topology/core_id").read_text())
+            except (OSError, ValueError):
+                continue
+            cores.setdefault(core, []).append(int(re.search(r"\d+$", d).group()))
+        return {c: sorted(v) for c, v in sorted(cores.items())}
+
+    def open(self) -> None:
+        # the SMU counts all eight places of a die, working or not. Only when
+        # all eight work is Linux's core N surely the SMU's core N.
+        if list(self.cores) != list(range(8)):
+            raise Unsupported("automatic CPU tuning needs a Ryzen 5000 desktop chip with 8 cores")
+        if not path(self.SMU).is_dir():
+            sh("modprobe", "ryzen_smu")
+            self.loaded = True
+        try:
+            code = int(path(self.SMU + "/codename").read_text())
+        except (OSError, ValueError):
+            raise Unsupported("the ryzen_smu driver did not load") from None
+        if code != self.VERMEER:
+            raise Unsupported("automatic CPU tuning only knows Ryzen 5000 desktop chips")
+
+    def close(self) -> None:
+        if self.loaded:
+            sh("modprobe", "-r", "ryzen_smu")  # offsets stay; only the door closes
+            self.loaded = False
+
+    def _smu(self, op: int, arg: int) -> int:
+        cmd, args = path(self.SMU + "/mp1_smu_cmd"), path(self.SMU + "/smu_args")
+        try:
+            args.write_bytes(struct.pack("<6I", arg & 0xFFFFFFFF, 0, 0, 0, 0, 0))
+            cmd.write_bytes(struct.pack("<I", op))
+            status = struct.unpack("<I", cmd.read_bytes()[:4])[0]
+            out = struct.unpack("<6I", args.read_bytes()[:24])[0]
+        except (OSError, struct.error) as e:
+            raise Broken(f"the CPU did not take the command ({e})") from e
+        if status != 1:
+            raise Broken(f"the CPU refused the command (answer 0x{status:02X})")
+        return out
+
+    def get(self, core: int) -> int:
+        v = self._smu(0x48, (core & 7) << 20)
+        return v - (1 << 32) if v >= 1 << 31 else v
+
+    def set(self, offsets: list[int]) -> None:
+        if len(offsets) != 8 or any(not -30 <= v <= 0 for v in offsets):
+            raise Broken("CPU offset out of range")
+        for core, v in enumerate(offsets):
+            self._smu(0x35, (core & 7) << 20 | (v & 0xFFFF))
+        got = [self.get(c) for c in range(8)]
+        if got != offsets:
+            raise Broken(f"the CPU offsets did not stick (asked {offsets}, got {got})")
+
+    def temp(self) -> float | None:
+        for d in glob.glob(str(path("/sys/class/hwmon")) + "/hwmon*"):
+            try:
+                if Path(d, "name").read_text().strip() in ("k10temp", "zenpower"):
+                    return int(Path(d, "temp1_input").read_text()) / 1000
+            except (OSError, ValueError):
+                continue
+        return None
+
+
+class _Offset(C.Structure):  # nvmlClockOffset_v1_t
+    _fields_ = [("version", C.c_uint), ("type", C.c_uint), ("pstate", C.c_uint),
+                ("mhz", C.c_int), ("min", C.c_int), ("max", C.c_int)]
+
+
+class Gpu:
+    """Clock offsets and power limit through NVML (libnvidia-ml, root)."""
+
+    CORE, MEM = 0, 2
+
+    def __init__(self):
+        self.h = None
+        self.name = ""
+
+    def open(self) -> None:
+        try:
+            self.lib = C.CDLL("libnvidia-ml.so.1")
+        except OSError:
+            raise Unsupported("the NVIDIA driver is not installed") from None
+        h = C.c_void_p()
+        if self.lib.nvmlInit_v2() or self.lib.nvmlDeviceGetHandleByIndex_v2(0, C.byref(h)):
+            raise Unsupported("the NVIDIA driver does not answer")
+        self.h = h
+        buf = C.create_string_buffer(96)
+        self._ok(self.lib.nvmlDeviceGetName(h, buf, 96), "name")
+        self.name = buf.value.decode(errors="replace")
+        if "RTX 40" not in self.name or "Laptop" in self.name:
+            raise Unsupported(f"automatic GPU tuning only knows desktop RTX 40 cards, not {self.name}")
+        try:
+            self.lib.nvmlDeviceSetClockOffsets
+        except AttributeError:
+            raise Unsupported("the NVIDIA driver is too old for clock offsets") from None
+        lo, hi, default = C.c_uint(), C.c_uint(), C.c_uint()
+        self._ok(self.lib.nvmlDeviceGetPowerManagementLimitConstraints(h, C.byref(lo), C.byref(hi)), "power limits")
+        self._ok(self.lib.nvmlDeviceGetPowerManagementDefaultLimit(h, C.byref(default)), "power limit")
+        self.power_max, self.power_default = hi.value, default.value
+        self.max = {}  # how far the driver lets an offset go
+        for key, kind in (("core", self.CORE), ("mem", self.MEM)):
+            i = self._info(kind)
+            self._ok(self.lib.nvmlDeviceGetClockOffsets(h, C.byref(i)), "reading a clock offset")
+            self.max[key] = i.max
+
+    def close(self) -> None:
+        if self.h is not None:
+            self.lib.nvmlShutdown()
+            self.h = None
+
+    @staticmethod
+    def _ok(rc: int, what: str) -> None:
+        if rc:
+            raise Broken(f"the graphics driver refused: {what} (NVML error {rc})")
+
+    def _info(self, kind: int, mhz: int = 0) -> _Offset:
+        return _Offset(C.sizeof(_Offset) | 1 << 24, kind, 0, mhz, 0, 0)
+
+    def offsets(self) -> tuple[int, int]:
+        out = []
+        for kind in (self.CORE, self.MEM):
+            i = self._info(kind)
+            self._ok(self.lib.nvmlDeviceGetClockOffsets(self.h, C.byref(i)), "reading a clock offset")
+            out.append(i.mhz)
+        return out[0], out[1]
+
+    def set(self, core: int, mem: int, power_max: bool) -> None:
+        if not (0 <= core <= 300 and 0 <= mem <= 3000):
+            raise Broken("GPU offset out of range")
+        want = self.power_max if power_max else self.power_default
+        self._ok(self.lib.nvmlDeviceSetPowerManagementLimit(self.h, want), "power limit")
+        for kind, mhz in ((self.CORE, core), (self.MEM, mem)):
+            i = self._info(kind, mhz)
+            self._ok(self.lib.nvmlDeviceSetClockOffsets(self.h, C.byref(i)), "setting a clock offset")
+        if self.offsets() != (core, mem):
+            raise Broken("the graphics card did not take the clock offsets")
+
+    def lock(self, on: bool) -> None:
+        """Bass Boost's clock lock: the test has to hold with it as well."""
+        if on:
+            top = C.c_uint()
+            self._ok(self.lib.nvmlDeviceGetMaxClockInfo(self.h, self.CORE, C.byref(top)), "highest clock")
+            self._ok(self.lib.nvmlDeviceSetGpuLockedClocks(self.h, top, top), "clock lock")
+        else:
+            self._ok(self.lib.nvmlDeviceResetGpuLockedClocks(self.h), "clock unlock")
+
+    def temp(self) -> float | None:
+        t = C.c_uint()
+        return None if self.h is None or self.lib.nvmlDeviceGetTemperature(self.h, 0, C.byref(t)) else float(t.value)
+
+
+class Watchdog:
+    """The chipset's watchdog: a frozen PC restarts itself after a minute, so
+    a night's search goes on. Best effort (systemd may already hold it)."""
+
+    def __init__(self):
+        self.fd = -1
+
+    def start(self) -> bool:
+        if not glob.glob(str(path("/dev/watchdog0"))):
+            sh("modprobe", "sp5100_tco")
+        try:
+            self.fd = os.open(path("/dev/watchdog"), os.O_WRONLY)
+            fcntl.ioctl(self.fd, 0xC0045706, struct.pack("i", 60))  # WDIOC_SETTIMEOUT
+        except OSError:
+            return self.fd >= 0
+        return True
+
+    def pet(self) -> None:
+        if self.fd >= 0:
+            os.write(self.fd, b"\0")
+
+    def stop(self) -> None:
+        if self.fd >= 0:
+            os.write(self.fd, b"V")  # the agreed "this is on purpose"
+            os.close(self.fd)
+            self.fd = -1
+
+
+def kernel_lines(since: float | None = None, boot: str = "0") -> list[str]:
+    argv = ["journalctl", "-k", "-b", boot, "--no-pager", "-o", "cat"]
+    if since is not None:
+        argv.append(f"--since=@{int(since)}")
+    return sh(*argv)[1].splitlines()
+
+
+def hardware_errors(lines: list[str]) -> tuple[set[int], bool, int]:
+    """(logical CPUs named, any CPU hardware error, GPU faults) in kernel lines.
+
+    A game can cause Xid 13, 31 and 109 by its own bug; 48, 61, 62, 79 and 95
+    are the card, so those count 1 and these 3."""
+    cpus, cpu_err, gpu = set(), False, 0
+    for line in lines:
+        m = re.search(r"\[Hardware Error\]:? *(?:CPU:?|cpu) *(\d+)|mce: CPU *(\d+)", line)
+        if m:
+            cpus.add(int(m.group(1) or m.group(2)))
+            cpu_err = True
+        elif "[Hardware Error]: Machine check" in line:
+            cpu_err = True
+        m = re.search(r"NVRM: Xid \([^)]*\): (\d+)", line)
+        if m:
+            gpu += 3 if int(m.group(1)) in (48, 61, 62, 79, 95) else 1
+    return cpus, cpu_err, gpu
+
+
+class Result:
+    """One test. cores: which failed (empty with cpu_bad: some core)."""
+
+    def __init__(self, cpu_bad=False, cores=(), gpu_bad=False, fps=0.0, mem=0.0, digest=""):
+        self.cpu_bad, self.cores, self.gpu_bad = bool(cpu_bad or cores), sorted(cores), gpu_bad
+        self.fps, self.mem, self.digest = fps, mem, digest
+
+    @property
+    def ok(self) -> bool:
+        return not (self.cpu_bad or self.gpu_bad)
+
+
+class Rig:
+    """The real PC: sets things and runs loads. The tests put a pretend one here."""
+
+    def __init__(self):
+        self.cpu, self.gpu, self.dog = Cpu(), Gpu(), Watchdog()
+        self.ref = str(path("/run/bass") / "oc-cpu-ref.json")
+        self.stop = threading.Event()
+        self.timed_out = False
+        self.awake = None
+
+    now = staticmethod(time.time)
+
+    def begin(self) -> bool:
+        """No sleep while it searches; True if a freeze restarts by itself."""
+        try:
+            self.awake = subprocess.Popen(
+                ["systemd-inhibit", "--what=sleep:idle", "--who=Bass", "--why=Automatic overclocking",
+                 "sleep", "infinity"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        except OSError:
+            pass
+        return self.dog.start()
+
+    def end(self) -> None:
+        self.dog.stop()
+        if self.awake:
+            self.awake.terminate()
+            self.awake = None
+        self.cpu.close()
+        self.gpu.close()
+
+    def boosting(self) -> bool:
+        try:
+            return path("/run/bass/boost").read_text().strip() == "on"
+        except OSError:
+            return False
+
+    def wait(self, secs: float) -> None:
+        end = time.monotonic() + secs
+        while time.monotonic() < end:
+            self.dog.pet()
+            if self.stop.wait(min(5, max(0.01, end - time.monotonic()))):
+                raise Stop
+
+    def make_ref(self) -> None:
+        Path(self.ref).parent.mkdir(parents=True, exist_ok=True)
+        rc, out = sh(f"{LIB}/bass-oc-cpuload", "--make-ref", self.ref, timeout=120)
+        if rc:
+            raise Broken("the CPU test does not work at stock settings. " + out.strip()[-200:])
+
+    def run(self, secs: float, cores=(), cpu_mode="heavy", threads=2, gpu="", expect="") -> Result:
+        """Load the given cores (and the GPU) for secs; what went wrong."""
+        t0, procs = time.time(), []
+        try:
+            for c in cores:
+                for cpu in self.cpu.cores[c][:threads]:
+                    procs.append((c, self._spawn("bass-oc-cpuload", "--ref", self.ref, "--cpu", str(cpu),
+                                                 "--seconds", str(secs), "--mode", cpu_mode)))
+            if gpu:
+                procs.append(("gpu", self._spawn("bass-oc-gpuload", "--seconds", str(secs), "--mode", gpu,
+                                                 *(("--expect", expect) if expect else ()))))
+            self._watch(procs, secs)
+        finally:
+            # `late`: still running after its time and the grace. Workers we
+            # stop because another one failed prove nothing.
+            late = {p.pid for _c, p in procs if p.poll() is None} if self.timed_out else set()
+            ours = {p.pid for _c, p in procs if p.poll() is None} - late
+            for _c, p in procs:
+                if p.poll() is None:
+                    p.kill()
+                try:
+                    p.wait(10)
+                except subprocess.TimeoutExpired:
+                    pass
+        if self.stop.is_set():
+            raise Stop
+        cpus, cpu_err, faults = hardware_errors(kernel_lines(t0))
+        bad, gpu_bad, res = set(), False, {}
+        for c, p in procs:
+            if p.pid in ours:
+                continue
+            rc = p.returncode
+            if c == "gpu":
+                if rc == 0:
+                    res = json.loads(p.stdout.read())
+                elif rc in (1, 4) or rc is None or rc < 0 or faults:
+                    gpu_bad = True
+                else:
+                    raise Broken("the graphics test does not run: " + p.stderr.read().strip()[-300:])
+            elif rc == 2:
+                raise Broken("the CPU test does not run: " + p.stderr.read().strip()[-300:])
+            elif rc:
+                bad.add(c)
+        bad |= {c for c, v in self.cpu.cores.items() if cpus & set(v)}
+        return Result(cpu_err, bad, gpu_bad or faults > 0, res.get("fps", 0.0), res.get("mem_gbs", 0.0),
+                      res.get("hash", ""))
+
+    @staticmethod
+    def _spawn(tool, *args):
+        return subprocess.Popen([f"{LIB}/{tool}", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                stdin=subprocess.DEVNULL, text=True)
+
+    def _watch(self, procs, secs) -> None:
+        self.timed_out = False
+        end = time.monotonic() + secs + 45  # a load that hangs is stopped, and counts as failed
+        hot = 0
+        while any(p.poll() is None for _c, p in procs) and time.monotonic() < end:
+            if any(p.poll() not in (None, 0) for _c, p in procs):
+                return  # one failed: no need to go on
+            self.dog.pet()
+            if self.stop.wait(1):
+                raise Stop
+            if self.boosting():
+                raise Paused
+            c, g = self.cpu.temp() or 0, self.gpu.temp() or 0
+            hot = hot + 1 if c > CPU_HOT or g > GPU_HOT else 0
+            if hot >= 5:  # five seconds, not one spike
+                raise Hot(f"CPU {c:.0f} °C, graphics card {g:.0f} °C")
+        self.timed_out = any(p.poll() is None for _c, p in procs)
+
+
+# --- the search -------------------------------------------------------------------
+
+class Search:
+    """Largest value that passes: up in big steps, then closer in small ones
+    from the last good value, then back by the margin. Plain data (d), so it
+    lives in state.json."""
+
+    @staticmethod
+    def new(step: int, fine: int, margin: int, limit: int) -> dict:
+        return {"step": step, "fine": fine, "margin": margin, "limit": limit,
+                "good": 0, "bad": None, "done": False}
+
+    @staticmethod
+    def next(d: dict) -> int | None:
+        if d["done"]:
+            return None
+        v = d["good"] + (d["step"] if d["bad"] is None else d["fine"])
+        v = min(v, d["limit"])
+        if v <= d["good"] or (d["bad"] is not None and v >= d["bad"]):
+            d["done"] = True
+            return None
+        return v
+
+    @staticmethod
+    def result(d: dict, v: int, ok: bool) -> None:
+        if ok:
+            d["good"] = v
+        else:
+            d["bad"] = v
+
+    @staticmethod
+    def final(d: dict) -> int:
+        return max(0, d["good"] - d["margin"])
+
+
+def fresh(want: list[str]) -> dict:
+    return {"version": 1, "phase": "start", "want": want, "parts": {}, "testing": None, "crashes": 0,
+            "started": int(time.time()), "text": "Getting ready",
+            "cpu": [Search.new(10, 5, 5, 30) for _ in range(8)],
+            "core": Search.new(45, 15, 15, 270), "mem": Search.new(400, 200, 200, 3000),
+            "mem_best": 0.0, "final": {"cpu": [0] * 8, "core": 0, "mem": 0}, "soaks": 0, "gain": {}}
+
+
+class Times:
+    burst, heavy, smt, gpu, rotate, soak, both, ab, settle = 70, 60, 50, 120, 40, 600, 1800, 40, 3
+
+
+class Tuner:
+    def __init__(self, rig, times=Times):
+        self.rig, self.t = rig, times
+        self.s = None
+
+    def save(self, text: str | None = None) -> None:
+        if text:
+            self.s["text"] = text
+        self.s["updated"] = int(self.rig.now())
+        write_json("state.json", self.s)
+
+    # settings on trial; everything else at stock
+    def put(self, cpu=None, core=0, mem=0, tuned_power=True) -> None:
+        if self.s["parts"].get("cpu") is True:
+            self.rig.cpu.set(cpu or [0] * 8)
+        if self.s["parts"].get("gpu") is True:
+            self.rig.gpu.set(core, mem, tuned_power)
+
+    def stock(self) -> None:
+        self.put(tuned_power=False)
+        if self.s["parts"].get("gpu") is True:
+            self.rig.gpu.lock(False)
+
+    def trial(self, what: dict, apply, loads) -> Result:
+        """One setting: note it on disk, set it, run its loads, back to stock.
+        Paused by Bass Boost: wait, then the whole trial again."""
+        while True:
+            self._wait_for_boost()
+            self.s["testing"] = what
+            self.save()
+            try:
+                apply()
+                self.rig.wait(self.t.settle)
+                last = Result()
+                for load in loads:
+                    r = load()
+                    last = Result(r.cpu_bad, r.cores, r.gpu_bad, r.fps or last.fps, r.mem or last.mem,
+                                  r.digest or last.digest)
+                    if not last.ok:
+                        break
+                try:
+                    self.stock()
+                except Broken as e:
+                    if last.gpu_bad:
+                        raise Restart from e
+                    raise
+                self.s["testing"] = None
+                self.save()
+                return last
+            except Paused:
+                self.stock()
+                self.s["testing"] = None
+                self.save()
+
+    def _wait_for_boost(self) -> None:
+        said = self.s["text"]
+        waited = False
+        while self.rig.boosting():
+            if not waited:
+                self.save("Paused while Bass Boost is on")
+                waited = True
+            self.rig.wait(10)
+        if waited:
+            self.save(said)
+
+    def prepare(self) -> None:
+        """Open what can be tuned, learn the stock answers (every start: the
+        tools or the driver may have been updated since)."""
+        s, rig = self.s, self.rig
+        for part, dev in (("cpu", rig.cpu), ("gpu", rig.gpu)):
+            if part not in s["want"]:
+                continue
+            try:
+                dev.open()
+                s["parts"][part] = True
+            except Unsupported as e:
+                s["parts"][part] = str(e)
+        if not any(v is True for v in s["parts"].values()):
+            raise Unsupported(". ".join(str(v) for v in s["parts"].values()))
+        if s["parts"].get("cpu") is True:
+            if s["phase"] == "start" and any(rig.cpu.get(c) for c in range(8)):
+                s["parts"]["cpu"] = ("Curve Optimizer is already set in the BIOS; set it to Auto there first, "
+                                     "then start again")
+                if s["parts"].get("gpu") is not True:
+                    raise Unsupported(s["parts"]["cpu"])
+        if s["parts"].get("gpu") is True:
+            for key, top in rig.gpu.max.items():
+                s[key]["limit"] = min(s[key]["limit"], max(0, top))
+        self.stock()
+        rig.make_ref()
+        self.digest = ""
+        if s["parts"].get("gpu") is True:
+            rig.wait(self.t.settle)
+            r = rig.run(self.t.ab, gpu="all")
+            if not r.ok or not r.digest:
+                raise Broken("the graphics test fails at stock settings, so there is nothing safe to add")
+            self.digest = r.digest
+            s["mem_best"] = s["mem_best"] or r.mem
+
+    def crashed(self) -> None:
+        """The PC froze or restarted while something was on trial: that failed."""
+        s, w = self.s, self.s["testing"]
+        s["testing"] = None
+        if not w:
+            return
+        s["crashes"] += 1
+        kind = w.get("kind")
+        if kind == "cpu":
+            Search.result(s["cpu"][w["core"]], w["value"], False)
+        elif kind in ("core", "mem"):
+            Search.result(s[kind], w["value"], False)
+        elif kind == "soak":
+            self._back_off(Result(cpu_bad=True, gpu_bad=w.get("gpu", False)))
+        elif kind == "gain":
+            self._back_off(Result(cpu_bad=True, gpu_bad=True))
+            s["phase"] = "both"
+
+    def _back_off(self, r: Result) -> None:
+        f, s = self.s["final"], self.s
+        s["soaks"] += 1
+        if r.cpu_bad:
+            for c in r.cores or range(8):
+                f["cpu"][c] = min(0, f["cpu"][c] + 4)
+        if r.gpu_bad:
+            f["core"], f["mem"] = max(0, f["core"] - 15), max(0, f["mem"] - 200)
+
+    # phases, in order; each returns when it is complete
+    def cpu_phase(self) -> None:
+        rig, t = self.rig, self.t
+        for core, d in enumerate(self.s["cpu"]):
+            while (v := Search.next(d)) is not None:
+                left = sum(not x["done"] for x in self.s["cpu"])
+                self.save(f"CPU core {core + 1} of 8: trying -{v} ({left} cores to go)")
+                offsets = [0] * 8
+                offsets[core] = -v
+                r = self.trial({"kind": "cpu", "core": core, "value": v}, lambda o=offsets: self.put(cpu=o), [
+                    lambda c=core: rig.run(t.burst, (c,), "burst", 1),
+                    lambda c=core: rig.run(t.heavy, (c,), "heavy", 1),
+                    lambda c=core: rig.run(t.smt, (c,), "heavy", 2)])
+                if r.gpu_bad and not r.cpu_bad:
+                    raise Broken("the graphics card reported an error during a CPU test")
+                # an error on another core says nothing about this one, and
+                # every other core is at stock: not a PC to overclock
+                if r.cores and core not in r.cores:
+                    raise Broken(f"CPU core {r.cores[0] + 1} makes mistakes at stock settings")
+                Search.result(d, v, r.ok)
+                self.save()
+        self.s["final"]["cpu"] = [-Search.final(d) for d in self.s["cpu"]]
+
+    def cpu_soak(self) -> None:
+        rig, t, f = self.rig, self.t, self.s["final"]
+        every = tuple(range(8))
+        while any(f["cpu"]):
+            self.save("CPU: all cores together")
+            r = self.trial({"kind": "soak", "gpu": False}, lambda: self.put(cpu=f["cpu"]), [
+                lambda: rig.run(t.soak, every, "heavy", 2),
+                *(lambda c=c: rig.run(t.rotate, (c,), "burst", 1) for c in every),
+                lambda: rig.run(t.soak / 2, every, "burst", 2)])
+            if r.ok:
+                return
+            self._back_off(Result(True, r.cores))
+            self.save()
+
+    def _gpu_trial(self, kind: str, v: int, core: int, mem: int, mode: str) -> Result:
+        rig = self.rig
+
+        def put():
+            self.put(core=core, mem=mem)
+            rig.gpu.lock(True)
+
+        def free():
+            rig.gpu.lock(False)
+            return rig.run(self.t.gpu / 2, gpu=mode, expect=self.digest)
+        return self.trial({"kind": kind, "value": v}, put,
+                          [lambda: rig.run(self.t.gpu, gpu=mode, expect=self.digest), free])
+
+    def gpu_phase(self) -> None:
+        s = self.s
+        while (v := Search.next(s["core"])) is not None:
+            self.save(f"Graphics chip: trying +{v} MHz")
+            r = self._gpu_trial("core", v, v, 0, "all")
+            Search.result(s["core"], v, r.ok)
+            self.save()
+        s["final"]["core"] = Search.final(s["core"])
+        while (v := Search.next(s["mem"])) is not None:
+            self.save(f"Graphics memory: trying +{v // 2} MHz")
+            r = self._gpu_trial("mem", v, 0, v, "all")
+            # right answers but no faster: the memory is repairing errors
+            ok = r.ok and r.mem > s["mem_best"] * 1.001
+            if ok:
+                s["mem_best"] = r.mem
+            Search.result(s["mem"], v, ok)
+            self.save()
+        s["final"]["mem"] = Search.final(s["mem"])
+
+    def both(self) -> None:
+        """Everything kept, CPU and GPU loaded together, as in a long game."""
+        rig, t, s, f = self.rig, self.t, self.s, self.s["final"]
+        gpu = s["parts"].get("gpu") is True
+        while any(f["cpu"]) or f["core"] or f["mem"]:
+            self.save("Long test: everything together")
+            cores = range(8) if s["parts"].get("cpu") is True else ()
+            args = {"gpu": "all", "expect": self.digest} if gpu else {}
+
+            def put():
+                self.put(cpu=f["cpu"], core=f["core"], mem=f["mem"])
+                if gpu:
+                    rig.gpu.lock(True)
+
+            def unlocked():
+                if gpu:
+                    rig.gpu.lock(False)
+                return rig.run(t.both / 2, cores, "burst", 2, **args)
+            r = self.trial({"kind": "soak", "gpu": gpu}, put,
+                           [lambda: rig.run(t.both / 2, cores, "heavy", 1, **args), unlocked])
+            if r.ok:
+                return
+            self._back_off(r)
+            self.save()
+
+    def gains(self) -> None:
+        """Stock against kept, turn about, three times: keep a GPU overclock
+        only if it is at least 1 % faster."""
+        s, rig, t = self.s, self.rig, self.t
+        f = s["final"]
+        if s["parts"].get("gpu") is not True or not (f["core"] or f["mem"]):
+            return
+        self.save("Measuring what it gained")
+        runs: dict[bool, list[Result]] = {False: [], True: []}
+        for _ in range(3):
+            for tuned in (False, True):
+                def put(on=tuned):
+                    self.put(cpu=f["cpu"] if on else None, core=f["core"] if on else 0,
+                             mem=f["mem"] if on else 0, tuned_power=on)
+                r = self.trial({"kind": "gain"}, put, [lambda: rig.run(t.ab, gpu="all", expect=self.digest)])
+                if not r.ok:
+                    self._back_off(r)
+                    s["phase"] = "both"
+                    self.save()
+                    return
+                runs[tuned].append(r)
+        for key in ("fps", "mem"):
+            a, b = (statistics.median(getattr(r, key) for r in runs[k]) for k in (False, True))
+            s["gain"][key] = round((b / a - 1) * 100, 1) if a else 0.0
+        if max(s["gain"].values()) < 1:
+            f["core"] = f["mem"] = 0
+            s["gain"] = {}
+
+    PHASES = ("start", "cpu", "cpusoak", "gpu", "both", "gain", "finish")
+
+    def run(self) -> None:
+        s = self.s
+        if s["crashes"] > MAX_CRASHES:
+            raise Broken(f"the PC restarted more than {MAX_CRASHES} times during the tests")
+        self.prepare()
+        todo = {"start": lambda: None,
+                "cpu": self.cpu_phase if s["parts"].get("cpu") is True else None,
+                "cpusoak": self.cpu_soak if s["parts"].get("cpu") is True else None,
+                "gpu": self.gpu_phase if s["parts"].get("gpu") is True else None,
+                "both": self.both, "gain": self.gains}
+        while s["phase"] != "finish":
+            here = s["phase"]
+            if todo[here]:
+                todo[here]()
+            if s["phase"] == here:
+                s["phase"] = self.PHASES[self.PHASES.index(here) + 1]
+            self.save()
+
+    def profile(self) -> dict:
+        s, f = self.s, self.s["final"]
+        return {"cpu": f["cpu"] if s["parts"].get("cpu") is True else None,
+                "gpu": {"core": f["core"], "mem": f["mem"]}
+                if s["parts"].get("gpu") is True and (f["core"] or f["mem"]) else None,
+                "gpu_name": getattr(self.rig.gpu, "name", ""), "gain": s["gain"],
+                "made": int(self.rig.now()), "on": True, "unclean": [], "note": ""}
+
+
+def tune(rig=None, times=Times) -> int:
+    rig = rig or Rig()
+    t = Tuner(rig, times)
+    t.s = read_json("state.json")
+    if not t.s or t.s.get("version") != 1:
+        t.s = fresh(["cpu", "gpu"])
+    signal.signal(signal.SIGTERM, lambda *_: rig.stop.set())
+    # a kept profile is on: take it off, or its offsets look like the BIOS's
+    if (path(DIR) / "session").exists():
+        off(rig)
+    t.crashed()
+    t.s["watchdog"] = rig.begin()
+    t.save()
+    end, rc = "", 0
+    try:
+        t.run()
+        write_json("profile.json", t.profile())
+        end = "Done"
+    except Stop:
+        # the unit was stopped: by the owner (bass-root removes `active`) or by
+        # a shutdown, and then it goes on at the next start
+        end = "Stopped"
+    except Restart:
+        t.save("Restarting: the graphics card has to start again after a failed test")
+        rig.end()
+        sh("systemctl", "reboot")
+        return 0
+    except Hot as e:
+        end, rc = f"Stopped: too hot ({e}). Check the fans and the pump, then start again", 1
+    except (Unsupported, Broken, OSError, ValueError) as e:
+        end, rc = f"Stopped: {e}", 1
+    finally:
+        try:
+            t.stock()
+        except Broken as e:
+            end, rc = f"{end or 'Stopped'}. {e}; restart the PC to be back at stock", 1
+        finally:
+            rig.end()
+    t.s["testing"] = None
+    t.save(end)
+    if end != "Stopped":
+        remove("active")
+    if end == "Done":
+        unlink_unit("bass-oc-tune.service", "multi-user.target")
+        link_units()
+        sh("systemctl", "--no-block", "start", "bass-oc.service")
+    return rc
+
+
+# --- everyday use ------------------------------------------------------------------
+
+def link_units() -> None:
+    """Only a PC with a kept overclock starts these (nothing is preset)."""
+    sh("systemctl", "add-wants", "multi-user.target", "bass-oc.service")
+    for target in ("suspend.target", "hibernate.target", "hybrid-sleep.target", "suspend-then-hibernate.target"):
+        sh("systemctl", "add-wants", target, "bass-oc-resume.service")
+
+
+def unlink_unit(unit: str, target: str) -> None:
+    path(f"/etc/systemd/system/{target}.wants/{unit}").unlink(missing_ok=True)
+
+
+def notch(p: dict, cpu: bool, gpu: bool, cores=()) -> None:
+    """One step back towards stock after trouble in everyday use."""
+    if cpu and p.get("cpu"):
+        for c in cores or range(8):
+            p["cpu"][c] = min(0, p["cpu"][c] + 3)
+    if gpu and p.get("gpu"):
+        p["gpu"] = {"core": max(0, p["gpu"]["core"] - 15), "mem": max(0, p["gpu"]["mem"] - 200)}
+
+
+def cores_of(rig, cpus: set[int]) -> list[int]:
+    return [c for c, v in rig.cpu.cores.items() if cpus & set(v)]
+
+
+def look_back(rig, p: dict, lines: list[str]) -> bool:
+    """Ease the profile for what the kernel saw; True if it changed."""
+    cpus, cpu_err, gpu = hardware_errors(lines)
+    if not (cpu_err or gpu >= 3):
+        return False
+    notch(p, cpu_err, gpu >= 3, cores_of(rig, cpus))
+    p["note"] = ("Eased a little after " +
+                 " and ".join((["CPU errors"] if cpu_err else []) + (["graphics errors"] if gpu >= 3 else [])))
+    return True
+
+
+def put_on(rig, p: dict) -> None:
+    try:
+        if p.get("cpu"):
+            rig.cpu.open()
+            rig.cpu.set(p["cpu"])
+        if p.get("gpu"):
+            rig.gpu.open()
+            if p.get("gpu_name") and rig.gpu.name != p["gpu_name"]:
+                raise Unsupported("the graphics card is a different one now")
+            rig.gpu.set(p["gpu"]["core"], p["gpu"]["mem"], True)
+    finally:
+        rig.cpu.close()
+        rig.gpu.close()
+
+
+def boot(rig=None) -> int:
+    rig = rig or Rig()
+    p = read_json("profile.json")
+    if not p or not p.get("on"):
+        return 0
+    try:
+        if "bass.oc=off" in path("/proc/cmdline").read_text().split():
+            return 0  # the way out when the PC does not get far enough to turn it off
+    except OSError:
+        pass
+    if (path(DIR) / "session").exists():
+        # the last session did not end with a shutdown: freeze, power cut, or
+        # the power button. Evidence or a second time within a day: ease off.
+        now = rig.now()
+        p["unclean"] = [t for t in p.get("unclean", []) if now - t < DAY] + [now]
+        if len(p["unclean"]) >= UNCLEAN_MAX:
+            p["on"], p["note"] = False, "Turned off: the PC stopped without a shutdown 3 times in a day"
+        elif not look_back(rig, p, kernel_lines(boot="-1")) and len(p["unclean"]) > 1:
+            notch(p, True, True)
+            p["note"] = "Eased a little: the PC stopped without a shutdown twice in a day"
+        write_json("profile.json", p)
+        remove("session")
+        if not p["on"]:
+            return 0
+    write_json("session", {"since": int(rig.now())})  # before, so a freeze right now counts
+    return _try_put_on(rig, p)
+
+
+def _try_put_on(rig, p: dict) -> int:
+    try:
+        put_on(rig, p)
+    except (Unsupported, Broken) as e:
+        off(rig)
+        p["note"] = f"Not on: {e}"
+        write_json("profile.json", p)
+        return 1
+    if p["note"].startswith("Not on"):
+        p["note"] = ""
+        write_json("profile.json", p)
+    return 0
+
+
+def resume(rig=None) -> int:
+    """Sleep powers the CPU down, so its offsets are gone."""
+    rig = rig or Rig()
+    p = read_json("profile.json")
+    if not p or not p.get("on") or not (path(DIR) / "session").exists():
+        return 0
+    return _try_put_on(rig, p)
+
+
+def down(rig=None) -> int:
+    rig = rig or Rig()
+    p = read_json("profile.json")
+    if p and (path(DIR) / "session").exists() and look_back(rig, p, kernel_lines()):
+        write_json("profile.json", p)
+    remove("session")
+    return 0
+
+
+def off(rig=None) -> int:
+    rig, rc = rig or Rig(), 0
+    p = read_json("profile.json") or {}
+    # without kept CPU offsets there are none of ours, only perhaps the BIOS's
+    for dev in ((rig.cpu,) if p.get("cpu") else ()) + (rig.gpu,):
+        try:
+            dev.open()
+            dev.set([0] * 8) if dev is rig.cpu else dev.set(0, 0, False)
+        except Unsupported:
+            pass
+        except Broken as e:
+            print(f"bass-oc: {e}; restart the PC to be back at stock", file=sys.stderr)
+            rc = 1
+        finally:
+            dev.close()
+    remove("session")
+    return rc
+
+
+if __name__ == "__main__":
+    actions = {"tune": tune, "boot": boot, "resume": resume, "down": down, "off": off}
+    if len(sys.argv) != 2 or sys.argv[1] not in actions:
+        print("usage: bass-oc tune|boot|resume|down|off", file=sys.stderr)
+        sys.exit(2)
+    sys.exit(actions[sys.argv[1]]())

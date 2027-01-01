@@ -1,0 +1,14 @@
+# Automatic overclocking: the kept settings (bass oc). Never preset: linked to
+# multi-user.target only once a search has found something.
+[Unit]
+Description=Bass automatic overclocking: kept settings
+ConditionPathExists=/var/lib/bass/oc/profile.json
+ConditionPathExists=!/var/lib/bass/oc/active
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/bass/bass-oc boot
+ExecStop=/usr/lib/bass/bass-oc down
+TimeoutStopSec=30

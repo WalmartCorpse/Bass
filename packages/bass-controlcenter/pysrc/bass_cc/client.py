@@ -144,6 +144,14 @@ class DiscordStatus:
 
 
 @dataclass
+class OcStatus:
+    """bass oc status: automatic overclocking."""
+    state: str = "none"  # none|running|waiting|stopped|failed|on|off
+    kept: bool = False   # there are settings to turn on or off
+    summary: str = ""    # bass oc status, as people read it
+
+
+@dataclass
 class SpeedItem:
     id: str
     on: bool  # green dot, else grey
@@ -720,6 +728,14 @@ class BassClient:
         items = [SpeedItem(str(i["id"]), i.get("on") is True, str(i.get("text", ""))) for i in d.get("items", [])]
         return SpeedStatus(items, int(d.get("shader_bytes") or 0), d.get("shader_note") is True,
                            str(d.get("tearing_supported") or "unknown"))
+
+    def oc(self) -> OcStatus:
+        _rc, d = self._json("oc", "status")
+        return _pick(OcStatus, d)
+
+    def oc_do(self, action: str) -> str:
+        """start|stop|on|off; "" or why it did not work."""
+        return self._why("oc", action, *(("--yes",) if action == "start" else ()))
 
     def net_shape(self) -> ShapeStatus:
         rc, d = self._json("net", "shape", "status")

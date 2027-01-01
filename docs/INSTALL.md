@@ -279,6 +279,20 @@ Control Center, **Games**, pick a game, **Save**, then *Find best settings*. The
 
 In a terminal: `bass tune <app id>`, `bass tune status`, `bass tune cancel <app id>`.
 
+### Automatic overclocking
+
+Control Center, **Speed & screens**, *Find the best speed*. Bass finds out how far your own processor and graphics card go, and keeps what is really stable and faster. Sources and details: `docs/OVERCLOCK.md`.
+
+- **Before:** save your work, close everything, make a backup (Control Center, **Backups**). In the BIOS, leave Precision Boost Overdrive and Curve Optimizer on **Auto**. Turn on XMP if *Memory* on the same page says so; that gives more than any of this.
+- **How long:** about 4 hours. Best overnight. Don't use the PC meanwhile.
+- **The PC can freeze and restart by itself, more than once.** That is how it finds the limit. It goes on by itself, also at the login screen. Frozen for more than 3 minutes: hold the power button, then turn it on again.
+- **Afterwards** the settings are on by themselves at every start and after sleep. *Turn off* goes back to stock at once.
+- **If the PC ever freezes in a game:** Bass sees that at the next start and eases the settings a little when the PC logged a hardware error, or when it happens twice in a day. Three times in a day turns them off.
+- **If Bass does not start any more:** let it try 3 times; then Bass leaves the settings off by itself. Or in the boot menu press `E` on the Bass entry, add ` bass.oc=off` to the end of the `cmdline:` line, and start it with F10 (the menu has no editor with Secure Boot on).
+- Nothing is written to the BIOS or the graphics card. Turning the PC off and starting another system has you at stock.
+
+In a terminal: `bass oc start`, `bass oc status`, `bass oc stop`, `bass oc on`, `bass oc off`, `bass oc reset`.
+
 ### Find stutter causes
 
 Control Center, **Games**, pick a game, tick *Find stutter causes*, **Save**. From then on Bass watches every play of that game (it has to start through Bass). After a play, the Games page shows **Stutter causes (last play):**, or run `bass game report <app id>`.

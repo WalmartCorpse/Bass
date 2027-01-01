@@ -690,6 +690,18 @@ Have ready: one Proton story game started through Bass with 7.1 on (not a compet
 - [ ] **D16f. Teach Bass your voice.** Control Center, Extras, *Teach Bass your voice*, at your normal mic and distance. Pass: it ends with a score. **Record** the score.
 - [ ] **D16g. It offers itself once.** At the first login after the upgrade the window opens by itself. Press *Not now*, log out and in. Pass: it does not come back, and Discord was never muted by it.
 
+### D17. Automatic overclocking (bass oc)
+
+None of this has run on the real PC before you do it: the search was tested on a pretend PC, the loads on a software GPU and another processor.
+
+- [ ] **D17a. The CPU answers.** `sudo modprobe ryzen_smu && cat /sys/kernel/ryzen_smu_drv/codename`. Pass: `12`. Then `sudo modprobe -r ryzen_smu`.
+- [ ] **D17b. The graphics load runs.** `sudo /usr/lib/bass/bass-oc-gpuload --seconds 20`. Pass: `"errors": 0` and a renderer that says RTX 4070. While it runs, `nvidia-smi` in another window shows close to 200 W. **Record** the line and the watts.
+- [ ] **D17c. The processor load runs.** `sudo sh -c '/usr/lib/bass/bass-oc-cpuload --make-ref /tmp/r && /usr/lib/bass/bass-oc-cpuload --ref /tmp/r --cpu 0 --seconds 20'`. Pass: `"errors": 0`.
+- [ ] **D17d. Start and stop.** Speed & screens, *Find the best speed*, wait for a line that says *trying*, then *Stop*. Pass: `bass oc status` says it stopped, and `nvidia-smi -q -d POWER` shows the default limit again.
+- [ ] **D17e. A night.** Start it and leave it. Pass: it says *on* in the morning. **Record** everything `bass oc status` prints.
+- [ ] **D17f. Restart and sleep.** Restart, then sleep and wake. Pass: `systemctl status bass-oc bass-oc-resume` shows no error after either.
+- [ ] **D17g. A game.** *Measure* a game with a built-in benchmark, once with it on and once with *Turn off*. **Record** both averages and 1% lows.
+
 ## E. Safety checks
 
 These test the undo button and the crash report. Do them after D passes, so you have a good system to fall back to.
@@ -792,4 +804,5 @@ This test makes the boot fail on purpose, using a reversible change, then undoes
 - [ ] Results of D13 (Bass 1.3) and the two owner questions in D13l are sent to Claude.
 - [ ] Results of D14 (Bass 1.4), with everything marked **Record**, are sent to Claude.
 - [ ] Results of D15 (Bass 1.5) and D16 (Bass 1.6), with everything marked **Record**, are sent to Claude.
+- [ ] Results of D17 (automatic overclocking), with everything marked **Record**, are sent to Claude.
 - [ ] Then tag the release: `git tag v1.6 && git push --tags`.

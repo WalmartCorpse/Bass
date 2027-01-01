@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import html
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from ..bg import call_async, run_process
@@ -12,11 +12,19 @@ GREEN, GREY = "#22c55e", "#6b7280"
 SHADER_NOTE = ("Shader caches take a lot of space. They rebuild while you play, "
                "so after cleaning, first runs stutter again.")
 CLEAN_QUESTION = "Delete all shader caches? They rebuild while you play, so first runs stutter again."
+OC_QUESTION = (
+    "Bass tests your processor and graphics card for about 4 hours to find their best speed. Best overnight.\n\n"
+    "\u2022 Save your work and close everything first, and leave the PC alone until it is done.\n"
+    "\u2022 The PC can freeze and restart by itself, more than once. That is how it finds the limit; "
+    "it goes on by itself.\n"
+    "\u2022 If it stays frozen for more than 3 minutes, hold the power button, then turn it on again.\n"
+    "\u2022 A freeze can damage a file that is being written, so make a backup first.\n\nStart now?")
 
 
 class SpeedPage(Page):
     """While you play (bass speed status): what Bass does, nothing to set.
     BIOS speed check (bass hw check): read only, Bass never changes BIOS.
+    Automatic overclocking (bass oc): start, stop, on, off.
     Screens (bass display): refresh rate, adaptive sync, primary screen."""
 
     title = "Speed & screens"
@@ -48,6 +56,25 @@ class SpeedPage(Page):
         self.report.setWordWrap(True)
         self.report.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.lay.addWidget(self.report)
+        self.lay.addWidget(QLabel("<b>Automatic overclocking</b>"))
+        self.oc = QLabel("Checking...")
+        self.oc.setWordWrap(True)
+        self.oc.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lay.addWidget(self.oc)
+        self.oc_state = None
+        row = QHBoxLayout()
+        self.oc_search = QPushButton()  # start or stop the search
+        self.oc_search.clicked.connect(self.oc_start_stop)
+        self.oc_switch = QPushButton()  # the settings it found: on or off
+        self.oc_switch.clicked.connect(self.oc_on_off)
+        for b in (self.oc_search, self.oc_switch):
+            b.hide()
+            row.addWidget(b)
+        row.addStretch(1)
+        self.lay.addLayout(row)
+        self.oc_timer = QTimer(self)
+        self.oc_timer.setInterval(10000)
+        self.oc_timer.timeout.connect(lambda: self.isVisible() and self._oc())
         head = QLabel("<b>Screens</b>")
         self.lay.addWidget(head)
         self.screens = QLabel("Checking...")
@@ -66,7 +93,51 @@ class SpeedPage(Page):
         def done(text, err):
             self.report.setText(f"Could not check: {err}" if err or text is None else text)
         call_async(self.client.hw_report, done, self)
+        self._oc()
         self._screens()
+
+    def _oc(self):
+        def done(st, err):
+            self.oc_state = st
+            if err or st is None:
+                self.oc.setText(f"Could not check: {err}")
+            else:
+                self.oc.setText(st.summary)
+            self.oc_search.setVisible(st is not None)
+            self.oc_switch.setVisible(st is not None and st.kept and st.state in ("on", "off"))
+            if st is None:
+                self.oc_timer.stop()
+                return
+            busy = st.state in ("running", "waiting")
+            self.oc_search.setText("Stop" if busy else "Go on" if st.state == "stopped" else
+                                   "Start again" if st.kept or st.state == "failed" else "Find the best speed")
+            self.oc_switch.setText("Turn off" if st.state == "on" else "Turn on")
+            self.oc_timer.start() if busy else self.oc_timer.stop()
+        call_async(self.client.oc, done, self)
+
+    def oc_start_stop(self):
+        if self._busy or self.oc_state is None:
+            return
+        if self.oc_state.state in ("running", "waiting"):
+            self._oc_do("stop")
+            return
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        if QMessageBox.question(self, "Automatic overclocking", OC_QUESTION, yes | no, no) == yes:
+            self._oc_do("start")
+
+    def oc_on_off(self):
+        if not self._busy and self.oc_state is not None:
+            self._oc_do("off" if self.oc_state.state == "on" else "on")
+
+    def _oc_do(self, action: str):
+        self._set_busy(True)
+        self.say("Working...")
+
+        def done(why, err):
+            self._set_busy(False)
+            self.say(f"That did not work: {err or why}" if err or why else "")
+            self._oc()
+        call_async(lambda: self.client.oc_do(action), done, self)
 
     def _screens(self):
         def done(text, err):
@@ -102,6 +173,8 @@ class SpeedPage(Page):
         self._busy = busy
         self.best_btn.setEnabled(not busy)
         self.clean_btn.setEnabled(not busy)
+        self.oc_search.setEnabled(not busy)
+        self.oc_switch.setEnabled(not busy)
 
     def clean_shaders(self):
         if self._busy:

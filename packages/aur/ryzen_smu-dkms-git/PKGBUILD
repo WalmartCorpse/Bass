@@ -1,0 +1,33 @@
+# Bass: the ryzen_smu driver for automatic overclocking (bass oc), built like
+# it87-dkms-git here. Pinned to amkillam/ryzen_smu d298366 (2026-08-15), the
+# maintained fork of leogx9r/ryzen_smu; Ryzen 5000 desktop is "Vermeer" in it.
+# Nothing loads it at boot: bass-oc does, and unloads it again.
+# Maintainer: Bass <https://github.com/WalmartCorpse/bass>
+
+_pkgbase=ryzen_smu
+pkgname=ryzen_smu-dkms-git
+pkgver=0.1.7.d298366
+pkgrel=1
+pkgdesc="Linux driver for the Ryzen System Management Unit (DKMS)"
+arch=('x86_64')
+url="https://github.com/amkillam/ryzen_smu"
+license=('GPL-2.0-only')
+depends=('dkms')
+makedepends=('git')
+provides=('ryzen_smu')
+conflicts=('ryzen_smu')
+
+_commit=d2983668300dd2a598e5a7dc40e71ce0678cc270
+source=("$_pkgbase::git+https://github.com/amkillam/ryzen_smu.git#commit=${_commit}"
+        "dkms.conf")
+sha256sums=('SKIP'
+            'fa094a85cdb3265ae9691b13f8ab60aad9b3958a48917f637c04c98331e3dcd6')
+
+package() {
+  local d="$pkgdir/usr/src/$_pkgbase-$pkgver"
+  install -d "$d"
+  install -m644 "$srcdir/$_pkgbase"/{Makefile,drv.c,smu.c,smu.h} "$d/"
+  sed -e "s/@_PKGBASE@/$_pkgbase/" -e "s/@PKGVER@/$pkgver/" "$srcdir/dkms.conf" >"$d/dkms.conf"
+  chmod 644 "$d/dkms.conf"
+  install -Dm644 "$srcdir/$_pkgbase/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

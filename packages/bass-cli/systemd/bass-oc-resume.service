@@ -1,0 +1,11 @@
+# Automatic overclocking: put the kept settings on again after sleep (the CPU
+# forgets its offsets when it is powered down). Linked to the sleep targets
+# only once a search has found something.
+[Unit]
+Description=Bass automatic overclocking: after sleep
+ConditionPathExists=/var/lib/bass/oc/session
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/bass/bass-oc resume
