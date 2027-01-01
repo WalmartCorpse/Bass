@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bass HUD
+Comment=FPS, temperatures and ping on the second monitor while you play
+Exec=bass-hud
+Icon=bass-game
+Terminal=false
+NoDisplay=true
+StartupWMClass=org.bass.hud

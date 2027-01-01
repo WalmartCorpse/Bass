@@ -505,7 +505,7 @@ _game_set() {
 _game_reset() {
   local id="$1"
   _game_valid_id "$id" || { echo "bass game: bad app id: $id" >&2; return 2; }
-  rm -f "$(_game_dir)/$id.conf"
+  rm -f "$(_game_dir)/$id.conf" "$(_game_statedir)/$id.audio"
   # Bass's own PROTON_RUN goes with the profile; WINCLASS is kept (it is a fact
   # about the game, not a choice)
   bass_game_auto_set "$id" PROTON_RUN "" || true

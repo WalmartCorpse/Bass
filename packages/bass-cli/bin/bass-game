@@ -61,6 +61,13 @@ BASS_LIB="${BASS_LIB:-/usr/lib/bass}"
 # Without it the game starts unwatched (a note says so).
 # shellcheck disable=SC1091
 . "$BASS_LIB/game-detective.sh" 2>/dev/null || true
+# The second-monitor HUD (lib/hud.sh), less sound delay (lib/game-audio.sh),
+# the prepared shaders (lib/prepare.sh) and wireless VR (lib/vr.sh). Each only
+# adds to the game; without it the game starts as before.
+for lib in hud game-audio prepare vr; do
+  # shellcheck disable=SC1090
+  . "$BASS_LIB/$lib.sh" 2>/dev/null || true
+done
 
 # Per-game Bass Boost bookkeeping (see the end of this file):
 #   $XDG_RUNTIME_DIR/bass/game-boost/<pid>  one marker per running game that wants Boost
@@ -300,6 +307,17 @@ if [[ -z "${VKD3D_SHADER_CACHE_PATH:-}" && -n "$appid" ]] && ((10#$appid > 0)); 
   fi
 fi
 
+# The game's prepared shaders (bass prepare), if there are any.
+if [[ -n "$appid" ]] && ((10#$appid > 0)) && declare -F bass_prepare_env >/dev/null; then
+  bass_prepare_env "$((10#$appid))"
+fi
+# Wireless VR on (bass vr on): the game may reach WiVRn.
+vr=0
+if declare -F bass_vr_running >/dev/null && bass_vr_running; then
+  vr=1
+  bass_vr_env
+fi
+
 # Per-game sound (hear-better on): the game's streams carry the property
 # bass.game.sound, which the hear-better pulse rules match, and start on the
 # matching sink. Proton games see a 7.1 device and output real surround.
@@ -428,7 +446,25 @@ if ((watch)) && { ! declare -F bass_detective_begin >/dev/null || [[ ! -f "$(bas
   echo "bass-game: the stutter detective isn't installed; starting without it" >&2
   watch=0
 fi
-if [[ "$G_MANGOHUD" == 1 || -n "$cap" ]] || ((bench || stutter_log)); then
+# The HUD on the second monitor (lib/hud.sh) reads the play's frame log: the
+# bench's or the stutter log when there is one, else a small one of its own.
+# Not in VR: one looks into the headset.
+hud=0 hud_log="" hud_sampled=0
+if ((!vr)) && declare -F bass_hud_wanted >/dev/null && bass_hud_wanted; then
+  hud=1
+  hud_opts="$bopts"
+  ((stutter_log)) && hud_opts="$sopts"
+  if ((!bench && !stutter_log)); then
+    if hud_opts="$(bass_hud_log_opts "$$")" && [[ -n "$hud_opts" ]]; then
+      mh_add "$hud_opts"
+      hud_sampled=1
+    else
+      echo "bass-game: could not prepare the HUD's frame log; starting without its FPS" >&2
+    fi
+  fi
+  [[ ",$hud_opts," =~ ,output_folder=([^,]*), ]] && hud_log="$(bass_path "${BASH_REMATCH[1]}")"
+fi
+if [[ "$G_MANGOHUD" == 1 || -n "$cap" ]] || ((bench || stutter_log || hud_sampled)); then
   mkdir -p "$(_game_logdir)" 2>/dev/null
   cmd=(mangohud "${cmd[@]}")
 fi
@@ -473,6 +509,17 @@ fi
 if ! env -u LD_PRELOAD -u LD_LIBRARY_PATH systemd-run --user --quiet --collect --unit="bass-game-boost-$$" \
   "${BASS_GAME_SELF:-/usr/bin/bass-game}" --watch "$$" </dev/null >/dev/null 2>&1; then
   echo "bass-game: could not start the clean-up watcher; starting without it" >&2
+fi
+
+# The HUD first: Discord comes up before the game's window does, so it cannot
+# take the focus from it.
+if ((hud)) && ! { bass_run_record "$$" "HUD_LOG=$hud_log" "HUD_SAMPLED=$hud_sampled" "HUD_SINCE=$(date +%s)" &&
+  bass_run_helper hud "$$" 0; }; then
+  echo "bass-game: could not start the HUD; starting without it" >&2
+fi
+# Less sound delay, from now until the game ends.
+if declare -F bass_audio_delay_on >/dev/null && bass_audio_delay_on && ! bass_run_helper audiodelay "$$" 0; then
+  echo "bass-game: could not lower the sound delay; starting without it" >&2
 fi
 
 # Boost wanted by this game? Not if it is off in the profile, or if Boost was

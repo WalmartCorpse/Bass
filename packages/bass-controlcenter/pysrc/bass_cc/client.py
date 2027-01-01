@@ -144,6 +144,30 @@ class DiscordStatus:
 
 
 @dataclass
+class HudStatus:
+    """bass hud status: the second-monitor HUD."""
+    hud: bool = True
+    discord: bool = True
+    screens: int = 0
+    text: str = ""
+
+
+@dataclass
+class PrepareStatus:
+    """bass prepare status: a game's shaders, built ahead of time."""
+    state: str = "none"  # none|running|ready|stale|failed|stopped
+    percent: int = 0
+    text: str = ""
+
+
+@dataclass
+class VrStatus:
+    installed: bool = False
+    on: bool = False
+    text: str = ""
+
+
+@dataclass
 class SpeedItem:
     id: str
     on: bool  # green dot, else grey
@@ -720,6 +744,35 @@ class BassClient:
         items = [SpeedItem(str(i["id"]), i.get("on") is True, str(i.get("text", ""))) for i in d.get("items", [])]
         return SpeedStatus(items, int(d.get("shader_bytes") or 0), d.get("shader_note") is True,
                            str(d.get("tearing_supported") or "unknown"))
+
+    # -- the HUD, sound delay, prepared shaders, wireless VR ------------------
+    def hud(self) -> HudStatus:
+        return _pick(HudStatus, self._json("hud", "status")[1])
+
+    def set_hud(self, on: bool) -> None:
+        self._do_strict("hud", "on" if on else "off")
+
+    def set_hud_discord(self, on: bool) -> None:
+        self._do_strict("hud", "discord", "on" if on else "off")
+
+    def sound_delay_low(self) -> bool:
+        return self._json("audio", "delay", "status")[1].get("delay") == "low"
+
+    def set_sound_delay_low(self, on: bool) -> None:
+        self._do_strict("audio", "delay", "low" if on else "normal")
+
+    def prepare_status(self, appid: str) -> PrepareStatus:
+        return _pick(PrepareStatus, self._json("prepare", "status", appid)[1])
+
+    def prepare(self, appid: str, stop: bool = False) -> str:
+        """Start (or stop) building the game's shaders; "" or why not."""
+        return self._why("prepare", "stop" if stop else appid)
+
+    def vr(self) -> VrStatus:
+        return _pick(VrStatus, self._json("vr", "status")[1])
+
+    def set_vr(self, on: bool) -> str:
+        return self._why("vr", "on" if on else "off")
 
     def net_shape(self) -> ShapeStatus:
         rc, d = self._json("net", "shape", "status")

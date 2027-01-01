@@ -23,3 +23,14 @@ layer=critical-notification
 layerrule=2
 fsplevel=0
 fsplevelrule=2
+
+# The second-monitor HUD (bass_cc.hud): only to look at. It never takes the
+# keyboard from the game.
+[bass-hud]
+Description=Bass HUD: never takes the focus
+wmclass=org.bass.hud
+wmclassmatch=1
+acceptfocus=false
+acceptfocusrule=2
+skiptaskbar=true
+skiptaskbarrule=2

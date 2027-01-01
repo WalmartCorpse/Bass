@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton
 
 from ..bg import call_async
 from ..client import BassError
@@ -60,11 +60,27 @@ class SoundPage(Page):
         also.setWordWrap(True)
         also.setStyleSheet("color: palette(placeholder-text)")
         self.lay.addWidget(also)
+        self.delay = QCheckBox("Less sound delay in games (goes back up by itself if a game crackles)")
+        self.delay.hide()
+        self.delay.clicked.connect(self._set_delay)
+        self.lay.addWidget(self.delay)
         self.lay.addWidget(self.status)
         self.finish_layout()
         self.setup_btn.clicked.connect(lambda: self._set(True))
         self.off_btn.clicked.connect(lambda: self._set(False))
         self.update_btn.clicked.connect(self._update_now)
+
+    def _load_delay(self):
+        def done(low, err):
+            self.delay.setVisible(not err)
+            self.delay.setChecked(bool(low))
+        call_async(self.client.sound_delay_low, done, self)
+
+    def _set_delay(self, on: bool):
+        def done(_r, err):
+            self.say(f"That did not work: {err}" if err else "Saved. It applies the next time a game starts.")
+            self._load_delay()
+        call_async(lambda: self.client.set_sound_delay_low(on), done, self)
 
     def _run(self, fn, busy: str):
         for b in (self.setup_btn, self.off_btn, self.update_btn):
@@ -89,6 +105,7 @@ class SoundPage(Page):
         self._run(self.client.hear_update_now, "Updating 7.1...")
 
     def refresh(self):
+        self._load_delay()
         def read():
             try:
                 self.client.hear_migrate()

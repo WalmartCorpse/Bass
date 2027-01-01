@@ -58,6 +58,8 @@ BASS_ROOT_ACTIONS=(
   mouse-quirk-remove
   ratbag-start
   ratbag-stop
+  vr-on
+  vr-off
 )
 
 if [[ "$(id -u)" -ne 0 && -z "${BASS_ROOT:-}" ]]; then
@@ -1148,6 +1150,53 @@ do_ratbag_stop() {
   systemctl stop ratbagd.service
 }
 
+# --- wireless VR (lib/vr.sh) ----------------------------------------------------
+# vr-on: the home network (private addresses only) may reach WiVRn, port 9757,
+# and the name service that lets the headset find the PC, 5353/udp. Runtime
+# rules, never written to firewalld's files, so a reboot also takes them away.
+# avahi-daemon is started, never enabled. Record /run/bass/vr: "on", then
+# "fw <rule>" and "avahi", one per line; vr-off undoes exactly those.
+_VR_NETS=(192.168.0.0/16 10.0.0.0/8 172.16.0.0/12)
+
+do_vr_on() {
+  local rec net spec rule
+  rec="$(bass_path /run/bass)/vr"
+  [[ -f "$rec" ]] && return 0
+  mkdir -p "${rec%/*}" && echo on >"$rec" || return 1
+  if firewall-cmd --state >/dev/null 2>&1; then
+    for net in "${_VR_NETS[@]}"; do
+      for spec in "9757 tcp" "9757 udp" "5353 udp"; do
+        rule="rule family=ipv4 source address=$net port port=${spec% *} protocol=${spec#* } accept"
+        firewall-cmd --quiet --query-rich-rule="$rule" 2>/dev/null && continue
+        printf 'fw %s\n' "$rule" >>"$rec" || return 1
+        if ! firewall-cmd --quiet --add-rich-rule="$rule"; then
+          do_vr_off
+          return 1
+        fi
+      done
+    done
+  fi
+  if ! systemctl is-active --quiet avahi-daemon.service; then
+    echo avahi >>"$rec" || return 1
+    systemctl start avahi-daemon.service ||
+      note "the headset may not find this PC by itself; type its address in WiVRn instead"
+  fi
+  return 0
+}
+
+do_vr_off() {
+  local rec line
+  rec="$(bass_path /run/bass)/vr"
+  [[ -f "$rec" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      "fw "*) firewall-cmd --quiet --remove-rich-rule="${line#fw }" || note "could not remove a firewall rule; a restart does" ;;
+      avahi) systemctl stop avahi-daemon.socket avahi-daemon.service || note "could not stop avahi-daemon" ;;
+    esac
+  done <"$rec"
+  rm -f "$rec"
+}
+
 case "$action" in
   noop) exit 0 ;;
   boost-on) do_boost_on "$@"; exit $? ;;
@@ -1182,5 +1231,7 @@ case "$action" in
   mouse-quirk-remove) (($#)) && { echo "bass-root: mouse-quirk-remove takes no arguments" >&2; exit 2; }; do_mouse_quirk_remove; exit $? ;;
   ratbag-start) (($#)) && { echo "bass-root: ratbag-start takes no arguments" >&2; exit 2; }; do_ratbag_start; exit $? ;;
   ratbag-stop) (($#)) && { echo "bass-root: ratbag-stop takes no arguments" >&2; exit 2; }; do_ratbag_stop; exit $? ;;
+  vr-on) (($#)) && { echo "bass-root: vr-on takes no arguments" >&2; exit 2; }; do_vr_on; exit $? ;;
+  vr-off) (($#)) && { echo "bass-root: vr-off takes no arguments" >&2; exit 2; }; do_vr_off; exit $? ;;
 esac
 exit 2

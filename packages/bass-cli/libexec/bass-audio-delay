@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""bass-audio-delay - less sound delay while a game runs, without crackling.
+
+Usage: bass-audio-delay --pid PID --start FRAMES [--best-file FILE]
+
+PipeWire hands sound on in blocks; Bass's everyday block is 1024 frames
+(21 ms at 48 kHz). While the game runs this forces a smaller one (--start:
+128 or 256 frames, 2.7 or 5.3 ms) and watches PipeWire's own count of missed
+deadlines (`pw-top -b`, column ERR: what one hears as a crackle). Misses in
+two of three 10-second windows in a row mean the PC cannot keep up with this
+block: it goes one size up, and at 512 that fails too it lets go. The size that
+held is written to --best-file, so the next play starts there.
+
+It does nothing when the owner already forced a size (`bass audio buffers
+low`), and puts back only what it set itself. Ends with the game or on TERM.
+"""
+import argparse
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import time
+
+SIZES = (128, 256, 512)
+SETTLE = 8.0   # s: changing the size, and the game opening its sound, miss some
+WINDOW = 10.0
+# S ID QUANT RATE WAIT BUSY W/Q B/Q ERR ... NAME (pipewire src/tools/pw-top.c)
+ROW = re.compile(r"^\S\s+(\d+)\s+\d+\s+\d+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\d+)\s")
+
+
+def forced() -> int:
+    """clock.force-quantum now; 0 when nothing is forced, -1 when unreadable."""
+    try:
+        out = subprocess.run(["pw-metadata", "-n", "settings"], capture_output=True, text=True, timeout=5,
+                             stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return -1
+    m = re.findall(r"key:'clock\.force-quantum' value:'(\d+)'", out)
+    return int(m[-1]) if m else 0
+
+
+def force(frames: int) -> bool:
+    try:
+        return subprocess.run(["pw-metadata", "-n", "settings", "0", "clock.force-quantum", str(frames)],
+                              capture_output=True, timeout=5, stdin=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+class Judge:
+    """Decides from the ERR counts. No clock or program of its own."""
+
+    def __init__(self, size: int):
+        self.size = size
+        self.start(0.0)
+
+    def start(self, now: float) -> None:
+        self.quiet_until, self.window_end = now + SETTLE, now + SETTLE + WINDOW
+        self.seen: dict[int, int] = {}
+        self.missed = 0
+        self.history: list[bool] = []
+
+    def row(self, now: float, node: int, errors: int) -> None:
+        # a count that went down: the node is new under an old number
+        before = self.seen.get(node)
+        self.seen[node] = errors
+        if before is not None and errors > before and now >= self.quiet_until:
+            self.missed += errors - before
+
+    def decide(self, now: float) -> int | None:
+        """The next size when this one failed (0: let go), else None."""
+        if now < self.window_end:
+            return None
+        self.history = (self.history + [self.missed > 0])[-3:]
+        self.missed, self.window_end = 0, now + WINDOW
+        if sum(self.history) < 2:
+            return None
+        bigger = [s for s in SIZES if s > self.size]
+        self.size = bigger[0] if bigger else 0
+        self.start(now)
+        return self.size
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--pid", type=int, required=True)
+    p.add_argument("--start", type=int, choices=SIZES, required=True)
+    p.add_argument("--best-file", default="")
+    o = p.parse_args(argv)
+    if forced() != 0:
+        return 0  # the owner's own choice, or PipeWire is not there
+    judge, ours, top = Judge(o.start), o.start, None
+    stop = []
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, lambda *_: stop.append(1))
+    try:
+        if not force(ours):
+            return 1
+        judge.start(time.monotonic())
+        try:
+            # line by line, or its answers arrive minutes late through a pipe
+            top = subprocess.Popen(["stdbuf", "-oL", "pw-top", "-b"], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"})
+            os.set_blocking(top.stdout.fileno(), False)
+        except OSError:
+            top = None
+        if top is None and ours < 256:
+            ours = 256  # blind: only the size nearly every PC manages
+            force(ours)
+        rest = b""
+        while not stop and alive(o.pid):
+            if top is None:
+                time.sleep(1)
+                continue
+            select.select([top.stdout], [], [], 1.0)
+            data = top.stdout.read()
+            now = time.monotonic()
+            if data == b"":  # pw-top ended (PipeWire restarted): stop judging
+                top.wait()
+                top = None
+                continue
+            lines = (rest + (data or b"")).split(b"\n")
+            rest = lines.pop()
+            for line in lines:
+                m = ROW.match(line.decode(errors="replace"))
+                if m:
+                    judge.row(now, int(m.group(1)), int(m.group(2)))
+            size = judge.decide(now)
+            if size is not None:
+                if forced() != ours:
+                    ours = 0  # changed by the owner meanwhile: theirs now
+                    return 0
+                force(size)
+                ours = size
+                if o.best_file:
+                    try:
+                        with open(o.best_file, "w") as f:
+                            f.write(f"{size}\n")
+                    except OSError:
+                        pass
+                if size == 0:
+                    return 0
+        return 0
+    finally:
+        if top is not None and top.poll() is None:
+            top.terminate()
+        if ours and forced() == ours:
+            force(0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

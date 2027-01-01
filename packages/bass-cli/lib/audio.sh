@@ -80,6 +80,28 @@ _audio_buffers() {
   fi
 }
 
+# delay: less sound delay while a game runs (lib/game-audio.sh), bass.conf
+# AUDIO_DELAY=low|normal. Everyday sound outside games never changes.
+_audio_delay() {
+  local v
+  case "$1" in
+    low | normal) bass_conf_set AUDIO_DELAY "$1" || bass_die 1 "could not save the setting" ;;
+    status) ;;
+    *)
+      echo "Usage: bass audio delay low|normal|status [--json]" >&2
+      return 2
+      ;;
+  esac
+  v="$(bass_conf_choice AUDIO_DELAY low low normal)"
+  if (($2)); then
+    bass_json delay "$v"
+  elif [[ "$v" == low ]]; then
+    echo "Sound delay in games: low (from the next game start)"
+  else
+    echo "Sound delay in games: normal"
+  fi
+}
+
 _AUDIO_EE_SYS="/usr/share/easyeffects/input"
 _AUDIO_GOXLR_SYS="/usr/share/bass/goxlr/mic-profiles"
 
@@ -186,8 +208,9 @@ bass_audio_main() {
     buffers) _audio_buffers "${args[1]:-}" "$json" ;;
     mic) _audio_mic "$json" "${args[@]:1}" ;;
     hear) _audio_hear "$json" "${args[@]:1}" ;;
+    delay) _audio_delay "${args[1]:-}" "$json" ;;
     *)
-      echo "Usage: bass audio status [--json] | buffers low|safe | mic ... | hear on|off|status" >&2
+      echo "Usage: bass audio status [--json] | buffers low|safe | mic ... | hear on|off|status | delay low|normal|status" >&2
       return 2
       ;;
   esac

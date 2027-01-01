@@ -36,6 +36,9 @@ depends=(
   # mouse DPI and polling rate (bass mouse piper). ratbagd is D-Bus activated,
   # never enabled; bass mouse piper stops it when Piper closes
   'piper' 'libratbag'
+  # wireless VR (bass vr): lets the headset find this PC. Started only while
+  # VR is on, never enabled. WiVRn itself is a Flatpak (bass vr setup)
+  'avahi'
   # webcam controls (lock exposure, white balance, gain, focus; best mode)
   'cameractrls'
   # audio + GoXLR (lsp-plugins-lv2: also the compressor and limiter in the

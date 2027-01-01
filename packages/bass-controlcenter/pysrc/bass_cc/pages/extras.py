@@ -64,6 +64,18 @@ class ExtrasPage(Page):
         vlay.addWidget(self.teach_btn, 0, Qt.AlignLeft)
         self.lay.addWidget(vbox)
 
+        rbox = QGroupBox("Wireless VR (Quest 2)")
+        rlay = QVBoxLayout(rbox)
+        self.vr_text = QLabel("")
+        self.vr_text.setWordWrap(True)
+        self.vr_btn = QPushButton()
+        self.vr_btn.hide()
+        self.vr_btn.clicked.connect(self.vr)
+        rlay.addWidget(self.vr_text)
+        rlay.addWidget(self.vr_btn, 0, Qt.AlignLeft)
+        self.vr_state = None
+        self.lay.addWidget(rbox)
+
         self.boot_sound = QCheckBox("Boot sound (a short bass hit once after each start-up)")
         sounds = QHBoxLayout()
         self.check_sounds_btn = QPushButton("Check sounds")
@@ -182,6 +194,36 @@ class ExtrasPage(Page):
             self.sounds_label.setText(text)
         self._sound_proc = run_process(self.client.sound_check_argv(), done, self)
 
+    def _load_vr(self):
+        def done(st, err):
+            self.vr_state = st
+            self.vr_btn.setVisible(st is not None)
+            if st is None:
+                self.vr_text.setText(f"Could not check: {err}")
+            elif not st.installed:
+                self.vr_text.setText("Play PC VR games on the headset without a cable. Setting it up downloads about "
+                                     "1 GB and shows what to do in the headset.")
+                self.vr_btn.setText("Set up")
+            else:
+                self.vr_text.setText("On. Open WiVRn in the headset." if st.on else "Off.")
+                self.vr_btn.setText("Turn off" if st.on else "Turn on")
+        call_async(self.client.vr, done, self)
+
+    def vr(self):
+        st = self.vr_state
+        if st is None:
+            return
+        if not st.installed:
+            start_detached(self.client.terminal_argv("bass", "vr", "setup"))
+            return
+        self.vr_btn.setEnabled(False)
+
+        def done(why, err):
+            self.vr_btn.setEnabled(True)
+            self.say(f"That did not work: {err or why}" if err or why else "")
+            self._load_vr()
+        call_async(lambda: self.client.set_vr(not st.on), done, self)
+
     def _set_startup(self, name: str, on: bool):
         self._run(lambda: self.client.set_startup(name, on))
 
@@ -190,6 +232,7 @@ class ExtrasPage(Page):
         start_detached(self.client.argv("voice", "teach"))
 
     def refresh(self):
+        self._load_vr()
         def done(res, err):
             if err or res is None:
                 self.say(f"Could not read status: {err}")

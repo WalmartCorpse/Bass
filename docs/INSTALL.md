@@ -279,6 +279,36 @@ Control Center, **Games**, pick a game, **Save**, then *Find best settings*. The
 
 In a terminal: `bass tune <app id>`, `bass tune status`, `bass tune cancel <app id>`.
 
+### Second-monitor HUD with Discord
+
+With two monitors, every game that starts through Bass gets a slim strip along the top of the other monitor: FPS, 1% low, processor and graphics card temperature, ping, and a line of the last 10 seconds (a peak is a stutter). Discord opens below it, and goes back to where it was when the game ends.
+
+- **Ping** is the ping to the internet (1.1.1.1), not to the game's own server; games don't tell that.
+- **Switch it off:** Control Center, **Speed & screens**, *Show FPS, temperatures and ping on the second monitor while a game runs*, or *Put Discord below them*.
+- The FPS come from MangoHud, which Bass then loads into the game without showing it. If a game ever refuses to start with it, switch the HUD off and tell Claude which game.
+
+### Less sound delay in games
+
+On by itself. While a game runs, sound is passed on in blocks of 5 ms (competitive games 3 ms) instead of 21 ms. If a game crackles, Bass notices within half a minute, goes back up a step, and remembers that for the game. Off: Control Center, **Sound**. *Reset* a game to let Bass try low again.
+
+### Prepare game
+
+Control Center, **Games**, pick a game, *Prepare game*. Bass builds all its shaders now, with the whole processor, so they don't make the first matches stutter. It goes on when you close the window, and stops when you start a game.
+
+- It uses the recordings Steam has of the game. Steam, Settings, Downloads, *Shader Pre-Caching* has to be on, and the game played or downloaded with it once.
+- After a graphics driver update, or when there is more to build, the page says so. Press it again.
+
+### Wireless VR (Quest 2)
+
+Control Center, **Extras**, *Wireless VR*, *Set up* (once, about 1 GB). Then in the headset's Meta store install **WiVRn**. After that: *Turn on*, open WiVRn in the headset, pick this PC, type the number the PC shows (first time only), and start a VR game from the list or from Steam.
+
+- SteamVR is not needed. Games need Proton 9 or newer.
+- **Wi-Fi:** the PC on its cable, the headset on 5 GHz. In another room than the router the picture can stutter or blur: lower the bitrate in WiVRn's settings (from 50 to 30 Mbit/s), or play in the router's room.
+- WiVRn says itself that it is less polished on NVIDIA cards. Leave its picture size at the default.
+- Closing WiVRn's window on the PC turns it off. Your home network can reach WiVRn only while it is on.
+
+In a terminal: `bass hud`, `bass audio delay`, `bass prepare <app id>`, `bass vr`.
+
 ### Find stutter causes
 
 Control Center, **Games**, pick a game, tick *Find stutter causes*, **Save**. From then on Bass watches every play of that game (it has to start through Bass). After a play, the Games page shows **Stutter causes (last play):**, or run `bass game report <app id>`.

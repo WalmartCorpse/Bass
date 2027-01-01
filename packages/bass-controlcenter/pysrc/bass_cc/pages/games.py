@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import html
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QWidget)
@@ -53,6 +53,8 @@ TUNE_STOPPED_TEXT = "Stopped. Settings Bass already kept stay."
 TUNE_WAIT_TEXT = ("Find best settings is waiting: Boost was already on, so Bass couldn't test fairly. Turn Boost "
                   "off before you start the game.")
 TUNE_WAIT_AFTER = 3      # plays skipped in a row, as when bass notifies
+PREPARE_TEXT = "Prepare game"
+PREPARE_STOP_TEXT = "Stop preparing"
 THROUGH_ROLE = 257       # list item: Steam starts the game through Bass
 
 
@@ -191,6 +193,17 @@ class GamesPage(Page):
         bench_row.addWidget(self.bench_clear_btn)
         bench_row.addStretch(1)
         form.addRow(bench_row)
+        self.prepare_btn = QPushButton(PREPARE_TEXT)
+        self.prepare_note = note()
+        prepare_row = QHBoxLayout()
+        prepare_row.addWidget(self.prepare_btn)
+        prepare_row.addWidget(self.prepare_note, 1)
+        form.addRow(prepare_row)
+        self._prepare_read, self._preparing = 0, False
+        self.prepare_timer = QTimer(self)
+        self.prepare_timer.setInterval(3000)
+        self.prepare_timer.timeout.connect(lambda: self.current and self._load_prepare(self.current))
+        self.prepare_btn.clicked.connect(self.prepare)
         self.overlay_note = note(OVERLAY_NOTE)
         form.addRow(self.overlay_note)
         self.bench_table = note()
@@ -226,7 +239,7 @@ class GamesPage(Page):
     def _sync_enabled(self):
         """One thing at a time, and nothing before the profile is shown."""
         ready = self._loaded and not self._busy
-        for w in (self.save_btn, self.add_btn, self.measure_btn, self.tune_btn, self.bench_clear_btn):
+        for w in (self.save_btn, self.add_btn, self.measure_btn, self.tune_btn, self.bench_clear_btn, self.prepare_btn):
             w.setEnabled(ready)
 
     def _sync_speed(self):
@@ -332,6 +345,7 @@ class GamesPage(Page):
         self.proton_note.hide()
         self._competitive = False
         self._sync_speed()
+        self._show_prepare(None)
         self._show_bench({})
         self._show_tune({})
         self._show_report({})
@@ -359,6 +373,32 @@ class GamesPage(Page):
         self._load_bench(appid)
         self._load_tune(appid)
         self._load_report(appid)
+        self._load_prepare(appid)
+
+    def _load_prepare(self, appid):
+        self._prepare_read += 1
+        read = self._prepare_read
+
+        def done(st, err):
+            if self.current == appid and read == self._prepare_read:
+                self._show_prepare(None if err else st)
+        call_async(lambda: self.client.prepare_status(appid), done, self)
+
+    def _show_prepare(self, st):
+        self._preparing = st is not None and st.state == "running"
+        self.prepare_btn.setText(PREPARE_STOP_TEXT if self._preparing else PREPARE_TEXT)
+        self.prepare_note.setText("Builds the game's shaders now, so it stutters less later." if st is None or
+                                  (st.state == "none" and st.text == "Not prepared.") else st.text)
+        self.prepare_timer.start() if self._preparing else self.prepare_timer.stop()
+
+    def prepare(self):
+        stop = self._preparing
+
+        def done(appid, why, err):
+            self.say(f"That did not work: {err or why}" if err or why else "")
+            if self.current == appid:
+                self._load_prepare(appid)
+        self._act(lambda appid: self.client.prepare(appid, stop), done)
 
     def _fill(self, p):
         """Show a profile; from here on it is what counts as saved."""

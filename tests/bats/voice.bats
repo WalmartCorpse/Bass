@@ -503,8 +503,10 @@ X
   grep -qx 'kwin/kwinrulesrc /etc/xdg/kwinrulesrc 644' "$BASS_REPO_DIR/packages/bass-settings/files.manifest"
   grep -qx 'APP_ID = "org.bass.voice"  # the Wayland app id the KWin rule matches' \
     "$BASS_REPO_DIR/packages/bass-controlcenter/pysrc/bass_cc/countdown.py"
+  # the other group is the HUD's: it never takes the focus
+  [ "$(sed -n '/^\[bass-hud\]/,$p' "$f" | grep -cx 'wmclass=org.bass.hud\|acceptfocus=false\|acceptfocusrule=2')" -eq 3 ]
   # one rule group, its keys as KWin's rulesettings.kcfg names them
-  [ "$(grep -c '^\[' "$f")" -eq 1 ]
+  [ "$(grep -c '^\[' "$f")" -eq 2 ]
   grep -qx '\[bass-voice-countdown\]' "$f"
   grep -qx 'wmclass=org.bass.voice' "$f"
   grep -qx 'wmclassmatch=1' "$f"   # exact

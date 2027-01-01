@@ -23,6 +23,9 @@ package() {
   install -Dm755 "$src/bass-game-start" "$pkgdir/usr/bin/bass-game-start"
   install -Dm644 "$src/org.bass.gamestart.desktop" \
     "$pkgdir/usr/share/applications/org.bass.gamestart.desktop"
+  # The second-monitor HUD (run by bass-game's hud helper).
+  install -Dm755 "$src/bass-hud" "$pkgdir/usr/bin/bass-hud"
+  install -Dm644 "$src/org.bass.hud.desktop" "$pkgdir/usr/share/applications/org.bass.hud.desktop"
   # Offers "Teach Bass your voice" once (bass voice teach --offer).
   install -Dm644 "$src/org.bass.voiceteach.autostart.desktop" \
     "$pkgdir/etc/xdg/autostart/org.bass.voiceteach.desktop"

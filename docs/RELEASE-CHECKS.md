@@ -690,6 +690,15 @@ Have ready: one Proton story game started through Bass with 7.1 on (not a compet
 - [ ] **D16f. Teach Bass your voice.** Control Center, Extras, *Teach Bass your voice*, at your normal mic and distance. Pass: it ends with a score. **Record** the score.
 - [ ] **D16g. It offers itself once.** At the first login after the upgrade the window opens by itself. Press *Not now*, log out and in. Pass: it does not come back, and Discord was never muted by it.
 
+### D18. HUD, sound delay, Prepare game, wireless VR
+
+- [ ] **D18a. HUD.** Discord open on the Philips, start a game. Pass: the strip is at the top with moving FPS, both temperatures and a ping; Discord is right below it; the keyboard stays in the game. Quit: the strip goes, Discord is back where it was.
+- [ ] **D18b. HUD and anti-cheat.** Start each online game you play once. Pass: it starts and lets you join a match. **Record** any that does not.
+- [ ] **D18c. Sound delay.** In a game, `pw-top`. Pass: QUANT of the GoXLR line is 256 (128 in a competitive game), and no crackling for 10 minutes. After quitting `pw-metadata -n settings | grep force` shows 0. **Record** `cat ~/.local/state/bass/games/*.audio` if there is one.
+- [ ] **D18d. Prepare game.** *Prepare game* on a DX11 or DX12 game. Pass: it ends with *Ready*. Then `ls ~/.local/share/Steam/steamapps/shadercache/<app id>/nvidiav1/GLCache/*/*/` shows `bass_prepared.bin`. **Record** its size (`ls -lh`) and how long it took.
+- [ ] **D18e. Does it help?** *Measure* the game before and after preparing, both times after *Clean up* of the shader caches. **Record** the spikes.
+- [ ] **D18f. VR.** Set up, turn on, connect, start one VR game. Pass: picture, sound and both controllers work. Close WiVRn on the PC. Pass: `sudo firewall-cmd --list-rich-rules` is empty. **Record** how it looks in the other room.
+
 ## E. Safety checks
 
 These test the undo button and the crash report. Do them after D passes, so you have a good system to fall back to.
@@ -792,4 +801,5 @@ This test makes the boot fail on purpose, using a reversible change, then undoes
 - [ ] Results of D13 (Bass 1.3) and the two owner questions in D13l are sent to Claude.
 - [ ] Results of D14 (Bass 1.4), with everything marked **Record**, are sent to Claude.
 - [ ] Results of D15 (Bass 1.5) and D16 (Bass 1.6), with everything marked **Record**, are sent to Claude.
+- [ ] Results of D18, with everything marked **Record**, are sent to Claude.
 - [ ] Then tag the release: `git tag v1.6 && git push --tags`.

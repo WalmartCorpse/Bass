@@ -3,7 +3,7 @@ from __future__ import annotations
 import html
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from ..bg import call_async, run_process
 from .base import Page, bass_said
@@ -57,6 +57,15 @@ class SpeedPage(Page):
         self.best_btn = QPushButton("Use best screen settings (full refresh rate, adaptive sync, ultrawide primary)")
         self.best_btn.clicked.connect(self.best)
         self.lay.addWidget(self.best_btn)
+        self.hud = QCheckBox("Show FPS, temperatures and ping on the second monitor while a game runs")
+        self.hud_discord = QCheckBox("Put Discord below them")
+        self.hud_note = QLabel("")
+        self.hud_note.setWordWrap(True)
+        self.hud.clicked.connect(lambda on: self._set_hud(lambda: self.client.set_hud(on)))
+        self.hud_discord.clicked.connect(lambda on: self._set_hud(lambda: self.client.set_hud_discord(on)))
+        for w in (self.hud, self.hud_discord, self.hud_note):
+            w.hide()
+            self.lay.addWidget(w)
         self.lay.addWidget(self.status)
         self.finish_layout()
 
@@ -67,6 +76,25 @@ class SpeedPage(Page):
             self.report.setText(f"Could not check: {err}" if err or text is None else text)
         call_async(self.client.hw_report, done, self)
         self._screens()
+        self._hud()
+
+    def _hud(self):
+        def done(st, err):
+            ok = st is not None and not err
+            for box, v in ((self.hud, ok and st.hud), (self.hud_discord, ok and st.discord)):
+                box.setVisible(ok)
+                box.setChecked(bool(v))
+            self.hud_discord.setEnabled(ok and st.hud)
+            one = ok and st.hud and st.screens < 2
+            self.hud_note.setVisible(one)
+            self.hud_note.setText("Only one monitor is connected right now." if one else "")
+        call_async(self.client.hud, done, self)
+
+    def _set_hud(self, fn):
+        def done(_r, err):
+            self.say(f"That did not work: {err}" if err else "Saved. It applies the next time a game starts.")
+            self._hud()
+        call_async(fn, done, self)
 
     def _screens(self):
         def done(text, err):

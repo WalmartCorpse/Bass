@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""bass-prepare - build a game's shaders before it is played.
+
+Usage: bass-prepare --steam ROOT --cache DIR --state FILE [--run-dir DIR] [--threads N]
+       bass-prepare --check --cache DIR --state FILE
+  DIR: the game's steamapps/shadercache/<appid>
+
+Steam records which shader pipelines a game uses (this PC's plays plus what
+Valve collected from others) in .foz files. Steam's own fossilize_replay
+compiles them with the real driver. This runs it over those files while
+nobody plays, with every thread, and keeps the result.
+
+NVIDIA: the driver's cache has one writer per file, and under Proton the
+first files go to Wine's helper programs, so a cache written by another
+program under the game's own name is not found by the game (measured by
+L4M3573R/ow-shader-precache, the source of this method). So the result gets
+its own name, bass_prepared, and bin/bass-game adds that to the driver's
+read-only list, __GL_SHADER_DISK_CACHE_READ_ONLY_APP_NAME.
+
+One process per slice of pipelines, one after another: a shader that crashes
+the driver costs its slice, not the rest. The old result stays until the new
+one is complete. A graphics driver update or new recordings make it stale.
+
+State file: {"state": running|ready|failed|stopped|none, "done", "total",
+"lost", "stamp", "text", "date"}. Exit 0 ready, 1 failed, 2 usage, 3 nothing
+recorded, 4 stopped.
+"""
+import argparse
+import hashlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+NAME, WORK = "bass_prepared", "bass_prepared_work"
+MAGIC = b"\x81FOSSILIZEDB"
+GRAPHICS, COMPUTE = 6, 7
+DBS = ("steam_pipeline_cache.foz", "steamapp_pipeline_cache.foz", "steamapprun_pipeline_cache.foz")
+# what Steam lets the game load besides its own cache (kept in front)
+STEAM_LIST = "steam_shader_cache;steamapp_merged_shader_cache"
+
+
+def recordings(cache: Path) -> list[Path]:
+    out = []
+    for base in sorted(cache.glob("fozpipelines*")):
+        for p in sorted(base.rglob("*.foz")):
+            if p.name in DBS and p.stat().st_size > 16:
+                out.append(p)
+    return out
+
+
+def count(files: list[Path]) -> tuple[int, int]:
+    """Different graphics and compute pipelines in the recordings."""
+    seen: dict[int, set[bytes]] = {GRAPHICS: set(), COMPUTE: set()}
+    for path in files:
+        with open(path, "rb") as f:
+            if f.read(16)[:12] != MAGIC:
+                continue
+            while len(head := f.read(56)) == 56:
+                try:
+                    tag = int(head[:24], 16)
+                    int(head[24:40], 16)
+                except ValueError:
+                    break  # a cut-off end
+                if tag in seen:
+                    seen[tag].add(head[24:40])
+                f.seek(int.from_bytes(head[40:44], "little"), 1)
+    return len(seen[GRAPHICS]), len(seen[COMPUTE])
+
+
+def driver() -> str:
+    try:
+        return Path(os.environ.get("BASS_ROOT", "") + "/sys/module/nvidia/version").read_text().strip()
+    except OSError:
+        return ""
+
+
+def stamp(files: list[Path]) -> str:
+    h = hashlib.sha256(driver().encode())
+    for p in files:
+        st = p.stat()
+        h.update(f"|{p.parent.name}/{p.name}:{st.st_size}:{st.st_mtime_ns}".encode())
+    return h.hexdigest()[:16]
+
+
+def built(nv: Path, name: str) -> list[Path]:
+    """The driver's files of that name: GLCache/<driver>/<gpu>/<name>.bin|toc."""
+    return [p for ext in ("bin", "toc") for p in nv.glob(f"GLCache/*/*/{name}.{ext}")]
+
+
+class State:
+    def __init__(self, path: Path):
+        self.path = path
+        try:
+            self.d = json.loads(path.read_text())
+            assert isinstance(self.d, dict)
+        except (OSError, ValueError, AssertionError):
+            self.d = {"state": "none"}
+
+    def save(self, **kv) -> None:
+        self.d.update(kv, date=int(time.time()))
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(f".{self.path.name}.tmp")
+        tmp.write_text(json.dumps(self.d))
+        os.replace(tmp, self.path)
+
+
+def check(cache: Path, st: State) -> str:
+    """ready | stale | none"""
+    if st.d.get("state") != "ready" or not built(cache / "nvidiav1", NAME):
+        return "none"
+    return "ready" if st.d.get("stamp") == stamp(recordings(cache)) else "stale"
+
+
+def game_runs(run_dir: str) -> bool:
+    for p in Path(run_dir).glob("[0-9]*") if run_dir else ():
+        if p.name.isdigit():
+            try:
+                os.kill(int(p.name), 0)
+                return True
+            except PermissionError:
+                return True
+            except ProcessLookupError:
+                continue
+    return False
+
+
+def replay_env(nv: Path) -> dict[str, str]:
+    # nothing of a game launch may leak in, or the replay records itself
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("LD_PRELOAD", "VK_INSTANCE_LAYERS", "MANGOHUD", "DXVK_HUD")
+           and not k.startswith(("ENABLE_VK_LAYER_VALVE", "STEAM_FOSSILIZE", "__GL_SHADER_DISK_CACHE"))}
+    return {**env, "DISABLE_MANGOHUD": "1", "DISABLE_LSFGVK": "1", "__GL_SHADER_DISK_CACHE": "1",
+            "__GL_SHADER_DISK_CACHE_PATH": str(nv), "__GL_SHADER_DISK_CACHE_APP_NAME": WORK,
+            "__GL_SHADER_DISK_CACHE_READ_ONLY_APP_NAME": STEAM_LIST,
+            "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP": "1", "__GL_SHADER_DISK_CACHE_SIZE": str(12 << 30)}
+
+
+def prepare(o) -> int:
+    cache, st = Path(o.cache), State(Path(o.state))
+    tool = Path(o.steam, "ubuntu12_64/fossilize_replay")
+    if not os.access(tool, os.X_OK):
+        st.save(state="failed", text="Steam's shader tool is missing. Start Steam once, then try again.")
+        return 1
+    files = recordings(cache)
+    graphics, compute = count(files)
+    if not graphics + compute:
+        st.save(state="none", text="Steam has no shader recordings for this game yet. Turn on Shader Pre-Caching in "
+                                   "Steam (Settings, Downloads) and play the game once.")
+        return 3
+    if check(cache, st) == "ready":
+        st.save(text="Ready: nothing new to build.")
+        return 0
+    mark = stamp(files)
+    nv = cache / "nvidiav1"
+    nv.mkdir(parents=True, exist_ok=True)
+    for p in built(nv, WORK):
+        p.unlink()
+    threads = o.threads or os.cpu_count() or 4
+    step = max(1000, graphics // 50)
+    lost = 0
+    stop = []
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, lambda *_: stop.append("Stopped."))
+    st.save(state="running", done=0, total=graphics, lost=0, text="Building shaders")
+    for start in range(0, max(graphics, 1), step):
+        last = start + step >= graphics
+        p = subprocess.Popen(
+            [str(tool), "--num-threads", str(threads),
+             "--graphics-pipeline-range", str(start), str(2**31 - 1 if last else start + step),
+             "--compute-pipeline-range", "0", str(compute if start == 0 else 0),
+             "--raytracing-pipeline-range", "0", "0", *map(str, files)],
+            env=replay_env(nv), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        began = time.monotonic()
+        while p.poll() is None:
+            if game_runs(o.run_dir):
+                stop.append("Stopped: a game started. Start it again after the game.")
+            if stop or time.monotonic() - began > 1800:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+                break
+            time.sleep(0.2)
+        if stop:
+            for f in built(nv, WORK):
+                f.unlink()
+            st.save(state="stopped", text=stop[0])
+            return 4
+        if p.returncode != 0:
+            lost += 1
+        st.save(done=min(start + step, graphics), lost=lost)
+    slices = max(1, -(-graphics // step))
+    made = built(nv, WORK)
+    if lost == slices or not any(f.suffix == ".bin" and f.stat().st_size for f in made):
+        for f in made:
+            f.unlink()
+        st.save(state="failed", text="The graphics driver built no shaders. The game still works; it builds them while "
+                                     "you play.")
+        return 1
+    for f in built(nv, NAME):
+        f.unlink()  # an older driver's too: nothing loads them any more
+    for f in made:
+        f.rename(f.with_name(f.name.replace(WORK, NAME)))
+    st.save(state="ready", done=graphics, stamp=mark, text="Ready: the shaders are built." + (
+        f" {lost} of {slices} parts could not be built; the game does those itself." if lost else ""))
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--check", action="store_true")
+    p.add_argument("--steam", default="")
+    p.add_argument("--cache", required=True)
+    p.add_argument("--state", required=True)
+    p.add_argument("--run-dir", default="")
+    p.add_argument("--threads", type=int, default=0)
+    o = p.parse_args(argv)
+    if o.check:
+        print(check(Path(o.cache), State(Path(o.state))))
+        return 0
+    if not o.steam:
+        p.error("--steam is needed")
+    try:
+        return prepare(o)
+    except OSError as e:
+        State(Path(o.state)).save(state="failed", text=f"Could not build the shaders: {e.strerror or e}.")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

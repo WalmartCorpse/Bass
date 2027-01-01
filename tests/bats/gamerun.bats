@@ -428,9 +428,9 @@ ntsync_tree() {
   # no app id (or 0): no helper
   : >"$BASS_TEST_LOG"
   run "$GAME" fakegame
-  ! grep -q 'bass-game-helper' "$BASS_TEST_LOG" || false
+  ! grep -q -- '--helper ntsync' "$BASS_TEST_LOG" || false
   SteamAppId=0 run "$GAME" fakegame
-  ! grep -q 'bass-game-helper' "$BASS_TEST_LOG" || false
+  ! grep -q -- '--helper ntsync' "$BASS_TEST_LOG" || false
 }
 
 @test "the scope launch failing after a good probe starts the game plainly with a note" {

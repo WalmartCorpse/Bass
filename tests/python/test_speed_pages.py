@@ -578,3 +578,107 @@ def test_games_proton_line_sits_under_the_version_field(qapp):
     _w, page = _games(qapp, Games())
     form = page.proton.parentWidget().findChild(QFormLayout)
     assert form.getWidgetPosition(page.proton_note)[0] == form.getWidgetPosition(page.proton)[0] + 1
+
+
+# -- the HUD, sound delay, Prepare game and wireless VR ------------------------------------
+
+def test_client_play_extras():
+    from bass_cc.client import HudStatus, PrepareStatus, VrStatus
+    c, calls = _client({"hud": True, "discord": False, "screens": 2, "text": "T"})
+    assert c.hud() == HudStatus(True, False, 2, "T") and calls == [["bass", "hud", "status", "--json"]]
+    c, calls = _client({"state": "stale", "percent": 7, "text": "T"})
+    assert c.prepare_status("570") == PrepareStatus("stale", 7, "T")
+    c, _ = _client({"installed": True, "on": False, "text": "T"})
+    assert c.vr() == VrStatus(True, False, "T")
+    c, _ = _client({"delay": "low"})
+    assert c.sound_delay_low() is True
+    sent = []
+    c = BassClient(runner=lambda a: (sent.append(a), (0, ""))[1], error_runner=lambda a: (sent.append(a), (0, ""))[1])
+    c.set_hud(False)
+    c.set_hud_discord(True)
+    c.set_sound_delay_low(False)
+    c.prepare("570")
+    c.prepare("570", True)
+    c.set_vr(True)
+    assert [" ".join(a[1:]) for a in sent] == ["hud off", "hud discord on", "audio delay normal", "prepare 570",
+                                               "prepare stop", "vr on"]
+
+
+def test_speed_page_hud_switches(qapp):
+    from bass_cc.client import HudStatus
+
+    class Hud(Fast):
+        st = HudStatus(True, True, 1, "T")
+        sent: list = []
+
+        def hud(self): return self.st
+
+        def set_hud(self, on):
+            self.sent.append(("hud", on))
+            self.st = HudStatus(on, True, 2, "T")
+    c = Hud()
+    _w, page = _speed_page(qapp, c)
+    _wait(qapp, lambda: page.hud.isVisibleTo(page))
+    assert page.hud.isChecked() and page.hud_discord.isChecked() and "Only one monitor" in page.hud_note.text()
+    page.hud.click()
+    _wait(qapp, lambda: not page.hud_discord.isEnabled())
+    assert c.sent == [("hud", False)] and not page.hud_note.isVisibleTo(page) and "next time" in page.status.text()
+
+
+def test_extras_page_vr(qapp, monkeypatch):
+    from bass_cc.client import VrStatus
+    from bass_cc.pages import extras
+
+    class Vr(FakeClient):
+        st = VrStatus()
+        sent: list = []
+
+        def vr(self): return self.st
+
+        def set_vr(self, on):
+            self.sent.append(on)
+            return "no network"
+    c = Vr()
+    _w, page = _page(qapp, c, extras.ExtrasPage)
+    _wait(qapp, lambda: page.vr_btn.text() == "Set up")
+    opened = []
+    monkeypatch.setattr(extras, "start_detached", opened.append)
+    page.vr_btn.click()
+    assert opened[0][-3:] == ["bass", "vr", "setup"] and c.sent == []
+    c.st = VrStatus(True, False)
+    page._load_vr()
+    _wait(qapp, lambda: page.vr_btn.text() == "Turn on")
+    page.vr_btn.click()
+    _wait(qapp, lambda: "no network" in page.status.text())
+    assert c.sent == [True] and page.vr_btn.isEnabled()
+
+
+def test_games_page_prepare(qapp):
+    from bass_cc.client import GameInfo, PrepareStatus
+    from bass_cc.pages.games import GamesPage
+
+    class Prep(FakeClient):
+        st = PrepareStatus("none", 0, "Not prepared.")
+        sent: list = []
+
+        def games(self): return [GameInfo("570", "Dota 2", True)]
+        def game(self, appid): return GameProfile(appid, "Dota 2")
+        def prepare_status(self, appid): return self.st
+
+        def prepare(self, appid, stop=False):
+            self.sent.append((appid, stop))
+            self.st = PrepareStatus("stopped", 40, "Stopped.") if stop else PrepareStatus("running", 40, "Building shaders: 40 %")
+            return ""
+    c = Prep()
+    _w, page = _page(qapp, c, GamesPage)
+    _wait(qapp, lambda: page.list.count() == 1)
+    page.list.setCurrentRow(0)
+    _wait(qapp, lambda: page.prepare_btn.isEnabled())
+    assert "stutters less" in page.prepare_note.text()
+    page.prepare_btn.click()
+    _wait(qapp, lambda: page.prepare_btn.text() == "Stop preparing")
+    assert page.prepare_note.text() == "Building shaders: 40 %" and page.prepare_timer.isActive()
+    _wait(qapp, lambda: page.prepare_btn.isEnabled())
+    page.prepare_btn.click()
+    _wait(qapp, lambda: page.prepare_btn.text() == "Prepare game")
+    assert c.sent == [("570", False), ("570", True)] and not page.prepare_timer.isActive()

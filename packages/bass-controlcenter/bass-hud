@@ -1,0 +1,6 @@
+#!/usr/bin/python3 -I
+# bass-hud: the second-monitor strip while a game runs (bass_cc.hud), started
+# by bass-game's hud helper (lib/game-hud.sh). Ends with the game.
+import sys
+from bass_cc.hud import main
+sys.exit(main())
