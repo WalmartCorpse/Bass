@@ -697,7 +697,8 @@ Have ready: one Proton story game started through Bass with 7.1 on (not a compet
 - [ ] **D18c. Sound delay.** In a game, `pw-top`. Pass: QUANT of the GoXLR line is 256 (128 in a competitive game), and no crackling for 10 minutes. After quitting `pw-metadata -n settings | grep force` shows 0. **Record** `cat ~/.local/state/bass/games/*.audio` if there is one.
 - [ ] **D18d. Prepare game.** *Prepare game* on a DX11 or DX12 game. Pass: it ends with *Ready*. Then `ls ~/.local/share/Steam/steamapps/shadercache/<app id>/nvidiav1/GLCache/*/*/` shows `bass_prepared.bin`. **Record** its size (`ls -lh`) and how long it took.
 - [ ] **D18e. Does it help?** *Measure* the game before and after preparing, both times after *Clean up* of the shader caches. **Record** the spikes.
-- [ ] **D18f. VR.** Set up, turn on, connect, start one VR game. Pass: picture, sound and both controllers work. Close WiVRn on the PC. Pass: `sudo firewall-cmd --list-rich-rules` is empty. **Record** how it looks in the other room.
+- [ ] **D18f. VR with the cable.** Set up, *Turn on with the USB cable*, connect, start one VR game. Pass: picture, sound and both controllers work. **Record** how it feels.
+- [ ] **D18g. VR over Wi-Fi.** *Turn on (Wi-Fi)*, connect, *Check the connection*. **Record** the sentence. In the game, `sudo nft list table inet bass_vr` shows the table and `bass net shape status` does not say *on now*. Close WiVRn on the PC. Pass: the table is gone and `firewall-cmd --get-zone-of-interface=tailscale0` says *no zone*.
 
 ## E. Safety checks
 

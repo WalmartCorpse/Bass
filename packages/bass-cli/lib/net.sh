@@ -409,6 +409,9 @@ _net_shape_wanted() {
 # bass_net_shape_args: the bass-root boost-on shaping flags, one word per line.
 bass_net_shape_args() {
   local up down
+  # wireless VR: the picture for the headset leaves through the same port, and
+  # must not be held to the internet's upload rate (bass-root vr-on)
+  grep -qs '^on tailscale$' "$(bass_path /run/bass)/vr" && return 0
   read -r up down <<<"$(_net_shape_wanted)"
   ((up)) && printf '%s\n' --shape-up "$(_net_rate UP_KBIT)"
   ((down)) && printf '%s\n' --shape-down "$(_net_rate DOWN_KBIT)"

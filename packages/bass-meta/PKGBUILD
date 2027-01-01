@@ -36,9 +36,9 @@ depends=(
   # mouse DPI and polling rate (bass mouse piper). ratbagd is D-Bus activated,
   # never enabled; bass mouse piper stops it when Piper closes
   'piper' 'libratbag'
-  # wireless VR (bass vr): lets the headset find this PC. Started only while
-  # VR is on, never enabled. WiVRn itself is a Flatpak (bass vr setup)
-  'avahi'
+  # VR (bass vr): Tailscale is the way the headset reaches WiVRn (started only
+  # while VR is on, never enabled), adb the USB cable. WiVRn is a Flatpak
+  'tailscale' 'android-tools' 'android-udev'
   # webcam controls (lock exposure, white balance, gain, focus; best mode)
   'cameractrls'
   # audio + GoXLR (lsp-plugins-lv2: also the compressor and limiter in the

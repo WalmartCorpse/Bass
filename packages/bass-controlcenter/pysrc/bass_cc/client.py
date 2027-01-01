@@ -164,6 +164,7 @@ class PrepareStatus:
 class VrStatus:
     installed: bool = False
     on: bool = False
+    how: str = ""  # tailscale | usb while on
     text: str = ""
 
 
@@ -771,8 +772,13 @@ class BassClient:
     def vr(self) -> VrStatus:
         return _pick(VrStatus, self._json("vr", "status")[1])
 
-    def set_vr(self, on: bool) -> str:
-        return self._why("vr", "on" if on else "off")
+    def set_vr(self, on: bool, usb: bool = False) -> str:
+        return self._why("vr", *(("on", "usb") if on and usb else ("on",) if on else ("off",)))
+
+    def vr_check(self) -> str:
+        """What the way to the headset is like, as people read it."""
+        rc, out = self._run([BASS, "vr", "check"])
+        return out.strip() if rc == 0 else self._why("vr", "check")
 
     def net_shape(self) -> ShapeStatus:
         rc, d = self._json("net", "shape", "status")

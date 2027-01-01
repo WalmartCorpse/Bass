@@ -239,63 +239,182 @@ st() { "$BASS" prepare status 570 --json | jq -r '"\(.state) \(.percent) \(.text
   [ "$status" -eq 2 ]
 }
 
-# ---- wireless VR -----------------------------------------------------------------
+# ---- VR --------------------------------------------------------------------------
 
-@test "VR on opens only the home network, off takes back exactly that" {
-  echo "1 --quiet --query-rich-rule*" >"$FX/firewall-cmd.rc"
-  echo "3 is-active --quiet avahi-daemon.service" >"$FX/systemctl.rc"
-  "$ROOTTOOL" vr-on
-  [ "$(grep -c -- '--add-rich-rule' "$BASS_TEST_LOG")" -eq 9 ]
-  grep -qxF 'firewall-cmd --quiet --add-rich-rule=rule family=ipv4 source address=192.168.0.0/16 port port=9757 protocol=udp accept' "$BASS_TEST_LOG"
-  ! grep -q -- '--permanent' "$BASS_TEST_LOG" || false
-  ! grep '^systemctl' "$BASS_TEST_LOG" | grep -q enable || false
-  assert_called "systemctl start avahi-daemon.service"
-  "$ROOTTOOL" vr-on # again: nothing twice
-  [ "$(grep -c -- '--add-rich-rule' "$BASS_TEST_LOG")" -eq 9 ]
+stub() { # stub <name>...: more commands that only log (and read fixtures)
+  local n
+  for n in "$@"; do ln -s "$BASS_REPO_DIR/tests/stubs/systemctl" "$BASS_ROOT/bin/$n"; done
+}
+# Tailscale is not running, its interface has no zone, and the ping stabiliser is on
+fresh_network() {
+  stub nft
+  printf '2 --get-zone-of-interface=tailscale0\n' >"$FX/firewall-cmd.rc"
+  echo "3 is-active --quiet tailscaled.service" >"$FX/systemctl.rc"
+  mkdir -p "$BASS_ROOT/run/bass"
+  printf 'NIC=enp4s0\nUP=42000\nDOWN=\n' >"$BASS_ROOT/run/bass/net-shape"
+}
+
+@test "VR over Wi-Fi: only Tailscale's interface is let in, the stabiliser goes off, packets get priority" {
+  fresh_network
+  "$ROOTTOOL" vr-on tailscale
+  assert_called "systemctl start tailscaled.service"
+  assert_called "firewall-cmd --quiet --zone=bass-vr --change-interface=tailscale0"
+  assert_called "tc qdisc del dev enp4s0 root"
+  assert_called "nft -f -"
+  # nothing for the local network, nothing that stays
+  ! grep -q -- '--permanent\|rich-rule\|source\|enable' "$BASS_TEST_LOG" || false
+  "$ROOTTOOL" vr-on tailscale # again: nothing twice
+  [ "$(grep -c 'change-interface' "$BASS_TEST_LOG")" -eq 1 ]
   "$ROOTTOOL" vr-off
-  diff <(sed -n 's/.*--add-rich-rule=//p' "$BASS_TEST_LOG") <(sed -n 's/.*--remove-rich-rule=//p' "$BASS_TEST_LOG")
-  assert_called "systemctl stop avahi-daemon.socket avahi-daemon.service"
+  assert_called "firewall-cmd --quiet --zone=bass-vr --remove-interface=tailscale0"
+  assert_called "nft delete table inet bass_vr"
+  assert_called "systemctl stop tailscaled.service"
   [ ! -e "$BASS_ROOT/run/bass/vr" ]
 }
 
-@test "VR on leaves the owner's own rules and a running avahi alone" {
-  "$ROOTTOOL" vr-on # every rule is there already, avahi runs
+@test "VR: a running Tailscale keeps running, and the owner's own zone for it is kept" {
+  stub nft
+  echo home >"$FX/firewall-cmd"
+  echo "1 --quiet --zone=home --query-port=*" >"$FX/firewall-cmd.rc"
+  "$ROOTTOOL" vr-on tailscale
+  assert_called "firewall-cmd --quiet --zone=home --add-port=9757/udp"
   "$ROOTTOOL" vr-off
-  ! grep -q -- '--remove-rich-rule\|systemctl st' "$BASS_TEST_LOG" || false
+  assert_called "firewall-cmd --quiet --zone=home --remove-port=9757/udp"
+  ! grep -q -- 'interface=tailscale0 \|bass-vr\|systemctl st' "$BASS_TEST_LOG" || false
 }
 
-@test "VR on that the firewall refuses leaves nothing open" {
-  printf '1 --quiet --query-rich-rule*\n1 --quiet --add-rich-rule*10.0.0.0*\n' >"$FX/firewall-cmd.rc"
-  run "$ROOTTOOL" vr-on
+@test "VR: a firewall that refuses leaves nothing behind" {
+  fresh_network
+  echo "1 --quiet --zone=bass-vr --change-interface*" >>"$FX/firewall-cmd.rc"
+  run "$ROOTTOOL" vr-on tailscale
   [ "$status" -eq 1 ]
   [ ! -e "$BASS_ROOT/run/bass/vr" ]
-  [ "$(grep -c -- '--remove-rich-rule' "$BASS_TEST_LOG")" -eq 4 ]
+  assert_called "systemctl stop tailscaled.service"
+  ! grep -q '^nft -f' "$BASS_TEST_LOG" || false
+}
+
+@test "VR with the cable touches no network at all" {
+  "$ROOTTOOL" vr-on usb
+  "$ROOTTOOL" vr-off
+  [ ! -s "$BASS_TEST_LOG" ]
+  run "$ROOTTOOL" vr-on lan
+  [ "$status" -eq 2 ]
+}
+
+@test "VR: the ping stabiliser does not come back with a game's Boost, except with the cable" {
+  local L="$H/.local/state/bass"
+  mkdir -p "$L" "$BASS_ROOT/run/bass"
+  printf 'DOWN_KBIT=900000\nUP_KBIT=45000\nIDLE_MS=8\nLOADED_DOWN_MS=9\nLOADED_UP_MS=90\nDATE=1\nLINK_MBPS=1000\n' >"$L/net-line"
+  shape() { bash -c '. "$BASS_LIB/common.sh"; . "$BASS_LIB/net.sh"; bass_net_shape_args | tr "\n" " "'; }
+  [[ "$(shape)" == "--shape-up "* ]]
+  echo "on usb" >"$BASS_ROOT/run/bass/vr"
+  [[ "$(shape)" == "--shape-up "* ]]
+  echo "on tailscale" >"$BASS_ROOT/run/bass/vr"
+  [ -z "$(shape)" ]
 }
 
 @test "bass vr: setup comes first" {
-  ln -s "$BASS_REPO_DIR/tests/stubs/systemctl" "$BASS_ROOT/bin/flatpak"
+  stub flatpak
   echo "1 info*" >"$FX/flatpak.rc"
   run "$BASS" vr on
   [ "$status" -eq 1 ]
   [[ "$output" == *"bass vr setup"* ]]
-  run "$BASS" vr setup
-  assert_called "flatpak install -y --system flathub io.github.wivrn.wivrn"
 }
 
-@test "bass vr on starts WiVRn, and its window closing turns it off" {
-  ln -s "$BASS_REPO_DIR/tests/stubs/systemctl" "$BASS_ROOT/bin/flatpak"
+@test "bass vr on: WiVRn starts, says nothing on the local network, and its window closing turns all off" {
+  stub flatpak tailscale nft
+  echo 100.101.102.103 >"$FX/tailscale"
   run "$BASS" vr on
   [ "$status" -eq 0 ]
+  [ "$output" = "VR: on. In WiVRn in the headset, connect to 100.101.102.103." ]
   assert_called "systemd-run --user --quiet --collect --unit=bass-vr -p ExecStopPost=/usr/bin/bass vr off -- flatpak run io.github.wivrn.wivrn"
-  [ "$("$BASS" vr status)" = "Wireless VR: on" ]
+  local c="$H/.var/app/io.github.wivrn.wivrn/config/wivrn/config.json"
+  [ "$(jq -c . "$c")" = '{"publish-service":null}' ]
+  [ "$("$BASS" vr status --json | jq -r .how)" = tailscale ]
+  run "$BASS" vr on usb
+  [ "$status" -eq 1 ]
   run "$BASS" vr off
-  [ "$("$BASS" vr status)" = "Wireless VR: off" ]
+  [ "$("$BASS" vr status)" = "VR: off" ]
+  # the owner's own settings of WiVRn stay
+  echo '{"publish-service":"avahi","port":1}' >"$c"
+  "$BASS" vr on usb
+  [ "$(jq -c . "$c")" = '{"publish-service":"avahi","port":1}' ]
+}
+
+@test "bass vr on: not signed in to Tailscale: says so and undoes everything" {
+  stub flatpak tailscale nft
+  BASS_VR_SLEEP=0 run "$BASS" vr on
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not signed in"* ]]
+  [ ! -e "$BASS_ROOT/run/bass/vr" ]
+  ! grep -q '^systemd-run' "$BASS_TEST_LOG" || false
+}
+
+# a tailscale that knows a Quest, a phone and answers pings from a file
+fake_tailscale() {
+  cat >"$BASS_ROOT/bin/tailscale" <<SH
+#!/bin/bash
+echo "tailscale \$*" >>"$BASS_TEST_LOG"
+case "\$1" in
+  status) cat "$BASS_ROOT/peers" ;;
+  ping) cat "$BASS_ROOT/pongs" ;;
+esac
+SH
+  chmod +x "$BASS_ROOT/bin/tailscale"
+  mkdir -p "$BASS_ROOT/run/bass"
+  echo "on tailscale" >"$BASS_ROOT/run/bass/vr"
+  echo '{"Peer":{"a":{"HostName":"samsung","OS":"android","Online":true,"TailscaleIPs":["100.1.1.1"]},
+    "b":{"HostName":"Oculus Quest 2","OS":"android","Online":true,"TailscaleIPs":["100.2.2.2","fd7a::1"]},
+    "c":{"HostName":"elyndros","OS":"linux","Online":true,"TailscaleIPs":["100.3.3.3"]}}}' >"$BASS_ROOT/peers"
+}
+pong() { printf 'pong from quest (100.2.2.2) via %s in %s\n' "$1" "$2"; }
+
+@test "bass vr check: direct and even, uneven, and through a relay" {
+  fake_tailscale
+  { pong 'DERP(ord)' 48ms; pong 192.168.1.9:41641 5ms; pong 192.168.1.9:41641 7ms; } >"$BASS_ROOT/pongs"
+  run "$BASS" vr check
+  [ "$output" = "Direct: 6 ms, the slowest 7 ms. Good for VR." ]
+  grep -q '^tailscale ping .*100.2.2.2$' "$BASS_TEST_LOG"
+  { pong 192.168.1.9:41641 9ms; pong 192.168.1.9:41641 140ms; } >"$BASS_ROOT/pongs"
+  run "$BASS" vr check
+  [[ "$output" == *"Too uneven"* ]]
+  { pong 'DERP(ord)' 48ms; pong 'DERP(ord)' 1.1s; } >"$BASS_ROOT/pongs"
+  run "$BASS" vr check
+  [[ "$output" == "Through the internet (574 ms)"*"USB cable"* ]]
+  : >"$BASS_ROOT/pongs"
+  run "$BASS" vr check
+  [[ "$output" == *"does not answer"* ]]
+}
+
+@test "bass vr check: the headset is not there, or VR is off" {
+  fake_tailscale
+  echo '{"Peer":null}' >"$BASS_ROOT/peers"
+  run "$BASS" vr check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not on Tailscale right now"* ]]
+  echo "on usb" >"$BASS_ROOT/run/bass/vr"
+  run "$BASS" vr check
+  [ "$status" -eq 1 ]
+}
+
+@test "the packet rule is one nft accepts, and the VR zone opens WiVRn's port and nothing else" {
+  local r="$BASS_ROOT/rule" z="$BASS_REPO_DIR/packages/bass-settings/firewalld/zones/bass-vr.xml"
+  sed -n "/nft -f - <<'NFT'/,/^NFT/p" "$ROOTTOOL" | sed '1d;$d' >"$r"
+  grep -q 'meta mark & 0xff0000 == 0x80000 meta l4proto udp ip dscp set ef' "$r"
+  if command -v nft >/dev/null && unshare -n true 2>/dev/null; then unshare -n nft -c -f "$r"; fi
+  python3 - "$z" <<'PY'
+import sys, xml.etree.ElementTree as e
+z = e.parse(sys.argv[1]).getroot()
+assert z.get("target") == "DROP"
+assert [(c.tag, c.attrib) for c in z if c.tag not in ("short", "description")] == [
+    ("port", {"port": "9757", "protocol": p}) for p in ("tcp", "udp")]
+PY
 }
 
 @test "a game started in VR may reach WiVRn and gets no HUD" {
   monitors 2
   mkdir -p "$BASS_ROOT/run/bass" "$BASS_ROOT/var/lib/flatpak/app/io.github.wivrn.wivrn"
-  echo on >"$BASS_ROOT/run/bass/vr"
+  echo "on usb" >"$BASS_ROOT/run/bass/vr"
   PRESSURE_VESSEL_FILESYSTEMS_RW=/mine run "$GAME" fakegame
   [ "$(val PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES)" = 1 ]
   [ "$(val PRESSURE_VESSEL_FILESYSTEMS_RW)" = "/mine:/var/lib/flatpak/app/io.github.wivrn.wivrn" ]
@@ -307,7 +426,7 @@ st() { "$BASS" prepare status 570 --json | jq -r '"\(.state) \(.percent) \(.text
   [ -z "$(val PRESSURE_VESSEL_IMPORT_OPENXR_1_RUNTIMES)" ]
 }
 
-@test "packaged: every new program, and avahi, which nothing enables" {
+@test "packaged: every new program, and what VR needs" {
   local c="$BASS_REPO_DIR/packages/bass-cli/PKGBUILD" g="$BASS_REPO_DIR/packages/bass-controlcenter" f
   for f in bass-audio-delay bass-prepare; do
     [ -x "$BASS_REPO_DIR/packages/bass-cli/libexec/$f" ]
@@ -315,6 +434,6 @@ st() { "$BASS" prepare status 570 --json | jq -r '"\(.state) \(.percent) \(.text
   done
   [ -x "$g/bass-hud" ] && [ -f "$g/pysrc/bass_cc/hud_layout.js" ]
   grep -q '/usr/bin/bass-hud"' "$g/PKGBUILD"
-  grep -qxF "  'avahi'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
+  grep -qxF "  'tailscale' 'android-tools' 'android-udev'" "$BASS_REPO_DIR/packages/bass-meta/PKGBUILD"
   cd "$BASS_REPO_DIR" && shellcheck -S warning -x packages/bass-cli/lib/{hud,game-audio,prepare,vr}.sh
 }

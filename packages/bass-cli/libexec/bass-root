@@ -1150,48 +1150,83 @@ do_ratbag_stop() {
   systemctl stop ratbagd.service
 }
 
-# --- wireless VR (lib/vr.sh) ----------------------------------------------------
-# vr-on: the home network (private addresses only) may reach WiVRn, port 9757,
-# and the name service that lets the headset find the PC, 5353/udp. Runtime
-# rules, never written to firewalld's files, so a reboot also takes them away.
-# avahi-daemon is started, never enabled. Record /run/bass/vr: "on", then
-# "fw <rule>" and "avahi", one per line; vr-off undoes exactly those.
-_VR_NETS=(192.168.0.0/16 10.0.0.0/8 172.16.0.0/12)
+# --- VR (lib/vr.sh) --------------------------------------------------------------
+# vr-on usb: nothing but the record (bin/bass-game reads it); the cable needs
+# no network. vr-on tailscale: only the owner's own Tailscale devices reach
+# WiVRn, and only while VR is on. The local network is never opened: in an
+# apartment it is everyone's.
+#  - tailscaled is started if it is not running (never enabled)
+#  - firewall: Tailscale's interface goes into the zone bass-vr (WiVRn's port
+#    only). An owner who gave it a zone of their own keeps that; the port is
+#    added there. Runtime only: a reboot takes it away
+#  - the ping stabiliser goes off: it holds everything this PC sends to the
+#    internet's upload rate, and the picture for the headset with it
+#    (lib/net.sh does not start it again while VR is on)
+#  - packets: WiVRn marks its own as urgent (DSCP EF), but inside Tailscale's
+#    encryption no one sees that. An nftables table of Bass's own, bass_vr,
+#    marks the outside: the packets tailscaled itself sends, which carry its
+#    firewall mark 0x80000 (tailscale tsconst/linuxfw.go LinuxBypassMark).
+#    Wi-Fi access points that honour it send them before ordinary ones.
+# Record /run/bass/vr: "on <how>", then tailscaled | zone | port <zone>
+# <port> | qos, one per line, each written before it is done.
+_VR_IF=tailscale0
+_VR_PORTS=(9757/tcp 9757/udp)
 
 do_vr_on() {
-  local rec net spec rule
+  local rec zone port
   rec="$(bass_path /run/bass)/vr"
   [[ -f "$rec" ]] && return 0
-  mkdir -p "${rec%/*}" && echo on >"$rec" || return 1
+  mkdir -p "${rec%/*}" && echo "on $1" >"$rec" || return 1
+  [[ "$1" == tailscale ]] || return 0
+  if ! systemctl is-active --quiet tailscaled.service; then
+    echo tailscaled >>"$rec"
+    systemctl start tailscaled.service || { note "Tailscale did not start"; do_vr_off; return 1; }
+  fi
   if firewall-cmd --state >/dev/null 2>&1; then
-    for net in "${_VR_NETS[@]}"; do
-      for spec in "9757 tcp" "9757 udp" "5353 udp"; do
-        rule="rule family=ipv4 source address=$net port port=${spec% *} protocol=${spec#* } accept"
-        firewall-cmd --quiet --query-rich-rule="$rule" 2>/dev/null && continue
-        printf 'fw %s\n' "$rule" >>"$rec" || return 1
-        if ! firewall-cmd --quiet --add-rich-rule="$rule"; then
-          do_vr_off
-          return 1
-        fi
+    if zone="$(firewall-cmd --get-zone-of-interface="$_VR_IF" 2>/dev/null)" && [[ -n "$zone" && "$zone" != "no zone" ]]; then
+      for port in "${_VR_PORTS[@]}"; do
+        firewall-cmd --quiet --zone="$zone" --query-port="$port" 2>/dev/null && continue
+        echo "port $zone $port" >>"$rec"
+        firewall-cmd --quiet --zone="$zone" --add-port="$port" || { do_vr_off; return 1; }
       done
-    done
+    else
+      echo zone >>"$rec"
+      firewall-cmd --quiet --zone=bass-vr --change-interface="$_VR_IF" ||
+        { note "the firewall does not know the VR zone yet; restart the PC once"; do_vr_off; return 1; }
+    fi
   fi
-  if ! systemctl is-active --quiet avahi-daemon.service; then
-    echo avahi >>"$rec" || return 1
-    systemctl start avahi-daemon.service ||
-      note "the headset may not find this PC by itself; type its address in WiVRn instead"
-  fi
+  do_net_shape_off
+  echo qos >>"$rec"
+  _vr_mark_packets || note "VR packets go without priority"
   return 0
 }
 
+_vr_mark_packets() {
+  command -v nft >/dev/null 2>&1 || return 1
+  nft -f - <<'NFT'
+table inet bass_vr {
+  chain out {
+    type route hook output priority mangle; policy accept;
+    meta mark & 0xff0000 == 0x80000 meta l4proto udp ip dscp set ef
+    meta mark & 0xff0000 == 0x80000 meta l4proto udp ip6 dscp set ef
+  }
+}
+NFT
+}
+
 do_vr_off() {
-  local rec line
+  local rec line zone port
   rec="$(bass_path /run/bass)/vr"
   [[ -f "$rec" ]] || return 0
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
-      "fw "*) firewall-cmd --quiet --remove-rich-rule="${line#fw }" || note "could not remove a firewall rule; a restart does" ;;
-      avahi) systemctl stop avahi-daemon.socket avahi-daemon.service || note "could not stop avahi-daemon" ;;
+      zone) firewall-cmd --quiet --zone=bass-vr --remove-interface="$_VR_IF" || note "could not close the VR zone; a restart does" ;;
+      "port "*)
+        read -r _ zone port <<<"$line"
+        firewall-cmd --quiet --zone="$zone" --remove-port="$port" || note "could not close port $port; a restart does"
+        ;;
+      qos) nft delete table inet bass_vr 2>/dev/null || true ;;
+      tailscaled) systemctl stop tailscaled.service || note "could not stop Tailscale" ;;
     esac
   done <"$rec"
   rm -f "$rec"
@@ -1231,7 +1266,7 @@ case "$action" in
   mouse-quirk-remove) (($#)) && { echo "bass-root: mouse-quirk-remove takes no arguments" >&2; exit 2; }; do_mouse_quirk_remove; exit $? ;;
   ratbag-start) (($#)) && { echo "bass-root: ratbag-start takes no arguments" >&2; exit 2; }; do_ratbag_start; exit $? ;;
   ratbag-stop) (($#)) && { echo "bass-root: ratbag-stop takes no arguments" >&2; exit 2; }; do_ratbag_stop; exit $? ;;
-  vr-on) (($#)) && { echo "bass-root: vr-on takes no arguments" >&2; exit 2; }; do_vr_on; exit $? ;;
+  vr-on) [[ $# -eq 1 && "$1" =~ ^(usb|tailscale)$ ]] || { echo "bass-root: vr-on takes usb or tailscale" >&2; exit 2; }; do_vr_on "$1"; exit $? ;;
   vr-off) (($#)) && { echo "bass-root: vr-off takes no arguments" >&2; exit 2; }; do_vr_off; exit $? ;;
 esac
 exit 2

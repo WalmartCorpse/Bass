@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Bass VR zone: empty until `bass vr on`, which puts Tailscale's interface in
+  it for as long as VR is on (bass-root vr-on, runtime only). Then the owner's
+  own Tailscale devices reach WiVRn, and nothing else on this PC. Nothing is
+  ever opened to the local network: it may be shared with the whole building.
+-->
+<zone target="DROP">
+  <short>Bass VR</short>
+  <description>WiVRn for the owner's own Tailscale devices while wireless VR is on.</description>
+  <port port="9757" protocol="tcp"/>
+  <port port="9757" protocol="udp"/>
+</zone>

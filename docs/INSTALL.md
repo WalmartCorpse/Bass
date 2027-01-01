@@ -298,14 +298,26 @@ Control Center, **Games**, pick a game, *Prepare game*. Bass builds all its shad
 - It uses the recordings Steam has of the game. Steam, Settings, Downloads, *Shader Pre-Caching* has to be on, and the game played or downloaded with it once.
 - After a graphics driver update, or when there is more to build, the page says so. Press it again.
 
-### Wireless VR (Quest 2)
+### VR (Quest 2)
 
-Control Center, **Extras**, *Wireless VR*, *Set up* (once, about 1 GB). Then in the headset's Meta store install **WiVRn**. After that: *Turn on*, open WiVRn in the headset, pick this PC, type the number the PC shows (first time only), and start a VR game from the list or from Steam.
+Control Center, **Extras**, *VR*, *Set up* (once, about 1 GB; it also signs this PC in to Tailscale if it is not yet). Then in the headset:
 
-- SteamVR is not needed. Games need Proton 9 or newer.
-- **Wi-Fi:** the PC on its cable, the headset on 5 GHz. In another room than the router the picture can stutter or blur: lower the bitrate in WiVRn's settings (from 50 to 30 Mbit/s), or play in the router's room.
-- WiVRn says itself that it is less polished on NVIDIA cards. Leave its picture size at the default.
-- Closing WiVRn's window on the PC turns it off. Your home network can reach WiVRn only while it is on.
+1. Meta store: install **WiVRn**.
+2. Turn on developer mode for the headset: Meta Horizon app on the phone, the headset's settings, *Developer Mode*.
+3. For Wi-Fi: **Tailscale** is not in the Meta store. Plug the headset in with USB, download the APK from <https://pkgs.tailscale.com/stable/#android>, run `adb install` with that file, allow it in the headset, open Tailscale there (Library, *Unknown sources*) and sign in with the same account.
+
+**With the USB cable** (best picture, and the way to find out how VR runs): plug it in, *Turn on with the USB cable*, press connect at the headset in WiVRn's window on the PC.
+
+**Over Wi-Fi:** *Turn on (Wi-Fi)*. In WiVRn in the headset add a server with the address the page shows, and type the number the PC shows (first time only). Then *Check the connection*:
+
+- **Direct:** the headset and the PC talk straight to each other. Good.
+- **Through the internet:** the building's Wi-Fi keeps devices apart. VR will not be playable this way; use the cable, or a router of your own.
+
+What Bass does while it is on over Wi-Fi: only your own Tailscale devices reach WiVRn, never the building's network. VR packets are marked as urgent. The ping stabiliser is off, or it would squeeze the picture.
+
+- **The mark is a request.** The building's Wi-Fi decides whether it listens, and it can't make room when neighbours fill the air. Blurry or stuttering: lower the bitrate in WiVRn's settings (from 50 to 30 Mbit/s).
+- SteamVR is not needed. Games need Proton 9 or newer. WiVRn says itself that it is less polished on NVIDIA cards: leave its picture size at the default.
+- Closing WiVRn's window on the PC turns everything off again.
 
 In a terminal: `bass hud`, `bass audio delay`, `bass prepare <app id>`, `bass vr`.
 

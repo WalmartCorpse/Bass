@@ -588,8 +588,8 @@ def test_client_play_extras():
     assert c.hud() == HudStatus(True, False, 2, "T") and calls == [["bass", "hud", "status", "--json"]]
     c, calls = _client({"state": "stale", "percent": 7, "text": "T"})
     assert c.prepare_status("570") == PrepareStatus("stale", 7, "T")
-    c, _ = _client({"installed": True, "on": False, "text": "T"})
-    assert c.vr() == VrStatus(True, False, "T")
+    c, _ = _client({"installed": True, "on": False, "how": "", "text": "T"})
+    assert c.vr() == VrStatus(True, False, "", "T")
     c, _ = _client({"delay": "low"})
     assert c.sound_delay_low() is True
     sent = []
@@ -600,8 +600,10 @@ def test_client_play_extras():
     c.prepare("570")
     c.prepare("570", True)
     c.set_vr(True)
+    c.set_vr(True, usb=True)
+    c.set_vr(False)
     assert [" ".join(a[1:]) for a in sent] == ["hud off", "hud discord on", "audio delay normal", "prepare 570",
-                                               "prepare stop", "vr on"]
+                                               "prepare stop", "vr on", "vr on usb", "vr off"]
 
 
 def test_speed_page_hud_switches(qapp):
@@ -632,25 +634,39 @@ def test_extras_page_vr(qapp, monkeypatch):
     class Vr(FakeClient):
         st = VrStatus()
         sent: list = []
+        why = ""
 
         def vr(self): return self.st
+        def vr_check(self): return "Direct: 6 ms"
 
-        def set_vr(self, on):
-            self.sent.append(on)
-            return "no network"
+        def set_vr(self, on, usb=False):
+            self.sent.append((on, usb))
+            return self.why
     c = Vr()
     _w, page = _page(qapp, c, extras.ExtrasPage)
-    _wait(qapp, lambda: page.vr_btn.text() == "Set up")
+
+    def shown(st):
+        c.st = st
+        page._load_vr()
+        _wait(qapp, lambda: page.vr_state is st)
+        return [b.text() for b in (page.vr_btn, page.vr_usb_btn, page.vr_check_btn) if b.isVisibleTo(page)]
+    assert shown(VrStatus()) == ["Set up"]
     opened = []
     monkeypatch.setattr(extras, "start_detached", opened.append)
     page.vr_btn.click()
     assert opened[0][-3:] == ["bass", "vr", "setup"] and c.sent == []
-    c.st = VrStatus(True, False)
-    page._load_vr()
-    _wait(qapp, lambda: page.vr_btn.text() == "Turn on")
+    assert shown(VrStatus(True, False, "", "VR: off")) == ["Turn on (Wi-Fi)", "Turn on with the USB cable"]
+    c.why = "not signed in"
     page.vr_btn.click()
-    _wait(qapp, lambda: "no network" in page.status.text())
-    assert c.sent == [True] and page.vr_btn.isEnabled()
+    _wait(qapp, lambda: "not signed in" in page.status.text())
+    page.vr_usb_btn.click()
+    _wait(qapp, lambda: len(c.sent) == 2 and page.vr_btn.isEnabled())
+    assert c.sent == [(True, False), (True, True)]
+    assert shown(VrStatus(True, True, "usb", "VR: on")) == ["Turn off"]
+    assert shown(VrStatus(True, True, "tailscale", "connect to 100.1.2.3")) == ["Turn off", "Check the connection"]
+    assert "100.1.2.3" in page.vr_text.text()
+    page.vr_check_btn.click()
+    _wait(qapp, lambda: page.vr_text.text() == "Direct: 6 ms")
 
 
 def test_games_page_prepare(qapp):

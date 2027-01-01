@@ -64,7 +64,7 @@ class ExtrasPage(Page):
         vlay.addWidget(self.teach_btn, 0, Qt.AlignLeft)
         self.lay.addWidget(vbox)
 
-        rbox = QGroupBox("Wireless VR (Quest 2)")
+        rbox = QGroupBox("VR (Quest 2)")
         rlay = QVBoxLayout(rbox)
         self.vr_text = QLabel("")
         self.vr_text.setWordWrap(True)
@@ -72,7 +72,16 @@ class ExtrasPage(Page):
         self.vr_btn.hide()
         self.vr_btn.clicked.connect(self.vr)
         rlay.addWidget(self.vr_text)
-        rlay.addWidget(self.vr_btn, 0, Qt.AlignLeft)
+        self.vr_usb_btn = QPushButton("Turn on with the USB cable")
+        self.vr_usb_btn.clicked.connect(lambda: self._set_vr(True, usb=True))
+        self.vr_check_btn = QPushButton("Check the connection")
+        self.vr_check_btn.clicked.connect(self.vr_check)
+        rrow = QHBoxLayout()
+        for b in (self.vr_btn, self.vr_usb_btn, self.vr_check_btn):
+            b.hide()
+            rrow.addWidget(b)
+        rrow.addStretch(1)
+        rlay.addLayout(rrow)
         self.vr_state = None
         self.lay.addWidget(rbox)
 
@@ -198,15 +207,17 @@ class ExtrasPage(Page):
         def done(st, err):
             self.vr_state = st
             self.vr_btn.setVisible(st is not None)
+            self.vr_usb_btn.setVisible(st is not None and st.installed and not st.on)
+            self.vr_check_btn.setVisible(st is not None and st.on and st.how == "tailscale")
             if st is None:
                 self.vr_text.setText(f"Could not check: {err}")
             elif not st.installed:
-                self.vr_text.setText("Play PC VR games on the headset without a cable. Setting it up downloads about "
-                                     "1 GB and shows what to do in the headset.")
+                self.vr_text.setText("Play PC VR games on the headset, with a USB cable or over Wi-Fi through "
+                                     "Tailscale. Setting it up downloads about 1 GB and shows what to do in the headset.")
                 self.vr_btn.setText("Set up")
             else:
-                self.vr_text.setText("On. Open WiVRn in the headset." if st.on else "Off.")
-                self.vr_btn.setText("Turn off" if st.on else "Turn on")
+                self.vr_text.setText(st.text)
+                self.vr_btn.setText("Turn off" if st.on else "Turn on (Wi-Fi)")
         call_async(self.client.vr, done, self)
 
     def vr(self):
@@ -216,13 +227,29 @@ class ExtrasPage(Page):
         if not st.installed:
             start_detached(self.client.terminal_argv("bass", "vr", "setup"))
             return
-        self.vr_btn.setEnabled(False)
+        self._set_vr(not st.on)
+
+    def _vr_busy(self, busy: bool):
+        for b in (self.vr_btn, self.vr_usb_btn, self.vr_check_btn):
+            b.setEnabled(not busy)
+
+    def _set_vr(self, on: bool, usb: bool = False):
+        self._vr_busy(True)
 
         def done(why, err):
-            self.vr_btn.setEnabled(True)
+            self._vr_busy(False)
             self.say(f"That did not work: {err or why}" if err or why else "")
             self._load_vr()
-        call_async(lambda: self.client.set_vr(not st.on), done, self)
+        call_async(lambda: self.client.set_vr(on, usb), done, self)
+
+    def vr_check(self):
+        self._vr_busy(True)
+        self.vr_text.setText("Checking, about 10 seconds...")
+
+        def done(text, err):
+            self._vr_busy(False)
+            self.vr_text.setText(str(err or text))
+        call_async(self.client.vr_check, done, self)
 
     def _set_startup(self, name: str, on: bool):
         self._run(lambda: self.client.set_startup(name, on))
